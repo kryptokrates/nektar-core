@@ -18,10 +18,10 @@ import (
 var ComputeJointPolicyHash = verifycore.ComputeJointPolicyHash
 
 // ErrHolderMismatch indicates a sealed KeyRing or proof credential was bound to a different holder pubkey.
-var ErrHolderMismatch = errors.New("memengine: holder public key mismatch")
+var ErrHolderMismatch = errors.New("ERR_HOLDER_MISMATCH: BRC-104 caller identity does not match KeyRing.Scope.PrincipalPubHex")
 
 // ClassAdjudicationCheckpoint marks an adjudication checkpoint record stored inside a shard.
-const ClassAdjudicationCheckpoint = "adjudication-checkpoint"
+const ClassAdjudicationCheckpoint = "adjudication_checkpoint"
 
 // CombinedPolicyCommitmentHash returns the active combined policy commitment hash.
 func (s *Service) CombinedPolicyCommitmentHash() string {

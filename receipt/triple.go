@@ -224,21 +224,21 @@ func (t Triple) ToMangleAtoms() ([]string, error) {
 	}
 	var atoms []string
 	if IsAssertoricModality(fin.Modality) {
-		atoms = append(atoms, fmt.Sprintf("triple(%s, %s, %s)", strconv.Quote(fin.Subject), strconv.Quote(fin.Predicate), strconv.Quote(fin.Object)))
+		atoms = append(atoms, fmt.Sprintf("triple(%s,%s,%s)", strconv.Quote(fin.Subject), strconv.Quote(fin.Predicate), strconv.Quote(fin.Object)))
 		lp := strings.ToLower(fin.Predicate)
 		if lp == "rdf:type" || lp == "type" || lp == "isa" || lp == "http://www.w3.org/1999/02/22-rdf-syntax-ns#type" {
-			atoms = append(atoms, fmt.Sprintf("rdf_type(%s, %s)", strconv.Quote(fin.Subject), strconv.Quote(fin.Object)))
+			atoms = append(atoms, fmt.Sprintf("rdf_type(%s,%s)", strconv.Quote(fin.Subject), strconv.Quote(fin.Object)))
 		}
 	}
 	if fin.Modality != nil {
 		atoms = append(atoms,
-			fmt.Sprintf("modal_triple(%s, %s, %s, %s, %s)",
+			fmt.Sprintf("modal_triple(%s,%s,%s,%s,%s)",
 				strconv.Quote(fin.Modality.Kind),
 				strconv.Quote(fin.Modality.Qualifier),
 				strconv.Quote(fin.Subject),
 				strconv.Quote(fin.Predicate),
 				strconv.Quote(fin.Object)),
-			fmt.Sprintf("triple_modality(%s, %s, %s)", strconv.Quote(fin.Hash), strconv.Quote(fin.Modality.Kind), strconv.Quote(fin.Modality.Qualifier)),
+			fmt.Sprintf("triple_modality(%s,%s,%s)", strconv.Quote(fin.Hash), strconv.Quote(fin.Modality.Kind), strconv.Quote(fin.Modality.Qualifier)),
 		)
 	}
 	// All predicates are fixed constants and all arguments are Go strconv.Quote string literals.

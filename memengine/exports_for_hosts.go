@@ -210,3 +210,18 @@ func DecodeHex32(s string) []byte {
 	}
 	return b
 }
+
+// LoadAndCheckReceiptEnvelope resolves a nektarr1.* token or 64-hex receipt hash and verifies its signature & envelope.
+func (s *Service) LoadAndCheckReceiptEnvelope(tokenOrHash string) (*store.ReceiptRecord, *reasoning.Receipt, *ReceiptVerification) {
+	return s.loadAndCheckReceiptEnvelope(tokenOrHash)
+}
+
+// CollectDerivationRuleRefs recursively collects distinct rule FragmentRefs referenced by a DerivationStep.
+func CollectDerivationRuleRefs(step *reasoning.DerivationStep, seen map[reasoning.FragmentRef]bool, out *[]reasoning.FragmentRef) {
+	collectDerivationRuleRefs(step, seen, out)
+}
+
+// IsInsufficientFundsAnchorErr reports whether err indicates an unfunded wallet during anchor/deploy funding.
+func IsInsufficientFundsAnchorErr(err error) bool {
+	return isInsufficientFundsAnchorErr(err)
+}
