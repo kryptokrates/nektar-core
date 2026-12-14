@@ -366,6 +366,43 @@ func (p *Port) SigningPubKey(ctx context.Context) (*ec.PublicKey, error) {
 	return res.PublicKey, nil
 }
 
+// SigningPubKeyHex returns the lowercase 66-hex compressed secp256k1 public key corresponding to SignDigest.
+func (p *Port) SigningPubKeyHex(ctx context.Context) (string, error) {
+	if p == nil || p.signer == nil {
+		return "", errors.New("chain: signer unavailable for SigningPubKeyHex")
+	}
+	pub, err := p.SigningPubKey(ctx)
+	if err != nil || pub == nil {
+		if err == nil {
+			err = errors.New("nil signing public key")
+		}
+		return "", err
+	}
+	return strings.ToLower(hex.EncodeToString(pub.Compressed())), nil
+}
+
+// SignProvenanceBlock signs a Mem-Forever / iLang declaration block (`::PROGRESS`, `::BOUNDARY`, `::DECIDE`, etc.)
+// with this Port's BRC-100 provenance key (`Protocol: "nektar provenance"`), returning `(signedLine, signingPubHex, error)`.
+func (p *Port) SignProvenanceBlock(ctx context.Context, space, rawBlockLine string, kvOverrides map[string]string) (string, string, error) {
+	if p == nil || p.signer == nil {
+		return "", "", errors.New("chain: signer unavailable for SignProvenanceBlock")
+	}
+	pubHex, err := p.SigningPubKeyHex(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	blk, digest, err := core.PrepareBlockForOwnerSigning(space, rawBlockLine, kvOverrides)
+	if err != nil {
+		return "", "", err
+	}
+	sigDER, err := p.SignDigest(ctx, digest[:])
+	if err != nil {
+		return "", "", err
+	}
+	blk.SigHex = strings.ToLower(hex.EncodeToString(sigDER))
+	return core.FormatProvenanceBlock(blk), pubHex, nil
+}
+
 // DeriveRepoGenesisPubKey derives a deterministic, repository-and-branch-scoped BRC-43 compressed
 // public key used as the immutable GenesisOwner identity of that repo's on-chain NektarAnchor UTXO chain.
 // This ensures every Memory Repo (e.g. "bsv", "ops", "welcome") has its own distinct on-chain ShardID

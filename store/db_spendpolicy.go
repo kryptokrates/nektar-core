@@ -149,12 +149,12 @@ func (d *DB) HasBRC181Envelope(digestHex string) (bool, error) {
 	return true, nil
 }
 
-// BRC181EscalationRecord is one durably held attended BRC-181 §5.2 ESCALATE referral.
+// BRC181EscalationRecord is one durably held attended BRC-181 §5.2 / Door Gate ESCALATE referral.
 // RequestJSON is NEVER exposed on public list APIs and is scrubbed unconditionally to `{}`
-// upon transitioning to any terminal status so GGM KeyRing seeds never linger in SQLite.
+// upon transitioning to any terminal status so GGM KeyRing seeds or request payloads never linger in SQLite.
 type BRC181EscalationRecord struct {
 	ID               string `json:"id"`
-	Kind             string `json:"kind"`   // vault_cosign | autonomous_action
+	Kind             string `json:"kind"`   // vault_cosign | autonomous_action | door_unlock
 	Status           string `json:"status"` // pending | deciding | approved_executed | approved_rejected_on_reentry | denied | uncertain | expired
 	VaultID          string `json:"vaultId,omitempty"`
 	AccountID        int64  `json:"accountId"`

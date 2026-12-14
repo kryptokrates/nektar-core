@@ -22,9 +22,9 @@ var (
 	ReleasePubKeyHex = "7864b0939e60fa6e2c960caa779a1b917dcc362931e00a8e292d1ac8f8aa1bb8"
 
 	// BRC-179 build-pinned SHA-256 capability manifest fingerprints (linker-injectable on release builds).
-	PinnedCapabilityManifestStrictReadOnly = "992f866529c8807ea5e12aabc56f138624ba2015a08b103ddac6966929f45db1"
-	PinnedCapabilityManifestJudge          = "f56a6408d7c684463a37134b135a827fefed6840486d55d3bf8a534cf8ff082b"
-	PinnedCapabilityManifestOperator       = "5da0461f4be549382f6b1f07b729e77dfea9a75f68d58efe48ffb6b54887ed47"
+	PinnedCapabilityManifestStrictReadOnly = "7244ab33b6cb00cdcdfca815c7f30526c6665d265fd3e2a70f5350d75f9db795"
+	PinnedCapabilityManifestJudge          = "305c32f6d0e2a02c06751c1ffd0c5fff84659129b9ef671a2f5c586e6037b803"
+	PinnedCapabilityManifestOperator       = "b47dedfae1399438c5a0496d554f0cada9ffb56bc412f25d9ae2688708e756d1"
 )
 
 const (
