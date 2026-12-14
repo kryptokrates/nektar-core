@@ -2,14 +2,14 @@
 
 **The shared pure-Go engine behind [`nektar`](https://github.com/kryptokrates/nektar) and [`nektar-memory`](https://github.com/kryptokrates/nektar-memory).**
 
-`nektar-core` (`v0.2.4`) provides all the shared building blocks — local encrypted storage, Git-style versioning, time-limited encryption keys, built-in wallet custody, offline `.zip` archive verification, and automatic multi-hub 0-sat timestamping — so neither app duplicates security-critical code.
+`nektar-core` provides all the shared building blocks — local encrypted storage, Git-style versioning, time-limited encryption keys, built-in wallet custody, offline `.zip` archive verification, and automatic multi-hub 0-sat timestamping — so neither app duplicates security-critical code. See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 ## Which repository should you use?
 
 - **End-users & AI agents wanting encrypted Markdown memory (Hermes, Claude, Cursor, Codex):**
-  Start with **[`nektar-memory`](https://github.com/kryptokrates/nektar-memory)** (`v0.3.3`).
+  Start with **[`nektar-memory`](https://github.com/kryptokrates/nektar-memory)**.
 - **End-users, teams & Hub operators wanting AI safety rules, spend vaults, offline receipts, or to run a Hub:**
-  Start with **[`nektar`](https://github.com/kryptokrates/nektar)** (`v0.6.1`) or read **[https://nektar.run/docs](https://nektar.run/docs)**.
+  Start with **[`nektar`](https://github.com/kryptokrates/nektar)** or read **[https://nektar.run/docs](https://nektar.run/docs)**.
 - **Go developers & auditors inspecting or importing the shared verifiable substrate:**
   You are in the right place.
 
