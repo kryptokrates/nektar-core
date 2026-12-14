@@ -1,0 +1,203 @@
+package nektarcore_test
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const modulePrefix = "github.com/kryptokrates/nektar-core/"
+
+// packageLayer enforces nektar-core's directed acyclic layering.
+var packageLayer = map[string]int{
+	// Layer 0: foundational leaf packages.
+	"buildinfo": 0,
+	"core":      0,
+	"eventbus":  0,
+	"store":     0,
+	"telemetry": 0,
+
+	// Layer 1: cryptography, guard/authz/scrub, wallet custody, contracts, LightBSV primitives, receipts.
+	"artifactsig": 1,
+	"autonomy":    1,
+	"bstack":      1,
+	"contracts":   1,
+	"fabric":      1,
+	"guard":       1,
+	"lattice":     1,
+	"receipt":     1,
+	"wallet":      1,
+
+	// Layer 2: chain port, Git-DAG memrepo, archive/SPV verification, backup, overlay module, testkit.
+	"archive": 2,
+	"backup":  2,
+	"chain":   2,
+	"memrepo": 2,
+	"module":  2,
+	"testkit": 2,
+
+	// Layer 3: shared verifiable memory engine, discovery, and LightBSV hub host.
+	"discovery": 3,
+	"hub":       3,
+	"memengine": 3,
+}
+
+var allowedPrivateKeyPkgs = map[string]bool{
+	"core":      true,
+	"wallet":    true,
+	"bstack":    true,
+	"contracts": true,
+	"module":    true,
+}
+
+func walkProdGoFiles(t *testing.T, fn func(relPath string, f *ast.File)) {
+	t.Helper()
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" || d.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+			return nil
+		}
+		f, pErr := parser.ParseFile(fset, path, nil, 0)
+		if pErr != nil {
+			t.Errorf("parse %s: %v", path, pErr)
+			return nil
+		}
+		fn(filepath.ToSlash(path), f)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk: %v", err)
+	}
+}
+
+func topPkgName(relPath string) string {
+	pkg, _, ok := strings.Cut(relPath, "/")
+	if !ok {
+		return ""
+	}
+	return pkg
+}
+
+func TestArchLayerBoundaries(t *testing.T) {
+	walkProdGoFiles(t, func(relPath string, f *ast.File) {
+		srcPkg := topPkgName(relPath)
+		if srcPkg == "" {
+			return
+		}
+		srcLayer, ok := packageLayer[srcPkg]
+		if !ok {
+			t.Errorf("%s: package %q is not registered in packageLayer (arch_test.go)", relPath, srcPkg)
+			return
+		}
+		for _, imp := range f.Imports {
+			target := strings.Trim(imp.Path.Value, `"`)
+			dstPkg, isCore := strings.CutPrefix(target, modulePrefix)
+			if !isCore {
+				continue
+			}
+			dstPkg, _, _ = strings.Cut(dstPkg, "/")
+			if dstPkg == srcPkg {
+				continue
+			}
+			if srcPkg == "core" {
+				t.Errorf("%s: foundational leaf core must not import %s", relPath, dstPkg)
+				continue
+			}
+			dstLayer, known := packageLayer[dstPkg]
+			if !known {
+				t.Errorf("%s: imports unregistered nektar-core package %q", relPath, dstPkg)
+				continue
+			}
+			if dstLayer > srcLayer {
+				t.Errorf("%s: layer violation — %s (L%d) must not import %s (L%d)",
+					relPath, srcPkg, srcLayer, dstPkg, dstLayer)
+			}
+		}
+	})
+}
+
+func TestArchPurityAndKeyCustody(t *testing.T) {
+	forbiddenImports := []string{
+		"codeberg.org/TauCeti/mangle-go",
+		"github.com/yuin/goldmark",
+		"github.com/speakeasy-api/agenthooks",
+		"github.com/baum-ai/goredact",
+		"github.com/consensys/gnark",
+		"github.com/kryptokrates/nektar",
+		"github.com/kryptokrates/nektar-memory",
+	}
+	forbiddenKeySel := map[string]bool{
+		"PrivateKey":          true,
+		"PrivateKeyFromBytes": true,
+		"NewPrivateKey":       true,
+		"PrivKeyFromBytes":    true,
+		"GeneratePrivateKey":  true,
+	}
+	walkProdGoFiles(t, func(relPath string, f *ast.File) {
+		pkg := topPkgName(relPath)
+		for _, imp := range f.Imports {
+			p := strings.Trim(imp.Path.Value, `"`)
+			for _, bad := range forbiddenImports {
+				if p == bad || strings.HasPrefix(p, bad+"/") {
+					t.Errorf("%s: forbidden import %q inside pure shared nektar-core", relPath, p)
+				}
+			}
+			if (pkg == "lattice" || pkg == "receipt" || pkg == "archive") && p == "net/http" {
+				t.Errorf("%s: forbidden net/http import inside offline deterministic package %s", relPath, pkg)
+			}
+		}
+		if !allowedPrivateKeyPkgs[pkg] {
+			ast.Inspect(f, func(n ast.Node) bool {
+				sel, ok := n.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				id, ok := sel.X.(*ast.Ident)
+				if ok && (id.Name == "ec" || id.Name == "dsecp") && forbiddenKeySel[sel.Sel.Name] {
+					t.Errorf("%s: raw %s.%s reference outside allowed key-custody packages", relPath, id.Name, sel.Sel.Name)
+				}
+				return true
+			})
+		}
+	})
+}
+
+func TestArchGuardedBEEFParsing(t *testing.T) {
+	forbidden := map[string]bool{
+		"ParseBeef":                 true,
+		"NewBeefFromBytes":          true,
+		"NewBeefFromAtomicBytes":    true,
+		"NewTransactionFromBEEF":    true,
+		"NewTransactionFromBEEFHex": true,
+		"NewMerklePathFromBinary":   true,
+	}
+	walkProdGoFiles(t, func(relPath string, f *ast.File) {
+		if topPkgName(relPath) == "testkit" {
+			return
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			id, ok := sel.X.(*ast.Ident)
+			if ok && id.Name == "transaction" && forbidden[sel.Sel.Name] {
+				t.Errorf("%s: unguarded transaction.%s violates guarded BEEF invariant (use guard.ParseBEEF)", relPath, sel.Sel.Name)
+			}
+			return true
+		})
+	})
+}

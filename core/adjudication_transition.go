@@ -1,0 +1,297 @@
+package core
+
+import (
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/lightwebinc/bcommon/cbor"
+)
+
+// AdjudicationVerdict enumerates the 3 strict epistemic outcomes of the Robot Judge.
+type AdjudicationVerdict string
+
+const (
+	VerdictProven     AdjudicationVerdict = "PROVEN"
+	VerdictDenied     AdjudicationVerdict = "DENIED"
+	VerdictUnprovable AdjudicationVerdict = "UNPROVABLE"
+)
+
+// ValidAdjudicationVerdict reports whether v is one of PROVEN, DENIED, or UNPROVABLE.
+func ValidAdjudicationVerdict(v AdjudicationVerdict) bool {
+	return v == VerdictProven || v == VerdictDenied || v == VerdictUnprovable
+}
+
+// AdjudicationTransition is the unified v2 Merkle Automaton ledger record replacing the legacy
+// disconnected transition chains. Every step cryptographically commits:
+//   q_i = DSHA256(TagAdjudicationV2 || q_{i-1} || sigma_i || ABoxRoot || Psi || pi || K || H(Pi_i) || out_i || verdict)
+// and is ECDSA-signed by the Robot Judge node key and bound to NektarAnchor.StateHash.
+type AdjudicationTransition struct {
+	Version           uint64              `json:"v"`
+	ID                string              `json:"id"`                          // RFC 9562 UUIDv7
+	Shard             string              `json:"shard"`                       // Law Book shard
+	Seq               uint64              `json:"seq"`                         // strictly monotonic 1..N per shard
+	QueryAtom         string              `json:"queryAtom"`                   // canonical ground Mangle query
+	AtAnchor          int64               `json:"atAnchor,omitempty"`          // -1 or 0 = latest; >=0 historical anchor N
+	PreStateRoot      string              `json:"preStateRoot"`                // 64-hex q_{i-1} (64 zeros at Seq=1)
+	InputDigest       string              `json:"inputDigest"`                 // 64-hex sigma_i = H(query || atAnchor || ctxAttrs)
+	ABoxRoot          string              `json:"aboxRoot"`                    // 64-hex per-tier ABoxIndex top root
+	RulesRoot         string              `json:"rulesRoot"`                   // 64-hex Psi = TieredRulesDAG top root
+	PolicyRoot        string              `json:"policyRoot"`                  // 64-hex pi = PolicyDAG v2 root
+	ClearanceRoot     string              `json:"clearanceRoot"`               // 64-hex K = KeyRing scope root
+	ActorPubHex       string              `json:"actorPubHex,omitempty"`       // 33-byte compressed pubkey of delegated agent (committed inside ClearanceRoot K)
+	RevocationSMTRoot string              `json:"revocationSmtRoot,omitempty"` // 64-hex §19 SMT root pinned at transition time
+	DerivedTier       int                 `json:"derivedTier,omitempty"`       // max(cited fact tiers, fired rule tiers)
+	Verdict           AdjudicationVerdict `json:"verdict"`                     // PROVEN | DENIED | UNPROVABLE
+	DerivationDigest  string              `json:"derivationDigest"`            // 64-hex H(Pi_i) (64 zeros iff UNPROVABLE)
+	OutputDigest      string              `json:"outputDigest"`                // 64-hex H(verdictPayload)
+	PostStateRoot     string              `json:"postStateRoot"`               // 64-hex deterministic q_i
+	TimestampMS       int64               `json:"timestampMs"`                 // unix epoch milliseconds
+	SignerPub         string              `json:"signerPub,omitempty"`         // 33-byte compressed secp256k1 pubkey hex
+	SignatureHex      string              `json:"signatureHex,omitempty"`      // low-S DER ECDSA signature over UnsignedDigest
+	AnchorBatchN      int64               `json:"anchorBatchN,omitempty"`      // post-anchor BSV batch N (>=0 when anchored)
+	AnchorTxID        string              `json:"anchorTxid,omitempty"`        // post-anchor BSV NektarAnchor txid
+}
+
+// ComputeAdjudicationInputDigest computes deterministic sigma_i = DSHA256("nektar:adj-input:v2" || query || atAnchor || ctxAttrs).
+// Nil and empty map[string]string{} normalize identically to nil ("null") so empty-context fixtures
+// and JSON round-trips hash deterministically.
+func ComputeAdjudicationInputDigest(queryAtom string, atAnchor int64, ctxAttrs map[string]string) (string, error) {
+	if len(ctxAttrs) == 0 {
+		ctxAttrs = nil
+	}
+	ctxRaw, err := CanonicalJSON(ctxAttrs)
+	if err != nil {
+		return "", err
+	}
+	var anchorBytes [8]byte
+	// Encode signed int64 deterministically as two's complement uint64 little-endian.
+	uAnchor := uint64(atAnchor) // #nosec G115 -- deterministic wire representation of signed int64
+	copy(anchorBytes[:], U64LE(uAnchor))
+	d := DSHA256(Concat(
+		[]byte("nektar:adj-input:v2"),
+		Field([]byte(strings.TrimSpace(queryAtom))),
+		anchorBytes[:],
+		Field(ctxRaw),
+	))
+	return ToHex(d), nil
+}
+
+// ComputeAdjudicationPostStateRoot deterministically computes q_i from the transition's committed roots and digests.
+func ComputeAdjudicationPostStateRoot(t AdjudicationTransition) (string, error) {
+	fields := []struct {
+		name string
+		val  string
+	}{
+		{"preStateRoot", t.PreStateRoot},
+		{"inputDigest", t.InputDigest},
+		{"aboxRoot", t.ABoxRoot},
+		{"rulesRoot", t.RulesRoot},
+		{"policyRoot", t.PolicyRoot},
+		{"clearanceRoot", t.ClearanceRoot},
+		{"derivationDigest", t.DerivationDigest},
+		{"outputDigest", t.OutputDigest},
+	}
+	parts := make([][]byte, 0, len(fields)+5)
+	parts = append(parts, TagAdjudicationV2, Field([]byte(strings.TrimSpace(t.Shard))), U64LE(t.Seq))
+	for _, f := range fields {
+		if err := validateHex32Lower(f.name, f.val); err != nil {
+			return "", err
+		}
+		raw, _ := hex.DecodeString(f.val)
+		parts = append(parts, raw)
+	}
+	parts = append(parts, Field([]byte(t.Verdict)))
+	if revRoot := strings.TrimSpace(t.RevocationSMTRoot); revRoot != "" {
+		if err := validateHex32Lower("revocationSmtRoot", revRoot); err != nil {
+			return "", err
+		}
+		rawRev, _ := hex.DecodeString(revRoot)
+		parts = append(parts, rawRev)
+	}
+	if t.DerivedTier > 0 {
+		parts = append(parts, U32LE(uint32(t.DerivedTier))) // #nosec G115 -- tier bounded [0..100]
+	}
+	return ToHex(DSHA256(Concat(parts...))), nil
+}
+
+// EncodeUnsignedAdjudicationCBOR produces canonical RFC 8949 CBOR bytes over all fields except SignatureHex
+// and post-anchor pointers (AnchorBatchN, AnchorTxID).
+func EncodeUnsignedAdjudicationCBOR(t AdjudicationTransition) ([]byte, error) {
+	ts := uint64(max(t.TimestampMS, 0))
+	m := cbor.Map{
+		{Key: uint64(0), Val: t.Version},
+		{Key: uint64(1), Val: t.ID},
+		{Key: uint64(2), Val: t.Shard},
+		{Key: uint64(3), Val: t.Seq},
+		{Key: uint64(4), Val: t.QueryAtom},
+		{Key: uint64(5), Val: t.AtAnchor},
+		{Key: uint64(6), Val: t.PreStateRoot},
+		{Key: uint64(7), Val: t.InputDigest},
+		{Key: uint64(8), Val: t.ABoxRoot},
+		{Key: uint64(9), Val: t.RulesRoot},
+		{Key: uint64(10), Val: t.PolicyRoot},
+		{Key: uint64(11), Val: t.ClearanceRoot},
+		{Key: uint64(12), Val: string(t.Verdict)},
+		{Key: uint64(13), Val: t.DerivationDigest},
+		{Key: uint64(14), Val: t.OutputDigest},
+		{Key: uint64(15), Val: t.PostStateRoot},
+		{Key: uint64(16), Val: ts},
+		{Key: uint64(17), Val: strings.ToLower(strings.TrimSpace(t.SignerPub))},
+	}
+	if revRoot := strings.ToLower(strings.TrimSpace(t.RevocationSMTRoot)); revRoot != "" {
+		m = append(m, cbor.Map{{Key: uint64(18), Val: revRoot}}...)
+	}
+	if t.DerivedTier > 0 {
+		m = append(m, cbor.Map{{Key: uint64(19), Val: uint64(t.DerivedTier)}}...)
+	}
+	return cbor.Encode(m)
+}
+
+// ComputeAdjudicationSigningDigest computes the 32-byte signing digest over the unsigned CBOR transition.
+func ComputeAdjudicationSigningDigest(t AdjudicationTransition) ([]byte, error) {
+	raw, err := EncodeUnsignedAdjudicationCBOR(t)
+	if err != nil {
+		return nil, err
+	}
+	return DSHA256(Concat(TagAdjudicationV2, raw)), nil
+}
+
+// FinalizeAdjudicationTransition fills defaults (Version=2, ID, zero-hex empty roots, PostStateRoot)
+// and signs the transition with signDigest when non-nil.
+func FinalizeAdjudicationTransition(
+	t AdjudicationTransition,
+	signerPubHex string,
+	signDigest func(digest32 []byte) ([]byte, error),
+) (AdjudicationTransition, error) {
+	t.Version = 2
+	if strings.TrimSpace(t.ID) == "" {
+		id, err := NewTraceUUIDv7()
+		if err != nil {
+			return AdjudicationTransition{}, err
+		}
+		t.ID = id
+	}
+	zero64 := strings.Repeat("0", 64)
+	if strings.TrimSpace(t.PreStateRoot) == "" {
+		t.PreStateRoot = zero64
+	}
+	if strings.TrimSpace(t.ABoxRoot) == "" {
+		t.ABoxRoot = zero64
+	}
+	if strings.TrimSpace(t.RulesRoot) == "" {
+		t.RulesRoot = zero64
+	}
+	if strings.TrimSpace(t.PolicyRoot) == "" {
+		t.PolicyRoot = zero64
+	}
+	if strings.TrimSpace(t.ClearanceRoot) == "" {
+		t.ClearanceRoot = zero64
+	}
+	if strings.TrimSpace(t.DerivationDigest) == "" {
+		t.DerivationDigest = zero64
+	}
+	postQ, err := ComputeAdjudicationPostStateRoot(t)
+	if err != nil {
+		return AdjudicationTransition{}, err
+	}
+	t.PostStateRoot = postQ
+	if strings.TrimSpace(signerPubHex) != "" {
+		t.SignerPub = strings.ToLower(strings.TrimSpace(signerPubHex))
+	}
+	if signDigest != nil {
+		dig, dErr := ComputeAdjudicationSigningDigest(t)
+		if dErr != nil {
+			return AdjudicationTransition{}, dErr
+		}
+		sig, sErr := signDigest(dig)
+		if sErr != nil {
+			return AdjudicationTransition{}, sErr
+		}
+		t.SignatureHex = hex.EncodeToString(sig)
+	}
+	if err := VerifyAdjudicationTransition(t, ""); err != nil {
+		return AdjudicationTransition{}, err
+	}
+	return t, nil
+}
+
+// VerifyAdjudicationTransition verifies structural invariants, PostStateRoot determinism,
+// DerivationDigest/Verdict consistency, and ECDSA signature (when SignatureHex or expectedPubHex is set).
+func VerifyAdjudicationTransition(t AdjudicationTransition, expectedPubHex string) error {
+	if t.Version != 2 {
+		return fmt.Errorf("adjudication: unsupported version %d (require 2)", t.Version)
+	}
+	if err := ValidateUUIDv7(t.ID); err != nil {
+		return err
+	}
+	if strings.TrimSpace(t.Shard) == "" || strings.TrimSpace(t.QueryAtom) == "" {
+		return errors.New("adjudication: shard and queryAtom are required")
+	}
+	if t.Seq == 0 {
+		return errors.New("adjudication: seq must be >= 1")
+	}
+	if !ValidAdjudicationVerdict(t.Verdict) {
+		return fmt.Errorf("adjudication: invalid verdict %q", t.Verdict)
+	}
+	zero64 := strings.Repeat("0", 64)
+	if t.Seq == 1 && t.PreStateRoot != zero64 {
+		return errors.New("adjudication: seq=1 requires 64-zero preStateRoot")
+	}
+	if t.Verdict == VerdictUnprovable && t.DerivationDigest != zero64 {
+		return errors.New("adjudication: UNPROVABLE verdict must carry 64-zero derivationDigest")
+	}
+	if t.Verdict == VerdictProven && t.DerivationDigest == zero64 {
+		return errors.New("adjudication: PROVEN verdict cannot carry 64-zero derivationDigest")
+	}
+	wantPost, err := ComputeAdjudicationPostStateRoot(t)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(wantPost, strings.TrimSpace(t.PostStateRoot)) {
+		return fmt.Errorf("adjudication: postStateRoot mismatch (got %s, want %s)", t.PostStateRoot, wantPost)
+	}
+	if strings.TrimSpace(expectedPubHex) != "" {
+		if !strings.EqualFold(strings.TrimSpace(t.SignerPub), strings.TrimSpace(expectedPubHex)) {
+			return errors.New("adjudication: signerPub mismatch")
+		}
+	}
+	if strings.TrimSpace(t.SignatureHex) != "" {
+		sigBytes, sErr := hex.DecodeString(strings.TrimSpace(t.SignatureHex))
+		if sErr != nil {
+			return fmt.Errorf("adjudication: invalid signatureHex: %w", sErr)
+		}
+		dig, dErr := ComputeAdjudicationSigningDigest(t)
+		if dErr != nil {
+			return dErr
+		}
+		if err := FastVerifyStrictBytes(t.SignerPub, sigBytes, dig); err != nil {
+			return fmt.Errorf("adjudication: ECDSA signature verification failed: %w", err)
+		}
+	} else if strings.TrimSpace(expectedPubHex) != "" {
+		return errors.New("adjudication: expected signed transition but signatureHex is empty")
+	}
+	return nil
+}
+
+// VerifyAdjudicationChain verifies sequential PreStateRoot -> PostStateRoot chaining across a shard's transitions.
+func VerifyAdjudicationChain(chain []AdjudicationTransition, expectedPubHex string) (string, error) {
+	if len(chain) == 0 {
+		return strings.Repeat("0", 64), nil
+	}
+	prevQ := strings.Repeat("0", 64)
+	for i, t := range chain {
+		if err := VerifyAdjudicationTransition(t, expectedPubHex); err != nil {
+			return "", fmt.Errorf("adjudication chain[%d]: %w", i, err)
+		}
+		if t.Seq != uint64(i+1) {
+			return "", fmt.Errorf("adjudication chain[%d]: expected seq %d, got %d", i, i+1, t.Seq)
+		}
+		if !strings.EqualFold(t.PreStateRoot, prevQ) {
+			return "", fmt.Errorf("adjudication chain[%d]: preStateRoot %s != previous postStateRoot %s", i, t.PreStateRoot, prevQ)
+		}
+		prevQ = t.PostStateRoot
+	}
+	return prevQ, nil
+}
