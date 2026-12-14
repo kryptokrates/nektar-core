@@ -66,6 +66,41 @@ func RecomputeBatchMetaHash(rawJSON []byte) ([]byte, bool) {
 	if m.Version == 1 && len(stepQB) == 0 && len(smtB) == 0 {
 		return ComputeBatchMetaHash(treeB, polB, ontB), true
 	}
+	if m.Version == 2 && len(smtB) == 0 {
+		// Read-only backward compatibility for pre-v0.4 BSV Mainnet v2 anchors
+		// (e.g. block #977626) whose on-chain StateHash committed TagBatchMetaV2
+		// over (treeHash, policyHash, ontologyHash, auxRoot, [headStepStateQ]).
+		var legacy struct {
+			AuxRoot string `json:"zkRoot"`
+		}
+		if err := json.Unmarshal(rawJSON, &legacy); err != nil {
+			return nil, false
+		}
+		auxB, okAux := decodeMetaHex32(legacy.AuxRoot)
+		if !okAux {
+			return nil, false
+		}
+		if len(stepQB) == 32 && !EqualBytes(stepQB, Zero32Bytes()) {
+			return DSHA256(Concat(TagBatchMetaV2, pad32(treeB), pad32(polB), pad32(ontB), pad32(auxB), stepQB)), true
+		}
+		return DSHA256(Concat(TagBatchMetaV2, pad32(treeB), pad32(polB), pad32(ontB), pad32(auxB))), true
+	}
+	if m.Version == 3 {
+		// Read-only backward compatibility for pre-03ecbc53 v3 anchors that included
+		// a non-empty legacy auxRoot ("zkRoot") alongside headStepStateQ and revocationSmtRoot.
+		var legacy struct {
+			AuxRoot string `json:"zkRoot"`
+		}
+		if err := json.Unmarshal(rawJSON, &legacy); err == nil && strings.TrimSpace(legacy.AuxRoot) != "" {
+			auxB, okAux := decodeMetaHex32(legacy.AuxRoot)
+			if !okAux {
+				return nil, false
+			}
+			if len(smtB) == 32 && !EqualBytes(smtB, Zero32Bytes()) {
+				return DSHA256(Concat(TagBatchMetaV3, pad32(treeB), pad32(polB), pad32(ontB), pad32(auxB), pad32(stepQB), smtB)), true
+			}
+		}
+	}
 	return ComputeBatchMetaHashWithState(treeB, polB, ontB, stepQB, smtB), true
 }
 
