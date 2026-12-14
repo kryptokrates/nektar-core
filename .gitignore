@@ -1,0 +1,9 @@
+# Build & test artifacts
+*.exe
+*.test
+*.out
+.DS_Store
+Thumbs.db
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
