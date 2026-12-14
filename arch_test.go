@@ -18,6 +18,7 @@ var packageLayer = map[string]int{
 	"buildinfo": 0,
 	"core":      0,
 	"eventbus":  0,
+	"ilangcore": 0,
 	"store":     0,
 	"telemetry": 0,
 

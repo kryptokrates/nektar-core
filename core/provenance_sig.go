@@ -205,13 +205,21 @@ func ParseProvenanceBlock(rawLine string) (*CanonicalProvenanceBlock, error) {
 		blk.KV = kv
 		blk.KeyOrder = ord
 	default:
-		pos, kv, ord := splitFields(head, "|")
-		blk.Positional = pos
-		if len(pos) > 0 {
-			blk.Entity = pos[0]
+		if extra != "" {
+			blk.Entity = head
+			pos, kv, ord := splitFields(extra, "|")
+			blk.Positional = pos
+			blk.KV = kv
+			blk.KeyOrder = ord
+		} else {
+			pos, kv, ord := splitFields(head, "|")
+			blk.Positional = pos
+			if len(pos) > 0 {
+				blk.Entity = pos[0]
+			}
+			blk.KV = kv
+			blk.KeyOrder = ord
 		}
-		blk.KV = kv
-		blk.KeyOrder = ord
 	}
 
 	blk.SigHex = strings.ToLower(strings.TrimSpace(blk.KV["sig"]))
