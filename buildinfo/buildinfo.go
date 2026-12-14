@@ -13,7 +13,7 @@ import (
 // Linker-injectable build metadata (`-ldflags "-X github.com/kryptokrates/nektar/internal/buildinfo.Version=..."`).
 // Must remain `var` (never `const`) so the Go linker applies `-X` overrides on release builds.
 var (
-	Version = "0.5.5"
+	Version = "0.6.0"
 	Commit  = "dev"
 	Date    = "unknown"
 
@@ -22,9 +22,9 @@ var (
 	ReleasePubKeyHex = "7864b0939e60fa6e2c960caa779a1b917dcc362931e00a8e292d1ac8f8aa1bb8"
 
 	// BRC-179 build-pinned SHA-256 capability manifest fingerprints (linker-injectable on release builds).
-	PinnedCapabilityManifestStrictReadOnly = "db1d3168a8765724a28a5e65af5f4568748902365f949ed3f0b0b85eb61e57c4"
-	PinnedCapabilityManifestJudge          = "e413e15fa8730c64a93b46b2216b1bed164cb80dd71c57c3faa826549a50ecb8"
-	PinnedCapabilityManifestOperator       = "98d17227458b848a0ab0d55f7be45b8cd5c928b850fa767ef5f1834f891ddda1"
+	PinnedCapabilityManifestStrictReadOnly = "992f866529c8807ea5e12aabc56f138624ba2015a08b103ddac6966929f45db1"
+	PinnedCapabilityManifestJudge          = "f56a6408d7c684463a37134b135a827fefed6840486d55d3bf8a534cf8ff082b"
+	PinnedCapabilityManifestOperator       = "5da0461f4be549382f6b1f07b729e77dfea9a75f68d58efe48ffb6b54887ed47"
 )
 
 const (
@@ -50,7 +50,7 @@ var (
 func CleanVersion() string {
 	v := strings.TrimPrefix(strings.TrimSpace(Version), "v")
 	if v == "" {
-		return "0.5.5"
+		return "0.6.0"
 	}
 	return v
 }
