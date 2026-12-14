@@ -451,7 +451,7 @@ func verifyCapsuleAnchors(
 			rep.Reason = fmt.Sprintf("anchor batch gap: expected n=%d got %d", cur.expectedN, a.N)
 			return nil
 		}
-		if isSponsored, _, bh, sErr := verifycore.VerifySponsoredBatchAnchor(ctx, a.RootHex, a.TxID, a.Size, a.BatchMetaJSON, verifycore.CompositeVerifyOptions{
+		if isSponsored, _, bh, sErr := verifycore.VerifySponsoredBatchAnchor(ctx, a.RootHex, a.TxID, a.Size, a.BatchMetaJSON, a.Beef, verifycore.CompositeVerifyOptions{
 			Tracker:           opts.Tracker,
 			OfflineStructural: opts.MemoryMode || opts.Tracker == nil,
 			AllowUnsettled:    true,

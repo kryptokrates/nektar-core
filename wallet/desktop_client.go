@@ -188,21 +188,27 @@ type desktopOriginTransport struct {
 	defaultOriginator string
 }
 
+func isIdempotentDesktopReadPath(path string) bool {
+	switch strings.TrimPrefix(strings.TrimSpace(path), "/") {
+	case "getNetwork", "isAuthenticated", "getVersion", "getPublicKey":
+		return true
+	default:
+		return false
+	}
+}
+
 func (t *desktopOriginTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	clone := req.Clone(req.Context())
 	orig := t.defaultOriginator
 	if v, ok := req.Context().Value(desktopOriginatorCtxKey{}).(string); ok && strings.TrimSpace(v) != "" {
 		orig = v
 	}
 	originURL, origHost := NormalizeDesktopOrigin(orig)
-	clone.Header.Set("Origin", originURL)
-	clone.Header.Set("Originator", origHost)
-	clone.Header.Set("Accept", "application/json")
-	clone.Header.Set("Content-Type", "application/json")
 
-	if clone.Body != nil {
-		body, err := io.ReadAll(clone.Body)
-		_ = clone.Body.Close()
+	var body []byte
+	if req.Body != nil {
+		var err error
+		body, err = io.ReadAll(req.Body)
+		_ = req.Body.Close()
 		if err != nil {
 			return nil, err
 		}
@@ -210,19 +216,44 @@ func (t *desktopOriginTransport) RoundTrip(req *http.Request) (*http.Response, e
 		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 			body = []byte("{}")
 		}
-		clone.Body = io.NopCloser(bytes.NewReader(body))
-		clone.ContentLength = int64(len(body))
 	} else {
-		body := []byte("{}")
-		clone.Body = io.NopCloser(bytes.NewReader(body))
-		clone.ContentLength = int64(len(body))
+		body = []byte("{}")
 	}
 
 	rt := t.base
 	if rt == nil {
 		rt = http.DefaultTransport
 	}
-	return rt.RoundTrip(clone)
+	maxAttempts := 1
+	if isIdempotentDesktopReadPath(req.URL.Path) {
+		maxAttempts = 2
+	}
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		clone := req.Clone(req.Context())
+		clone.Header.Set("Origin", originURL)
+		clone.Header.Set("Originator", origHost)
+		clone.Header.Set("Accept", "application/json")
+		clone.Header.Set("Content-Type", "application/json")
+		clone.Body = io.NopCloser(bytes.NewReader(body))
+		clone.ContentLength = int64(len(body))
+
+		resp, err := rt.RoundTrip(clone)
+		if err != nil || attempt >= maxAttempts || resp.StatusCode != http.StatusServiceUnavailable {
+			return resp, err
+		}
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		if !strings.Contains(string(respBody), "WALLET_BRIDGE_UNAVAILABLE") {
+			resp.Body = io.NopCloser(bytes.NewReader(respBody))
+			return resp, nil
+		}
+		select {
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return nil, errors.New("desktop wallet: exhausted read retries")
 }
 
 // DesktopJSONClient adapts go-sdk's official substrates.HTTPWalletJSON to sdkwallet.Interface

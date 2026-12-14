@@ -336,6 +336,12 @@ func FundFromWireWallet(ctx context.Context, wireURL string, amountSats uint64, 
 				target.logf("wallet desktop bridge: delete pending BRC-29 %d: %v", pendingID, dErr)
 			}
 		}
+		errLow := strings.ToLower(err.Error())
+		if strings.Contains(errLow, "wallet_bridge_unavailable") || strings.Contains(errLow, "client.timeout") || strings.Contains(errLow, "context deadline exceeded") {
+			if fundAddr := strings.TrimSpace(target.FundAddress()); fundAddr != "" {
+				return nil, fmt.Errorf("wallet desktop bridge: BSV Desktop popup unavailable or timed out (%w) — send BSV directly from BSV Desktop -> Payments to %s, then run 'nektar wallet sync'", err, fundAddr)
+			}
+		}
 		return nil, fmt.Errorf("wallet desktop bridge: desktop CreateAction: %w", err)
 	}
 	txidStr := actRes.Txid.String()

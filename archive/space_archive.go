@@ -427,7 +427,7 @@ func verifySingleArchiveAnchor(ctx context.Context, idx int, a ArchiveAnchorProo
 		failArchive(cur.rep, fmt.Sprintf("anchor batch gap or invalid counts: expected n=%d got %d", cur.expectedN, a.N))
 		return false
 	}
-	if isSponsored, _, bh, sErr := VerifySponsoredBatchAnchor(ctx, a.RootHex, a.TxID, a.Size, a.BatchMetaJSON, CompositeVerifyOptions{
+	if isSponsored, _, bh, sErr := VerifySponsoredBatchAnchor(ctx, a.RootHex, a.TxID, a.Size, a.BatchMetaJSON, a.Beef, CompositeVerifyOptions{
 		Tracker:           cur.opts.Tracker,
 		OfflineStructural: cur.opts.OfflineStructural,
 		AllowUnsettled:    true,

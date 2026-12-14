@@ -12,6 +12,7 @@ import (
 	"time"
 
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
+	"github.com/lightwebinc/bcommon/guard"
 
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
@@ -47,30 +48,72 @@ type sponsorNotarizeRespWire struct {
 	HubAuthorship *contracts.AnchorAuthorship `json:"hubAuthorship"`
 }
 
-// SetSponsorNotarizeRelay configures the Zero-Wallet Sponsored Notarization Hub origin (e.g. `https://hub.nektar.run`
-// or an `httptest` Hub URL) used automatically when a user Space has 0 spendable satoshis.
+func normalizeSponsorRelayList(raw []string) []string {
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		for _, part := range strings.Split(entry, ",") {
+			u := strings.TrimRight(strings.TrimSpace(part), "/")
+			if u == "" || strings.EqualFold(u, "off") || strings.EqualFold(u, "none") {
+				continue
+			}
+			key := strings.ToLower(u)
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// SetSponsorNotarizeRelay configures one or more comma-separated Zero-Wallet Sponsored Notarization
+// Hub origins (e.g. `https://overlay.nektar.run,https://overlay2.nektar.run` or an `httptest` URL)
+// used automatically in order when a user Space has 0 spendable satoshis.
 func (s *Service) SetSponsorNotarizeRelay(baseURL string, hc *http.Client) {
 	if s == nil {
 		return
 	}
+	s.SetSponsorNotarizeRelays([]string{baseURL}, hc)
+}
+
+// SetSponsorNotarizeRelays configures an ordered failover list of Zero-Wallet Sponsored Notarization
+// Hub origins. If the primary Hub is unreachable, rate-limited, or out of funds (HTTP 402/429/5xx),
+// AnchorShard automatically fails over to the next Hub in order.
+func (s *Service) SetSponsorNotarizeRelays(urls []string, hc *http.Client) {
+	if s == nil {
+		return
+	}
+	norm := normalizeSponsorRelayList(urls)
 	s.sponsorMu.Lock()
-	s.sponsorNotarizeURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	s.sponsorNotarizeURLs = norm
 	s.sponsorHTTP = hc
 	s.sponsorMu.Unlock()
 }
 
-func (s *Service) activeSponsorRelay() (string, *http.Client) {
+func (s *Service) activeSponsorRelays() ([]string, *http.Client) {
 	if s == nil {
-		return "", nil
+		return nil, nil
 	}
 	s.sponsorMu.RLock()
-	u := s.sponsorNotarizeURL
+	urls := append([]string(nil), s.sponsorNotarizeURLs...)
 	hc := s.sponsorHTTP
 	s.sponsorMu.RUnlock()
-	if u == "" {
-		u = strings.TrimRight(strings.TrimSpace(os.Getenv("NEKTAR_NOTARIZE_URL")), "/")
+	if len(urls) == 0 {
+		if env := strings.TrimSpace(os.Getenv("NEKTAR_NOTARIZE_URL")); env != "" && !strings.EqualFold(env, "off") && !strings.EqualFold(env, "none") {
+			urls = normalizeSponsorRelayList([]string{env})
+		}
 	}
-	return u, hc
+	return urls, hc
+}
+
+func (s *Service) activeSponsorRelay() (string, *http.Client) {
+	urls, hc := s.activeSponsorRelays()
+	if len(urls) == 0 {
+		return "", hc
+	}
+	return urls[0], hc
 }
 
 func decodeSponsoredBatchEnvelope(batchMetaJSON []byte) (*SponsoredBatchEnvelope, bool) {
@@ -102,8 +145,8 @@ func (s *Service) shouldSponsorZeroWalletSpace(shard string) bool {
 	if IsSystemShard(shard) || s == nil || s.port == nil {
 		return false
 	}
-	u, _ := s.activeSponsorRelay()
-	if u == "" {
+	urls, _ := s.activeSponsorRelays()
+	if len(urls) == 0 {
 		return false
 	}
 	return s.port.BalanceSats() == 0
@@ -115,6 +158,15 @@ func isInsufficientFundsAnchorErr(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "insufficient") || strings.Contains(msg, "no spendable") || strings.Contains(msg, "not enough funds")
+}
+
+type sponsorHTTPError struct {
+	StatusCode int
+	Body       string
+}
+
+func (e *sponsorHTTPError) Error() string {
+	return fmt.Sprintf("sponsor notarize HTTP %d: %s", e.StatusCode, e.Body)
 }
 
 func (s *Service) postSponsorNotarizeBRC104(ctx context.Context, targetURL string, hc *http.Client, payload []byte) ([]byte, error) {
@@ -140,7 +192,7 @@ func (s *Service) postSponsorNotarizeBRC104(ctx context.Context, targetURL strin
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("sponsor notarize HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return nil, &sponsorHTTPError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(raw))}
 	}
 	return raw, nil
 }
@@ -160,8 +212,8 @@ type sponsorBatchIn struct {
 }
 
 func (s *Service) anchorShardViaSponsorRelay(ctx context.Context, in sponsorBatchIn) (*store.BatchAnchor, error) {
-	baseURL, hc := s.activeSponsorRelay()
-	if baseURL == "" {
+	relays, hc := s.activeSponsorRelays()
+	if len(relays) == 0 {
 		return nil, errors.New("sponsor notarize: relay URL not configured")
 	}
 	submitterPub, _ := s.activeSignerIdentity(ctx)
@@ -190,16 +242,7 @@ func (s *Service) anchorShardViaSponsorRelay(ctx context.Context, in sponsorBatc
 	if err != nil {
 		return nil, err
 	}
-	respBytes, err := s.postSponsorNotarizeBRC104(ctx, baseURL+"/v1/notarize/root", hc, reqBody)
-	if err != nil {
-		return nil, err
-	}
-	var parsed sponsorNotarizeRespWire
-	if err := json.Unmarshal(respBytes, &parsed); err != nil {
-		return nil, fmt.Errorf("sponsor notarize decode response: %w", err)
-	}
 
-	// Verify leaf 0's CompositeNotarizationProof locally BEFORE trusting or recording the Hub's proof!
 	mp0, err := core.ComputeMerkleProof(in.leaves, 0)
 	if err != nil {
 		return nil, err
@@ -208,21 +251,56 @@ func (s *Service) anchorShardViaSponsorRelay(ctx context.Context, in sponsorBatc
 	for i, sib := range mp0.Siblings {
 		sibs0[i] = core.ToHex(sib)
 	}
-	probeCNP := &verifycore.CompositeNotarizationProof{
-		Version:         1,
-		SpaceLeaf:       core.ToHex(in.leaves[0]),
-		SpaceLeafIndex:  0,
-		SpaceBatchSize:  batchSize,
-		SpacePath:       sibs0,
-		SpaceMerkleRoot: rootHex,
-		SpaceBatchSig:   sigHex,
-		SubmitterPub:    submitterPub,
-		HubProof:        parsed.HubProof,
-		HubAuthorship:   parsed.HubAuthorship,
+
+	var (
+		parsed      sponsorNotarizeRespWire
+		anchorState string
+		attemptErrs []string
+		succeeded   bool
+	)
+	for _, baseURL := range relays {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		respBytes, pErr := s.postSponsorNotarizeBRC104(ctx, baseURL+"/v1/notarize/root", hc, reqBody)
+		if pErr != nil {
+			var httpErr *sponsorHTTPError
+			if (errors.As(pErr, &httpErr) && httpErr.StatusCode == http.StatusBadRequest) ||
+				strings.Contains(pErr.Error(), "request failed with status: 400") {
+				return nil, fmt.Errorf("%s: %w", baseURL, pErr)
+			}
+			attemptErrs = append(attemptErrs, fmt.Sprintf("%s: %v", baseURL, pErr))
+			continue
+		}
+		var cand sponsorNotarizeRespWire
+		if jErr := json.Unmarshal(respBytes, &cand); jErr != nil {
+			attemptErrs = append(attemptErrs, fmt.Sprintf("%s: decode response: %v", baseURL, jErr))
+			continue
+		}
+		probeCNP := &verifycore.CompositeNotarizationProof{
+			Version:         1,
+			SpaceLeaf:       core.ToHex(in.leaves[0]),
+			SpaceLeafIndex:  0,
+			SpaceBatchSize:  batchSize,
+			SpacePath:       sibs0,
+			SpaceMerkleRoot: rootHex,
+			SpaceBatchSig:   sigHex,
+			SubmitterPub:    submitterPub,
+			HubProof:        cand.HubProof,
+			HubAuthorship:   cand.HubAuthorship,
+		}
+		st, vErr := s.verifyCompositeProofLocal(ctx, probeCNP)
+		if vErr != nil {
+			attemptErrs = append(attemptErrs, fmt.Sprintf("%s: invalid proof: %v", baseURL, vErr))
+			continue
+		}
+		parsed = cand
+		anchorState = st
+		succeeded = true
+		break
 	}
-	anchorState, vErr := s.verifyCompositeProofLocal(ctx, probeCNP)
-	if vErr != nil {
-		return nil, fmt.Errorf("sponsor notarize returned invalid proof: %w", vErr)
+	if !succeeded {
+		return nil, fmt.Errorf("sponsor notarize failed across %d hub(s): %s", len(relays), strings.Join(attemptErrs, "; "))
 	}
 
 	envRaw, err := json.Marshal(SponsoredBatchEnvelope{
@@ -300,22 +378,43 @@ func (s *Service) verifySponsoredTargetForRecall(
 	env *SponsoredBatchEnvelope,
 ) (*contracts.ProofBundle, *contracts.VerifyResult) {
 	cnp := buildCompositeProofFromSponsoredTarget(rec, pathHex, target, env)
-	cpProof := env.HubProof
+	cpProof := cnp.HubProof
 	aState, vErr := s.verifyCompositeProofLocal(ctx, cnp)
 	if vErr != nil {
 		return &cpProof, &contracts.VerifyResult{OK: false, AnchorState: "invalid", Reason: vErr.Error()}
+	}
+	var bh uint32
+	if target != nil && target.BlockHeight > 0 {
+		bh = uint32(target.BlockHeight) //nolint:gosec // checked > 0
+	}
+	hdrTime := cpProof.Anchor.HeaderTimeUnix
+	if aState == "mined" && hdrTime == 0 && s.port != nil && bh > 0 && len(cpProof.AnchorBEEF) > 0 {
+		if _, tx, _, pErr := guard.ParseBEEF(cpProof.AnchorBEEF, guard.DefaultBound); pErr == nil && tx != nil && tx.MerklePath != nil {
+			if root, rErr := tx.MerklePath.ComputeRoot(tx.TxID()); rErr == nil && root != nil {
+				if _, ts, _, hErr := s.port.BlockHeaderForRoot(ctx, bh, root); hErr == nil && ts > 0 {
+					hdrTime = ts
+				}
+			}
+		}
 	}
 	return &cpProof, &contracts.VerifyResult{
 		OK:               aState == "mined",
 		Settled:          aState == "mined",
 		AncestryVerified: true,
 		AnchorState:      aState,
-		HeaderTimeUnix:   env.HubProof.Anchor.HeaderTimeUnix,
+		BlockHeight:      bh,
+		HeaderTimeUnix:   hdrTime,
 		Reason:           map[bool]string{true: "", false: "Unsettled"}[aState == "mined"],
 	}
 }
 
 func buildCompositeProofFromSponsoredTarget(rec store.FragmentRecord, pathHex []string, target *store.BatchAnchor, env *SponsoredBatchEnvelope) *verifycore.CompositeNotarizationProof {
+	hubProof := env.HubProof
+	if target != nil && len(target.Beef) > 0 {
+		if upgraded, err := verifycore.UpgradeHubProofBEEF(&env.HubProof, target.Beef); err == nil {
+			hubProof = upgraded
+		}
+	}
 	return &verifycore.CompositeNotarizationProof{
 		Version:         1,
 		SpaceLeaf:       rec.Leaf,
@@ -325,7 +424,7 @@ func buildCompositeProofFromSponsoredTarget(rec store.FragmentRecord, pathHex []
 		SpaceMerkleRoot: target.RootHex,
 		SpaceBatchSig:   env.SpaceBatchSig,
 		SubmitterPub:    env.SubmitterPub,
-		HubProof:        env.HubProof,
+		HubProof:        hubProof,
 		HubAuthorship:   env.HubAuthorship,
 	}
 }

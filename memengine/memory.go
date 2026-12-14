@@ -166,9 +166,9 @@ type Service struct {
 	onSupersede        func(ev SupersessionEvent)
 	anchorHoldMu       sync.RWMutex
 	anchorHoldFn       func(space string, seq int64) bool
-	sponsorMu          sync.RWMutex
-	sponsorNotarizeURL string
-	sponsorHTTP        *http.Client
+	sponsorMu           sync.RWMutex
+	sponsorNotarizeURLs []string
+	sponsorHTTP         *http.Client
 	revMu              sync.RWMutex
 	revocationSMT      *core.SparseMerkleTree
 	auditMu            sync.RWMutex

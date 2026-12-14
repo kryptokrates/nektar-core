@@ -210,7 +210,7 @@ func TestCompositeNotarizationProofAndOddLeafDuplicationDefense(t *testing.T) {
 
 	// VerifySponsoredBatchAnchor: valid envelope passes offline structural verification,
 	// non-sponsored metadata returns isSponsored=false, and tampered batchSize / HubAuthorship fails closed.
-	if isSp, _, _, err := VerifySponsoredBatchAnchor(context.Background(), spaceRootHex, hubPB.Anchor.TxID, 3, []byte(`{"v":3}`), CompositeVerifyOptions{OfflineStructural: true}); isSp || err != nil {
+	if isSp, _, _, err := VerifySponsoredBatchAnchor(context.Background(), spaceRootHex, hubPB.Anchor.TxID, 3, []byte(`{"v":3}`), nil, CompositeVerifyOptions{OfflineStructural: true}); isSp || err != nil {
 		t.Fatalf("expected non-sponsored meta passthrough, got isSp=%v err=%v", isSp, err)
 	}
 	metaRaw, err := json.Marshal(map[string]any{
@@ -228,11 +228,15 @@ func TestCompositeNotarizationProofAndOddLeafDuplicationDefense(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	isSp, st, _, err := VerifySponsoredBatchAnchor(context.Background(), spaceRootHex, hubPB.Anchor.TxID, 3, metaRaw, CompositeVerifyOptions{OfflineStructural: true})
+	isSp, st, _, err := VerifySponsoredBatchAnchor(context.Background(), spaceRootHex, hubPB.Anchor.TxID, 3, metaRaw, nil, CompositeVerifyOptions{OfflineStructural: true})
 	if err != nil || !isSp || st != "mined" {
 		t.Fatalf("VerifySponsoredBatchAnchor valid failed: isSp=%v st=%q err=%v", isSp, st, err)
 	}
-	if isSp, _, _, err := VerifySponsoredBatchAnchor(context.Background(), spaceRootHex, hubPB.Anchor.TxID, 4, metaRaw, CompositeVerifyOptions{OfflineStructural: true}); !isSp || err == nil {
+	if isSp, _, _, err := VerifySponsoredBatchAnchor(context.Background(), spaceRootHex, hubPB.Anchor.TxID, 4, metaRaw, nil, CompositeVerifyOptions{OfflineStructural: true}); !isSp || err == nil {
 		t.Fatalf("expected tampered batchSize to fail closed, got isSp=%v err=%v", isSp, err)
+	}
+	// Attack 4: passing an upgraded BEEF belonging to a different TxID MUST fail closed.
+	if isSp, _, _, err := VerifySponsoredBatchAnchor(context.Background(), spaceRootHex, hubPB.Anchor.TxID, 3, metaRaw, rawRootHubPB.AnchorBEEF, CompositeVerifyOptions{OfflineStructural: true}); !isSp || err == nil || !strings.Contains(err.Error(), "mismatches") {
+		t.Fatalf("expected mismatched upgraded BEEF txid to fail closed, got isSp=%v err=%v", isSp, err)
 	}
 }

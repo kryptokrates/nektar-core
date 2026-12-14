@@ -173,14 +173,55 @@ type sponsoredBatchEnvelopeWire struct {
 	HubAuthorship  *contracts.AnchorAuthorship `json:"hubAuthorship"`
 }
 
+// UpgradeHubProofBEEF returns a copy of pb with its AnchorBEEF upgraded to upgradedBeef when
+// upgradedBeef is a valid AtomicBEEF for the exact same TxID carrying a mined MerklePath (BUMP).
+// This allows RefreshAnchorProofs to upgrade 0-conf sponsored anchors to "mined" via BatchAnchor.Beef
+// without mutating the user-signed BatchMetaJSON envelope.
+func UpgradeHubProofBEEF(pb *contracts.ProofBundle, upgradedBeef []byte) (contracts.ProofBundle, error) {
+	if pb == nil {
+		return contracts.ProofBundle{}, errors.New("missing ProofBundle")
+	}
+	out := *pb
+	if len(upgradedBeef) == 0 {
+		return out, nil
+	}
+	_, tx, txHash, err := guard.ParseBEEF(upgradedBeef, guard.DefaultBound)
+	if err != nil || tx == nil {
+		return out, fmt.Errorf("invalid upgraded anchor BEEF: %w", err)
+	}
+	gotTxID := tx.TxID().String()
+	if txHash != nil && txHash.String() != "" {
+		gotTxID = txHash.String()
+	}
+	wantTxID := strings.TrimSpace(pb.Anchor.TxID)
+	if wantTxID != "" && !strings.EqualFold(gotTxID, wantTxID) {
+		return out, fmt.Errorf("upgraded anchor BEEF txid %s mismatches HubProof.Anchor.TxID %s", gotTxID, wantTxID)
+	}
+	if tx.MerklePath == nil {
+		return out, nil
+	}
+	out.AnchorBEEF = upgradedBeef
+	out.Anchor.AnchorBEEF = upgradedBeef
+	if len(out.ChainTail) > 0 {
+		tail := make([]contracts.AnchorLink, len(out.ChainTail))
+		copy(tail, out.ChainTail)
+		tail[len(tail)-1].AnchorBEEF = upgradedBeef
+		out.ChainTail = tail
+	}
+	return out, nil
+}
+
 // VerifySponsoredBatchAnchor detects and cryptographically verifies a Zero-Wallet Sponsored
 // Notarization anchor (stored in BatchMetaJSON.sponsoredEnvelope) inside an Open Memory Archive
-// or MemoryCapsule. Returns isSponsored=false when batchMetaJSON has no sponsoredEnvelope.
+// or MemoryCapsule. When upgradedBeef carries a mined BUMP for the same Hub anchor TxID (populated
+// by RefreshAnchorProofs), it is overlaid before SPV verification without altering signed metadata.
+// Returns isSponsored=false when batchMetaJSON has no sponsoredEnvelope.
 func VerifySponsoredBatchAnchor(
 	ctx context.Context,
 	rootHex, txID string,
 	batchSize int,
 	batchMetaJSON []byte,
+	upgradedBeef []byte,
 	opts CompositeVerifyOptions,
 ) (isSponsored bool, anchorState string, blockHeight uint32, err error) {
 	if len(batchMetaJSON) == 0 {
@@ -218,18 +259,22 @@ func VerifySponsoredBatchAnchor(
 	if txID != "" && !strings.EqualFold(strings.TrimSpace(txID), strings.TrimSpace(env.HubProof.Anchor.TxID)) {
 		return true, "", 0, errors.New("sponsored anchor txid mismatches HubProof.Anchor.TxID")
 	}
-	anchorState, spvErr := VerifySPVProofBundle(ctx, &env.HubProof, opts)
+	hubProof, uErr := UpgradeHubProofBEEF(&env.HubProof, upgradedBeef)
+	if uErr != nil {
+		return true, "", 0, fmt.Errorf("sponsored hub anchor beef: %w", uErr)
+	}
+	anchorState, spvErr := VerifySPVProofBundle(ctx, &hubProof, opts)
 	if spvErr != nil {
 		return true, "", 0, fmt.Errorf("sponsored hub anchor: %w", spvErr)
 	}
 	if env.HubAuthorship == nil {
 		return true, "", 0, errors.New("sponsored anchor missing hubAuthorship signature")
 	}
-	if aErr := VerifyProofAuthorship(&env.HubProof, env.HubAuthorship); aErr != nil {
+	if aErr := VerifyProofAuthorship(&hubProof, env.HubAuthorship); aErr != nil {
 		return true, "", 0, fmt.Errorf("sponsored hub authorship: %w", aErr)
 	}
-	if len(env.HubProof.AnchorBEEF) > 0 {
-		if _, tx, _, pErr := guard.ParseBEEF(env.HubProof.AnchorBEEF, guard.DefaultBound); pErr == nil && tx != nil && tx.MerklePath != nil {
+	if len(hubProof.AnchorBEEF) > 0 {
+		if _, tx, _, pErr := guard.ParseBEEF(hubProof.AnchorBEEF, guard.DefaultBound); pErr == nil && tx != nil && tx.MerklePath != nil {
 			blockHeight = tx.MerklePath.BlockHeight
 		}
 	}
