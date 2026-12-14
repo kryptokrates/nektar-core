@@ -3,11 +3,13 @@ package archive
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
+	"github.com/lightwebinc/bcommon/guard"
 
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
@@ -154,4 +156,82 @@ func VerifyProofAuthorship(pb *contracts.ProofBundle, auth *contracts.AnchorAuth
 		return errors.New("authorship Rp mismatches ProofBundle anchor Rp")
 	}
 	return nil
+}
+
+type sponsoredBatchMetaWire struct {
+	SponsoredEnvelope json.RawMessage `json:"sponsoredEnvelope,omitempty"`
+}
+
+type sponsoredBatchEnvelopeWire struct {
+	ShardID        string                      `json:"shardId,omitempty"`
+	BatchN         uint64                      `json:"batchN"`
+	SpaceBatchSize uint64                      `json:"spaceBatchSize"`
+	SpaceBatchSig  string                      `json:"spaceBatchSig"`
+	SubmitterPub   string                      `json:"submitterPub"`
+	HubLeaf        string                      `json:"hubLeaf"`
+	HubProof       contracts.ProofBundle       `json:"hubProof"`
+	HubAuthorship  *contracts.AnchorAuthorship `json:"hubAuthorship"`
+}
+
+// VerifySponsoredBatchAnchor detects and cryptographically verifies a Zero-Wallet Sponsored
+// Notarization anchor (stored in BatchMetaJSON.sponsoredEnvelope) inside an Open Memory Archive
+// or MemoryCapsule. Returns isSponsored=false when batchMetaJSON has no sponsoredEnvelope.
+func VerifySponsoredBatchAnchor(
+	ctx context.Context,
+	rootHex, txID string,
+	batchSize int,
+	batchMetaJSON []byte,
+	opts CompositeVerifyOptions,
+) (isSponsored bool, anchorState string, blockHeight uint32, err error) {
+	if len(batchMetaJSON) == 0 {
+		return false, "", 0, nil
+	}
+	var meta sponsoredBatchMetaWire
+	if jErr := json.Unmarshal(batchMetaJSON, &meta); jErr != nil || len(meta.SponsoredEnvelope) == 0 || string(meta.SponsoredEnvelope) == "null" {
+		return false, "", 0, nil
+	}
+	var env sponsoredBatchEnvelopeWire
+	if jErr := json.Unmarshal(meta.SponsoredEnvelope, &env); jErr != nil {
+		return true, "", 0, fmt.Errorf("invalid sponsoredEnvelope JSON: %w", jErr)
+	}
+	if batchSize <= 0 || env.SpaceBatchSize == 0 || uint64(batchSize) != env.SpaceBatchSize || env.SpaceBatchSize > contracts.MaxMerkleBatchSize {
+		return true, "", 0, errors.New("sponsored batch size mismatch or out of bounds")
+	}
+	digest, dErr := core.SponsoredSpaceBatchDigest(rootHex, env.SpaceBatchSize)
+	if dErr != nil {
+		return true, "", 0, fmt.Errorf("sponsored batch digest: %w", dErr)
+	}
+	if sErr := core.FastVerifyStrictHex(env.SubmitterPub, env.SpaceBatchSig, digest); sErr != nil {
+		return true, "", 0, fmt.Errorf("sponsored spaceBatchSig invalid: %w", sErr)
+	}
+	hubLeafBytes, hErr := core.ComputeHubNotarizeLeaf(rootHex, env.SubmitterPub)
+	if hErr != nil {
+		return true, "", 0, fmt.Errorf("sponsored hub leaf: %w", hErr)
+	}
+	hubLeafHex := core.ToHex(hubLeafBytes)
+	if env.HubLeaf != "" && !strings.EqualFold(hubLeafHex, strings.TrimSpace(env.HubLeaf)) {
+		return true, "", 0, errors.New("sponsored 0x03 hubLeaf mismatch")
+	}
+	if !strings.EqualFold(hubLeafHex, strings.TrimSpace(env.HubProof.Leaf)) {
+		return true, "", 0, errors.New("sponsored 0x03 hubLeaf does not match HubProof.Leaf")
+	}
+	if txID != "" && !strings.EqualFold(strings.TrimSpace(txID), strings.TrimSpace(env.HubProof.Anchor.TxID)) {
+		return true, "", 0, errors.New("sponsored anchor txid mismatches HubProof.Anchor.TxID")
+	}
+	anchorState, spvErr := VerifySPVProofBundle(ctx, &env.HubProof, opts)
+	if spvErr != nil {
+		return true, "", 0, fmt.Errorf("sponsored hub anchor: %w", spvErr)
+	}
+	if env.HubAuthorship == nil {
+		return true, "", 0, errors.New("sponsored anchor missing hubAuthorship signature")
+	}
+	if aErr := VerifyProofAuthorship(&env.HubProof, env.HubAuthorship); aErr != nil {
+		return true, "", 0, fmt.Errorf("sponsored hub authorship: %w", aErr)
+	}
+	if len(env.HubProof.AnchorBEEF) > 0 {
+		if _, tx, _, pErr := guard.ParseBEEF(env.HubProof.AnchorBEEF, guard.DefaultBound); pErr == nil && tx != nil && tx.MerklePath != nil {
+			blockHeight = tx.MerklePath.BlockHeight
+		}
+	}
+	return true, anchorState, blockHeight, nil
 }

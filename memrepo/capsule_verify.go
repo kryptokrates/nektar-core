@@ -12,6 +12,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/lightwebinc/bcommon/guard"
 
+	verifycore "github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/chain"
 	"github.com/kryptokrates/nektar-core/contracts"
@@ -449,6 +450,56 @@ func verifyCapsuleAnchors(
 			rep.OK = false
 			rep.Reason = fmt.Sprintf("anchor batch gap: expected n=%d got %d", cur.expectedN, a.N)
 			return nil
+		}
+		if isSponsored, _, bh, sErr := verifycore.VerifySponsoredBatchAnchor(ctx, a.RootHex, a.TxID, a.Size, a.BatchMetaJSON, verifycore.CompositeVerifyOptions{
+			Tracker:           opts.Tracker,
+			OfflineStructural: opts.MemoryMode || opts.Tracker == nil,
+			AllowUnsettled:    true,
+		}); isSponsored {
+			if sErr != nil {
+				rep.OK = false
+				rep.Reason = fmt.Sprintf("anchor n=%d sponsored verification failed: %v", a.N, sErr)
+				return nil
+			}
+			rBytes, err1 := hex.DecodeString(strings.TrimSpace(a.RootHex))
+			rpBytes, err2 := hex.DecodeString(strings.TrimSpace(a.ChainedHex))
+			if err1 != nil || err2 != nil || len(rBytes) != 32 || len(rpBytes) != 32 {
+				rep.OK = false
+				rep.Reason = fmt.Sprintf("anchor n=%d sponsored anchor invalid R/Rp hex", a.N)
+				return nil
+			}
+			if idx == 0 && cur.isIncremental && cur.prevAnchorTx == nil {
+				mmrBytes, err3 := hex.DecodeString(strings.TrimSpace(a.MmrRoot))
+				if err3 != nil || len(mmrBytes) != 32 || cap.AnchorConsistency == nil || len(cap.BaseMmrRoot) != 32 {
+					rep.OK = false
+					rep.Reason = fmt.Sprintf("incremental sponsored capsule at anchor n=%d missing MMR consistency proof", a.N)
+					return nil
+				}
+				if cErr := core.VerifyMMRConsistency(cap.BaseMmrRoot, mmrBytes, cap.AnchorConsistency); cErr != nil {
+					rep.OK = false
+					rep.Reason = fmt.Sprintf("anchor n=%d sponsored MMR consistency proof invalid: %v", a.N, cErr)
+					return nil
+				}
+			} else {
+				wantRp := core.ChainRp(cur.prevRp, rBytes, uint64(a.Size))
+				if !core.EqualBytes(wantRp, rpBytes) {
+					rep.OK = false
+					rep.Reason = fmt.Sprintf("anchor n=%d sponsored R' chain link broken", a.N)
+					return nil
+				}
+			}
+			if bh > 0 {
+				recordSettledAnchor(rep, a.N, bh)
+			}
+			cur.prevAnchorTx = nil
+			cur.prevRp = rpBytes
+			if sh, sErr := hex.DecodeString(strings.TrimSpace(a.StateHash)); sErr == nil && len(sh) == 32 {
+				cur.prevStateQ = sh
+				cur.hasPrevStateQ = true
+			}
+			cur.expectedN++
+			rep.AnchorsVerified++
+			continue
 		}
 		if matchesPreverifiedSingleAnchor(cap, cur.isIncremental, a, opts) {
 			if !verifyPreverifiedSingleAnchor(a, &cur, opts.PreverifiedAnchor, rep) {

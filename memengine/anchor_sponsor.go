@@ -270,7 +270,13 @@ func (s *Service) anchorShardViaSponsorRelay(ctx context.Context, in sponsorBatc
 }
 
 func (s *Service) verifyCompositeProofLocal(ctx context.Context, cnp *verifycore.CompositeNotarizationProof) (string, error) {
-	opts := verifycore.CompositeVerifyOptions{}
+	opts := verifycore.CompositeVerifyOptions{
+		// Freshly broadcast Hub NektarAnchor transactions are 0-conf until mined (~10 min on BSV).
+		// VerifyCompositeNotarizationProof still enforces full Merkle, 0x03 domain separation, Rúnar
+		// script, ChainTail, and HubAuthorship verification and records Settled=false ("unsettled")
+		// until RefreshAnchorProofs upgrades the batch to "mined".
+		AllowUnsettled: true,
+	}
 	if s.port != nil {
 		opts.Tracker = s.port.Tracker()
 		if s.port.SettleDepth() > 0 {

@@ -3,6 +3,7 @@ package archive
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -205,5 +206,33 @@ func TestCompositeNotarizationProofAndOddLeafDuplicationDefense(t *testing.T) {
 	noAuthAttack.HubAuthorship = nil
 	if _, err := VerifyCompositeNotarizationProof(context.Background(), &noAuthAttack, CompositeVerifyOptions{OfflineStructural: true}); err == nil || !strings.Contains(err.Error(), "hubAuthorship") {
 		t.Fatalf("expected missing HubAuthorship to fail closed, got %v", err)
+	}
+
+	// VerifySponsoredBatchAnchor: valid envelope passes offline structural verification,
+	// non-sponsored metadata returns isSponsored=false, and tampered batchSize / HubAuthorship fails closed.
+	if isSp, _, _, err := VerifySponsoredBatchAnchor(context.Background(), spaceRootHex, hubPB.Anchor.TxID, 3, []byte(`{"v":3}`), CompositeVerifyOptions{OfflineStructural: true}); isSp || err != nil {
+		t.Fatalf("expected non-sponsored meta passthrough, got isSp=%v err=%v", isSp, err)
+	}
+	metaRaw, err := json.Marshal(map[string]any{
+		"v": 3,
+		"sponsoredEnvelope": map[string]any{
+			"batchN":         0,
+			"spaceBatchSize": 3,
+			"spaceBatchSig":  hex.EncodeToString(sigBytes),
+			"submitterPub":   submitterPub,
+			"hubLeaf":        core.ToHex(hubLeaf0),
+			"hubProof":       hubPB,
+			"hubAuthorship":  hubAuth,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	isSp, st, _, err := VerifySponsoredBatchAnchor(context.Background(), spaceRootHex, hubPB.Anchor.TxID, 3, metaRaw, CompositeVerifyOptions{OfflineStructural: true})
+	if err != nil || !isSp || st != "mined" {
+		t.Fatalf("VerifySponsoredBatchAnchor valid failed: isSp=%v st=%q err=%v", isSp, st, err)
+	}
+	if isSp, _, _, err := VerifySponsoredBatchAnchor(context.Background(), spaceRootHex, hubPB.Anchor.TxID, 4, metaRaw, CompositeVerifyOptions{OfflineStructural: true}); !isSp || err == nil {
+		t.Fatalf("expected tampered batchSize to fail closed, got isSp=%v err=%v", isSp, err)
 	}
 }

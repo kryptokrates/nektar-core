@@ -427,6 +427,49 @@ func verifySingleArchiveAnchor(ctx context.Context, idx int, a ArchiveAnchorProo
 		failArchive(cur.rep, fmt.Sprintf("anchor batch gap or invalid counts: expected n=%d got %d", cur.expectedN, a.N))
 		return false
 	}
+	if isSponsored, _, bh, sErr := VerifySponsoredBatchAnchor(ctx, a.RootHex, a.TxID, a.Size, a.BatchMetaJSON, CompositeVerifyOptions{
+		Tracker:           cur.opts.Tracker,
+		OfflineStructural: cur.opts.OfflineStructural,
+		AllowUnsettled:    true,
+	}); isSponsored {
+		if sErr != nil {
+			failArchive(cur.rep, fmt.Sprintf("anchor n=%d sponsored verification failed: %v", a.N, sErr))
+			return false
+		}
+		rBytes, err1 := hex.DecodeString(strings.TrimSpace(a.RootHex))
+		rpBytes, err2 := hex.DecodeString(strings.TrimSpace(a.ChainedHex))
+		if err1 != nil || err2 != nil || len(rBytes) != 32 || len(rpBytes) != 32 {
+			failArchive(cur.rep, fmt.Sprintf("anchor n=%d sponsored anchor invalid R/Rp hex", a.N))
+			return false
+		}
+		if idx == 0 && cur.isInc {
+			mmrBytes, err3 := hex.DecodeString(strings.TrimSpace(a.MmrRoot))
+			if err3 != nil || len(mmrBytes) != 32 || cur.proof.AnchorConsistency == nil || len(cur.manifest.BaseMmrRoot) != 32 {
+				failArchive(cur.rep, fmt.Sprintf("incremental sponsored archive at anchor n=%d missing MMR consistency proof", a.N))
+				return false
+			}
+			if cErr := core.VerifyMMRConsistency(cur.manifest.BaseMmrRoot, mmrBytes, cur.proof.AnchorConsistency); cErr != nil {
+				failArchive(cur.rep, fmt.Sprintf("anchor n=%d sponsored MMR consistency proof invalid: %v", a.N, cErr))
+				return false
+			}
+		} else {
+			wantRp := core.ChainRp(cur.prevRp, rBytes, uint64(a.Size)) //nolint:gosec // a.Size >= 0 checked above
+			if !core.EqualBytes(wantRp, rpBytes) {
+				failArchive(cur.rep, fmt.Sprintf("anchor n=%d sponsored R' chain link broken", a.N))
+				return false
+			}
+		}
+		if bh > 0 {
+			cur.rep.SettledAnchors++
+			cur.heightByN[a.N] = int64(bh)
+		}
+		cur.anchorByN[a.N] = a
+		cur.prevTx = nil
+		cur.prevRp = rpBytes
+		cur.expectedN++
+		cur.rep.AnchorsVerified++
+		return true
+	}
 	if len(a.Beef) == 0 {
 		failArchive(cur.rep, fmt.Sprintf("anchor n=%d missing BEEF", a.N))
 		return false
