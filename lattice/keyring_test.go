@@ -135,3 +135,119 @@ func TestCLKAMathematicalKeyRingIsolationTierDomainAndEpoch(t *testing.T) {
 		t.Fatal("SECURITY FAILURE: VerifyKeyRingSignature accepted tampered KeyRing scope!")
 	}
 }
+
+func TestOpenWithKeyRingMixedCustodySkipsForeignAndFailsClosedOnSameCustodyTamper(t *testing.T) {
+	ctx := context.Background()
+	mkMgr := func(seed, defaultCP string) *Manager {
+		rootKey := core.DSHA256([]byte(seed))
+		mgr := NewManager(func(_ context.Context, shard string, epoch uint64) ([32]byte, error) {
+			var out [32]byte
+			copy(out[:], core.DSHA256(core.Concat(rootKey, []byte(shard), core.U64LE(epoch))))
+			return out, nil
+		})
+		mgr.AttachTwoPartyECDH(func(_ context.Context, shard string, epoch uint64, cp string) ([32]byte, error) {
+			var out [32]byte
+			copy(out[:], core.DSHA256(core.Concat(rootKey, []byte("cp"), []byte(shard), core.U64LE(epoch), []byte(cp))))
+			return out, nil
+		}, func(_ context.Context, _ string) (string, error) {
+			return defaultCP, nil
+		})
+		return mgr
+	}
+
+	embeddedCP := "03a593c5a6030544dad8102ae13ad1747a5cb106e2cac922155f9b421f3fd96be9"
+	desktopCP := "0352a68a78ac8bd6fe5a3579358ec23d8bfe6c09fa2d09376f3b0a9567507b61c6"
+	embeddedMgr := mkMgr("old-embedded-wallet", embeddedCP)
+	desktopMgr := mkMgr("new-bsv-desktop-wallet", desktopCP)
+
+	var cidOld, cidNew [32]byte
+	copy(cidOld[:], core.DSHA256([]byte("old-fact")))
+	copy(cidNew[:], core.DSHA256([]byte("new-rule")))
+
+	oldEnv, _, err := embeddedMgr.SealFragmentGGM(ctx, GGMSealInput{
+		Shard:     "default",
+		Level:     25,
+		Domain:    "general",
+		ContentID: cidOld,
+		Plaintext: []byte(`legacy_fact("embedded")`),
+	})
+	if err != nil {
+		t.Fatalf("embedded SealFragmentGGM: %v", err)
+	}
+	newEnv, _, err := desktopMgr.SealFragmentGGM(ctx, GGMSealInput{
+		Shard:     "default",
+		Level:     0,
+		Domain:    "general",
+		ContentID: cidNew,
+		Plaintext: []byte(`forbid_tool(A, "shell", T) :- tool_request(A, "shell", T).`),
+	})
+	if err != nil {
+		t.Fatalf("desktop SealFragmentGGM: %v", err)
+	}
+
+	issuerPriv, err := ec.NewPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuerPubHex := hex.EncodeToString(issuerPriv.PubKey().Compressed())
+	signer := func(digest32 []byte) (string, string, error) {
+		sig, sErr := issuerPriv.Sign(digest32)
+		if sErr != nil {
+			return "", "", sErr
+		}
+		return hex.EncodeToString(sig.Serialize()), issuerPubHex, nil
+	}
+
+	desktopKR, err := desktopMgr.IssueKeyRing(ctx, KeyRingRequest{
+		PrincipalPubHex: issuerPubHex,
+		IssuedAt:        1700000000,
+		Grants: []KeyRingGrantRequest{{
+			Shard:          "default",
+			MinEpoch:       1,
+			MaxEpoch:       1,
+			AllowedTiers:   []int{0, 25},
+			AllowedDomains: []string{"general"},
+		}},
+	}, signer)
+	if err != nil {
+		t.Fatalf("desktop IssueKeyRing: %v", err)
+	}
+	if len(desktopKR.Grants) != 1 || desktopKR.Grants[0].CounterpartyPub != desktopCP {
+		t.Fatalf("expected grant CounterpartyPub=%s, got %+v", desktopCP, desktopKR.Grants)
+	}
+
+	// 1. Foreign-custody envelope (embedded wallet) MUST be cleanly skipped as out-of-scope (ok=false, err=nil).
+	if plain, ok, err := OpenWithKeyRing(oldEnv, desktopKR, nil); err != nil || ok || len(plain) != 0 {
+		t.Fatalf("expected foreign-custody envelope to be skipped cleanly, got ok=%v err=%v plain=%q", ok, err, string(plain))
+	}
+
+	// 2. Current-custody envelope (BSV Desktop) MUST decrypt cleanly.
+	plain, ok, err := OpenWithKeyRing(newEnv, desktopKR, nil)
+	if err != nil || !ok || !bytes.Contains(plain, []byte("forbid_tool")) {
+		t.Fatalf("expected current-custody envelope to decrypt, got ok=%v err=%v plain=%q", ok, err, string(plain))
+	}
+
+	// 3. Same-custody 1-byte tampered ciphertext MUST STILL FAIL CLOSED with an unwrap error!
+	tampered := *newEnv
+	ctBytes, err := hex.DecodeString(tampered.Ciphertext)
+	if err != nil || len(ctBytes) == 0 {
+		t.Fatalf("decode ciphertext: %v", err)
+	}
+	ctBytes[0] ^= 0xff
+	tampered.Ciphertext = hex.EncodeToString(ctBytes)
+	if _, ok, err := OpenWithKeyRing(&tampered, desktopKR, nil); err == nil || ok {
+		t.Fatalf("SECURITY FAILURE: same-custody tampered envelope did not fail closed! ok=%v err=%v", ok, err)
+	}
+
+	// 4. Same-custody 1-byte tampered nodeWrap MUST STILL FAIL CLOSED with an unwrap error!
+	tamperedWrap := *newEnv
+	wBytes, err := hex.DecodeString(tamperedWrap.NodeWrap)
+	if err != nil || len(wBytes) == 0 {
+		t.Fatalf("decode nodeWrap: %v", err)
+	}
+	wBytes[0] ^= 0x01
+	tamperedWrap.NodeWrap = hex.EncodeToString(wBytes)
+	if _, ok, err := OpenWithKeyRing(&tamperedWrap, desktopKR, nil); err == nil || ok {
+		t.Fatalf("SECURITY FAILURE: same-custody tampered wrap did not fail closed! ok=%v err=%v", ok, err)
+	}
+}

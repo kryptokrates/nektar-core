@@ -36,6 +36,7 @@ type KeyRingScope struct {
 // ClearanceGrant carries the minimal GGM binary-HKDF subtree covers for one shard across [MinEpoch, MaxEpoch].
 type ClearanceGrant struct {
 	Scope            ClearanceGrantScope         `json:"scope"`
+	CounterpartyPub  string                      `json:"counterpartyPub,omitempty"`
 	TierEpochSeeds   map[int][]GGMSubtreeSeed    `json:"tierEpochSeeds"`
 	DomainEpochSeeds map[string][]GGMSubtreeSeed `json:"domainEpochSeeds"`
 }
@@ -296,6 +297,7 @@ func (m *Manager) buildClearanceGrant(ctx context.Context, gr KeyRingGrantReques
 	}
 	return ClearanceGrant{
 		Scope:            sc,
+		CounterpartyPub:  strings.ToLower(strings.TrimSpace(cp)),
 		TierEpochSeeds:   tierSeeds,
 		DomainEpochSeeds: domSeeds,
 	}, sc, nil
@@ -463,6 +465,15 @@ func OpenWithKeyRing(env *SealedEnvelope, kr *KeyRing, manifests map[string]*Man
 		}
 		plain, openErr := openWithNodeKeys(env, lvlKey, domKey)
 		if openErr != nil {
+			// When a shard contains historical envelopes sealed under a different 2-party
+			// counterparty/wallet custody key (e.g. embedded wallet before migrating to BSV Desktop),
+			// treat non-matching CounterpartyPub envelopes as outside this grant's cryptographic
+			// scope. Same-counterparty (or unspecified-counterparty) failures ALWAYS fail closed.
+			grCP := strings.TrimSpace(gr.CounterpartyPub)
+			envCP := strings.TrimSpace(env.CounterpartyPub)
+			if grCP != "" && envCP != "" && !strings.EqualFold(grCP, envCP) {
+				continue
+			}
 			return nil, false, openErr
 		}
 		return plain, true, nil
