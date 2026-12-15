@@ -195,9 +195,9 @@ func loadPublicChirpAllowlist(db *store.DB) map[[32]byte]struct{} {
 	return pubChirps
 }
 
-// DefaultUniversalVerifyBaseURL is the fragment-preserving LightBSV `bweb` verification portal URL.
+// DefaultUniversalVerifyBaseURL is the fragment-preserving public verification portal URL.
 // Using `#` ensures `nektarr1.*` receipt tokens remain in the browser URL fragment (never leaked in server logs/Referers).
-const DefaultUniversalVerifyBaseURL = "https://verify.nektar.run/#"
+const DefaultUniversalVerifyBaseURL = "https://nektar.run/verify#"
 
 // New constructs a core verifiable memory Service.
 func New(db *store.DB, port *chain.Port, groups *bstack.GroupRegistry, objects bstack.ObjectStore, cfg Config) (*Service, error) {
