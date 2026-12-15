@@ -6,31 +6,41 @@ import (
 	"strings"
 )
 
+// Anchor transition reasons recorded inside signed BatchAnchorMeta when a shard
+// legitimately transitions across a non-spendable boundary onto a fresh v4 NektarAnchor UTXO.
+const (
+	ReanchorSponsoredUpgrade    = "sponsored_upgrade"
+	ReanchorLegacyScriptUpgrade = "legacy_script_upgrade"
+	ReanchorCustodyHandoff      = "custody_handoff"
+)
+
 // BatchAnchorMeta records the exact preimage components hashed into ComputeBatchMetaHashWithState
 // so verifiers can recompute NektarAnchor.StateHash and confirm policyHash, headStepStateQ,
 // and revocationSmtRoot are consensus-committed on BSV L1.
 type BatchAnchorMeta struct {
-	Version           int    `json:"v"` // 1 = ComputeBatchMetaHash, 3 = ComputeBatchMetaHashWithState
-	TreeHash          string `json:"treeHash,omitempty"`
-	PolicyHash        string `json:"policyHash,omitempty"`
-	OntologyHash      string `json:"ontologyHash,omitempty"`
-	HeadStepStateQ    string `json:"headStepStateQ,omitempty"`
-	RevocationSMTRoot string `json:"revocationSmtRoot,omitempty"`
-	IdentityRootHex   string `json:"identityRootHex,omitempty"`
-	PrevStateQ        string `json:"prevStateQ,omitempty"`
-	MmrRoot           string `json:"mmrRoot,omitempty"`
-	RootHex           string `json:"rootHex,omitempty"`
-	RpHex             string `json:"rpHex,omitempty"`
-	StateHash         string `json:"stateHash,omitempty"`
-	AnchorTxID        string `json:"anchorTxid,omitempty"`
-	BatchSize         int    `json:"batchSize,omitempty"`
-	AuthorPubHex      string `json:"authorPubHex,omitempty"`
-	AuthorSigHex      string `json:"authorSigHex,omitempty"`
-	AuthorTimeUnix    int64  `json:"authorTimeUnix,omitempty"`
+	Version           int             `json:"v"` // 1 = ComputeBatchMetaHash, 3 = ComputeBatchMetaHashWithState
+	TreeHash          string          `json:"treeHash,omitempty"`
+	PolicyHash        string          `json:"policyHash,omitempty"`
+	OntologyHash      string          `json:"ontologyHash,omitempty"`
+	HeadStepStateQ    string          `json:"headStepStateQ,omitempty"`
+	RevocationSMTRoot string          `json:"revocationSmtRoot,omitempty"`
+	IdentityRootHex   string          `json:"identityRootHex,omitempty"`
+	PrevStateQ        string          `json:"prevStateQ,omitempty"`
+	MmrRoot           string          `json:"mmrRoot,omitempty"`
+	RootHex           string          `json:"rootHex,omitempty"`
+	RpHex             string          `json:"rpHex,omitempty"`
+	StateHash         string          `json:"stateHash,omitempty"`
+	AnchorTxID        string          `json:"anchorTxid,omitempty"`
+	BatchSize         int             `json:"batchSize,omitempty"`
+	AuthorPubHex      string          `json:"authorPubHex,omitempty"`
+	AuthorSigHex      string          `json:"authorSigHex,omitempty"`
+	AuthorTimeUnix    int64           `json:"authorTimeUnix,omitempty"`
 	BlockHeaderHex    string          `json:"blockHeaderHex,omitempty"`    // 80-byte (160-hex) BSV block header proving HeaderTimeUnix
 	HeaderTimeUnix    int64           `json:"headerTimeUnix,omitempty"`    // real BSV block header Time (bytes [68:72] LE uint32)
 	MedianTimePast    int64           `json:"medianTimePast,omitempty"`    // 11-block consensus MedianTimePast at blockHeight
 	SponsoredEnvelope json.RawMessage `json:"sponsoredEnvelope,omitempty"` // optional Zero-Wallet Hub Sponsored Notarization proof envelope
+	ReanchorReason    string          `json:"reanchorReason,omitempty"`    // optional boundary reason: sponsored_upgrade | legacy_script_upgrade | custody_handoff
+	ReanchorFromTxID  string          `json:"reanchorFromTxid,omitempty"`  // txid of preceding batch n-1 across reanchor boundary
 }
 
 func decodeMetaHex32(s string) ([]byte, bool) {

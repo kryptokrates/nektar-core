@@ -176,16 +176,27 @@ func (p *Port) clientCreateActionWithSpec(ctx context.Context, outputs []*transa
 	applyOutputTagSpec(wOuts, spec)
 	acceptDelayed := false
 	randomize := false
-	actRes, err := p.wallet.CreateAction(ctx, sdkwallet.CreateActionArgs{
-		Description: desc,
-		Labels:      normLabels,
-		Outputs:     wOuts,
-		Options: &sdkwallet.CreateActionOptions{
-			AcceptDelayedBroadcast: &acceptDelayed,
-			RandomizeOutputs:       &randomize,
-		},
-	}, Originator)
+	var actRes *sdkwallet.CreateActionResult
+	err := p.trackClientWalletApproval(desc, outTotal, func() error {
+		var cErr error
+		actRes, cErr = p.wallet.CreateAction(ctx, sdkwallet.CreateActionArgs{
+			Description: desc,
+			Labels:      normLabels,
+			Outputs:     wOuts,
+			Options: &sdkwallet.CreateActionOptions{
+				AcceptDelayedBroadcast: &acceptDelayed,
+				RandomizeOutputs:       &randomize,
+			},
+		}, Originator)
+		return cErr
+	})
 	if err != nil {
+		if nwallet.IsWalletUserDeclinedError(err) {
+			if resID != "" {
+				p.guard.CancelReservation(resID)
+			}
+			return nil, fmt.Errorf("chain: client wallet CreateAction: %w: %w", nwallet.ErrWalletUserDeclined, err)
+		}
 		if nwallet.IsUncertainBroadcastError(err) {
 			// Remote wallet may already have broadcast: keep SpendGuard reservation intact and return ErrBroadcastUnknown.
 			return nil, fmt.Errorf("chain: client wallet CreateAction: %w: %w", nwallet.ErrBroadcastUnknown, err)

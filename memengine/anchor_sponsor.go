@@ -131,16 +131,6 @@ func decodeSponsoredBatchEnvelope(batchMetaJSON []byte) (*SponsoredBatchEnvelope
 	return &env, true
 }
 
-func filterNonSponsoredLocalAnchors(anchors []store.BatchAnchor) []store.BatchAnchor {
-	var local []store.BatchAnchor
-	for _, a := range anchors {
-		if _, sponsored := decodeSponsoredBatchEnvelope(a.BatchMetaJSON); !sponsored {
-			local = append(local, a)
-		}
-	}
-	return local
-}
-
 func (s *Service) shouldSponsorZeroWalletSpace(shard string) bool {
 	if IsSystemShard(shard) || s == nil || s.port == nil {
 		return false

@@ -1,7 +1,9 @@
 package core
 
 import (
+	"bytes"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -294,4 +296,43 @@ func VerifyAdjudicationChain(chain []AdjudicationTransition, expectedPubHex stri
 		prevQ = t.PostStateRoot
 	}
 	return prevQ, nil
+}
+
+// VerifyTraceRecordPayload verifies the inner payload of a `record_class = 'trace'` fragment against
+// its 32-byte committed transitionHash. It supports both:
+//  1. Signed JSON v2 AdjudicationTransition checkpoints (`class == "adjudication_checkpoint"` or JSON object),
+//     verifying full deterministic PostStateRoot + ECDSA signature and matching PostStateRoot == expectedTransHash.
+//  2. Canonical CBOR Merkle Automaton CanonicalTransition payloads, verifying signature + hash == expectedTransHash.
+func VerifyTraceRecordPayload(data []byte, class string, expectedTransHash []byte) error {
+	if len(expectedTransHash) != 32 {
+		return errors.New("trace payload: expected 32-byte transitionHash")
+	}
+	if len(data) == 0 {
+		return nil
+	}
+	trimmed := bytes.TrimSpace(data)
+	isAdjCheckpoint := strings.EqualFold(strings.TrimSpace(class), "adjudication_checkpoint") ||
+		(len(trimmed) > 0 && trimmed[0] == '{')
+	if isAdjCheckpoint {
+		var tr AdjudicationTransition
+		if err := json.Unmarshal(trimmed, &tr); err != nil {
+			return fmt.Errorf("invalid AdjudicationTransition JSON: %w", err)
+		}
+		if err := VerifyAdjudicationTransition(tr, ""); err != nil {
+			return fmt.Errorf("invalid AdjudicationTransition: %w", err)
+		}
+		if !strings.EqualFold(strings.TrimSpace(tr.PostStateRoot), hex.EncodeToString(expectedTransHash)) {
+			return errors.New("adjudication checkpoint transitionHash tamper detected")
+		}
+		return nil
+	}
+	ct, dErr := DecodeCanonicalTransitionCBOR(data)
+	if dErr != nil || VerifyCanonicalTransition(ct) != nil {
+		return errors.New("invalid CanonicalTransition")
+	}
+	_, gotTH, hErr := ComputeCanonicalTransitionHash(ct)
+	if hErr != nil || !EqualBytes(gotTH, expectedTransHash) {
+		return errors.New("trace transitionHash tamper detected")
+	}
+	return nil
 }

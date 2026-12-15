@@ -39,10 +39,66 @@ func (s *Service) resolveAnchorOwnerPKH(ctx context.Context) []byte {
 	return ownerPKH
 }
 
-func (s *Service) buildAnchorTx(ctx context.Context, anchors []store.BatchAnchor, params anchorTxParams) (*builtAnchorTx, error) {
-	localAnchors := filterNonSponsoredLocalAnchors(anchors)
-	if len(localAnchors) > 0 {
-		return s.buildAppendAnchorTx(ctx, localAnchors[len(localAnchors)-1], params)
+type anchorDeployPlan struct {
+	useFreshDeploy   bool
+	reanchorReason   string
+	reanchorFromTxID string
+}
+
+// planAnchorDeployment determines whether the next batch anchor must strictly spend the prior
+// v4 NektarAnchor singleton UTXO via Append(), or legitimately deploy a fresh v4 NektarAnchor UTXO
+// at N = nextN carrying the accumulated Rp / StateHash / MmrRoot across a verified boundary:
+//   - empty anchor history (true genesis N = 0)
+//   - prior batch was a 0-sat Sponsored Hub anchor (sponsored_upgrade)
+//   - prior batch output 0 is not a spendable v4 NektarAnchor script or has legacy N/shard mismatch (legacy_script_upgrade)
+//   - client custody handoff where --wallet client (BSV Desktop) cannot sign an embedded-wallet OwnerPKH (custody_handoff)
+func (s *Service) planAnchorDeployment(ctx context.Context, anchors []store.BatchAnchor, shardID string) (anchorDeployPlan, error) {
+	if len(anchors) == 0 {
+		return anchorDeployPlan{useFreshDeploy: true}, nil
+	}
+	last := anchors[len(anchors)-1]
+	if _, sponsored := decodeSponsoredBatchEnvelope(last.BatchMetaJSON); sponsored {
+		return anchorDeployPlan{
+			useFreshDeploy:   true,
+			reanchorReason:   core.ReanchorSponsoredUpgrade,
+			reanchorFromTxID: last.TxID,
+		}, nil
+	}
+	prevTx := s.resolvePriorAnchorTx(last)
+	if prevTx == nil || len(prevTx.Outputs) == 0 || prevTx.Outputs[0] == nil || prevTx.Outputs[0].LockingScript == nil {
+		return anchorDeployPlan{}, fmt.Errorf("memory: cannot append anchor (%s, n=%d): prior NektarAnchor UTXO %s:0 unavailable", last.Shard, last.N+1, last.TxID)
+	}
+	if !contracts.IsSpendableNektarAnchorScript(*prevTx.Outputs[0].LockingScript) {
+		return anchorDeployPlan{
+			useFreshDeploy:   true,
+			reanchorReason:   core.ReanchorLegacyScriptUpgrade,
+			reanchorFromTxID: last.TxID,
+		}, nil
+	}
+	prevSt, dErr := contracts.DecodeNektarAnchor(*prevTx.Outputs[0].LockingScript)
+	if dErr != nil || prevSt.Shard != shardID || prevSt.N != uint64(max(last.N, 0)) {
+		return anchorDeployPlan{
+			useFreshDeploy:   true,
+			reanchorReason:   core.ReanchorLegacyScriptUpgrade,
+			reanchorFromTxID: last.TxID,
+		}, nil
+	}
+	if s.port != nil && !s.port.CanSignCovenantPKH(ctx, prevSt.OwnerPKH) {
+		if s.port.WalletMode() == "client" {
+			return anchorDeployPlan{
+				useFreshDeploy:   true,
+				reanchorReason:   core.ReanchorCustodyHandoff,
+				reanchorFromTxID: last.TxID,
+			}, nil
+		}
+		return anchorDeployPlan{}, fmt.Errorf("memory: cannot append anchor (%s, n=%d): local wallet cannot sign prior NektarAnchor ownerPKH %x", last.Shard, last.N+1, prevSt.OwnerPKH)
+	}
+	return anchorDeployPlan{useFreshDeploy: false}, nil
+}
+
+func (s *Service) buildAnchorTx(ctx context.Context, anchors []store.BatchAnchor, plan anchorDeployPlan, params anchorTxParams) (*builtAnchorTx, error) {
+	if !plan.useFreshDeploy && len(anchors) > 0 {
+		return s.buildAppendAnchorTx(ctx, anchors[len(anchors)-1], params)
 	}
 	return s.buildGenesisAnchorTx(ctx, params)
 }
@@ -170,11 +226,12 @@ func (s *Service) buildAppendAnchorTx(ctx context.Context, last store.BatchAncho
 }
 
 func (s *Service) buildGenesisAnchorTx(ctx context.Context, p anchorTxParams) (*builtAnchorTx, error) {
+	batchN := uint64(max(p.nextN, int64(0))) //nolint:gosec // clamped non-negative batch index
 	state := contracts.AnchorState{
 		Shard:     p.shardID,
 		OwnerPub:  p.genesisPubHex,
 		OwnerPKH:  p.ownerPKH,
-		N:         0,
+		N:         batchN,
 		Size:      uint64(p.leafCount),
 		R:         p.root,
 		Rp:        p.rp,
@@ -189,11 +246,11 @@ func (s *Service) buildGenesisAnchorTx(ctx context.Context, p anchorTxParams) (*
 	}
 	anchorSpec := &nwallet.OutputTagSpec{
 		Basket: nwallet.BasketAnchors,
-		Tags:   []string{"anchor", "shard:" + p.shard, "batch:0"},
-		CustomInstructions: fmt.Sprintf(`{"v":1,"kind":"anchor","shard":%q,"shardId":%q,"n":0,"size":%d,"R":%q,"Rp":%q,"Q":%q,"mmr":%q}`,
-			p.shard, p.shardID, p.leafCount, hex.EncodeToString(p.root), hex.EncodeToString(p.rp), hex.EncodeToString(p.nextStateQ), hex.EncodeToString(p.mmrRoot)),
+		Tags:   []string{"anchor", "shard:" + p.shard, fmt.Sprintf("batch:%d", p.nextN)},
+		CustomInstructions: fmt.Sprintf(`{"v":1,"kind":"anchor","shard":%q,"shardId":%q,"n":%d,"size":%d,"R":%q,"Rp":%q,"Q":%q,"mmr":%q}`,
+			p.shard, p.shardID, p.nextN, p.leafCount, hex.EncodeToString(p.root), hex.EncodeToString(p.rp), hex.EncodeToString(p.nextStateQ), hex.EncodeToString(p.mmrRoot)),
 	}
-	meta := nwallet.ActionAnchorShard(p.shard, 0, p.leafCount)
+	meta := nwallet.ActionAnchorShard(p.shard, p.nextN, p.leafCount)
 	tx, beef, fee, spend, err := s.port.BuildFundedTxWithBasket(ctx, []*transaction.TransactionOutput{chain.AnchorOutput(lockScript)}, meta.Description, meta.Labels, anchorSpec)
 	if err != nil {
 		return nil, err
@@ -559,6 +616,15 @@ func (s *Service) AnchorShard(ctx context.Context, shard string) (retBatch *stor
 		return s.anchorShardViaSponsorRelay(ctx, sponsorSpec)
 	}
 
+	deployPlan, err := s.planAnchorDeployment(ctx, anchors, shardID)
+	if err != nil {
+		return nil, err
+	}
+	if deployPlan.reanchorReason != "" {
+		batchMetaStruct.ReanchorReason = deployPlan.reanchorReason
+		batchMetaStruct.ReanchorFromTxID = deployPlan.reanchorFromTxID
+	}
+
 	// Persist pending_anchors intent BEFORE building/broadcasting so a crash after broadcast is recoverable!
 	batchMetaJSON, err := s.finalizeSignedBatchMetaJSON(ctx, batchMetaStruct, batchAuthSignInput{
 		shard: shard, shardID: shardID, nextN: step.nextN, nowUnix: now, batchSize: len(leaves),
@@ -595,7 +661,7 @@ func (s *Service) AnchorShard(ctx context.Context, shard string) (retBatch *stor
 		nextN: step.nextN, leafCount: len(leaves), root: root, rp: step.rp,
 		nextStateQ: nextStateQ, batchMetaHash: batchMetaHash, mmrRoot: step.mmrRoot,
 	}
-	built, err := s.buildAnchorTx(ctx, anchors, params)
+	built, err := s.buildAnchorTx(ctx, anchors, deployPlan, params)
 	if err != nil {
 		if !IsSystemShard(shard) && isInsufficientFundsAnchorErr(err) {
 			if u, _ := s.activeSponsorRelay(); u != "" {
@@ -945,7 +1011,16 @@ func (s *Service) ShardRFC9162Checkpoint(ctx context.Context, shard string) (*co
 // fresh Memory Repos derive a unique repo-scoped BRC-43 public key via Port.DeriveRepoGenesisPubKey
 // so separate repositories never collide on-chain under one shared ShardID. Fails closed on derivation errors.
 func (s *Service) resolveRepoGenesis(ctx context.Context, shard string, existingAnchors []store.BatchAnchor) (string, string, error) {
+	// 1. Prefer established direct v4 NektarAnchor on-chain genesis (strictly skipping Sponsored Hub BEEFs,
+	// whose output 0 carries the Hub's own OwnerPub/ShardID rather than this user's repo genesis!).
+	var existingShardID string
 	for _, a := range existingAnchors {
+		if existingShardID == "" && a.ShardID != "" {
+			existingShardID = a.ShardID
+		}
+		if _, sponsored := decodeSponsoredBatchEnvelope(a.BatchMetaJSON); sponsored {
+			continue
+		}
 		if len(a.Beef) > 0 {
 			if _, parsed, _, err := guard.ParseBEEF(a.Beef, guard.DefaultBound); err == nil && parsed != nil &&
 				len(parsed.Outputs) > 0 && parsed.Outputs[0] != nil && parsed.Outputs[0].LockingScript != nil {
@@ -954,12 +1029,19 @@ func (s *Service) resolveRepoGenesis(ctx context.Context, shard string, existing
 				}
 			}
 		}
-		if a.ShardID != "" {
-			return s.port.IdentityPubHex(), a.ShardID, nil
-		}
 	}
+	// 2. Next prefer persisted repo branch genesis (ensures Sponsored -> Direct preserves exact repo pubkey).
 	if br, err := s.db.GetMemBranch(shard, "main"); err == nil && br.GenesisPub != "" && br.GenesisShardID != "" {
 		return br.GenesisPub, br.GenesisShardID, nil
+	}
+	if existingShardID != "" {
+		if pub, dErr := s.port.DeriveRepoGenesisPubKey(ctx, shard, "main"); dErr == nil && pub != nil {
+			pubBytes := pub.Compressed()
+			if core.ShardIDFromPubkey(pubBytes) == existingShardID {
+				return hex.EncodeToString(pubBytes), existingShardID, nil
+			}
+		}
+		return s.port.IdentityPubHex(), existingShardID, nil
 	}
 	pub, err := s.port.DeriveRepoGenesisPubKey(ctx, shard, "main")
 	if err != nil {

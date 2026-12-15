@@ -181,6 +181,12 @@ type Port struct {
 	txMinedHooks []nwallet.TxMinedHook
 	payBuildMu   sync.Mutex
 
+	approvalMu       sync.RWMutex
+	approvalHook     func(WalletApprovalEvent)
+	approvalDebounce time.Duration
+	approvalSeq      uint64
+	pendingApprovals map[string]WalletApprovalEvent
+
 	proofCache *lru.Cache[string, *transaction.MerklePath] // reorg-evicting O(1) LRU cache of verified BUMPs (bounded 64k)
 
 	// Lightweight bookkeeping for client-mode txs & memory-mode locktime-final covenant txs.

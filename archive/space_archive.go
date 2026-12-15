@@ -479,6 +479,44 @@ func verifySingleArchiveAnchor(ctx context.Context, idx int, a ArchiveAnchorProo
 		failArchive(cur.rep, fmt.Sprintf("anchor n=%d invalid BEEF", a.N))
 		return false
 	}
+	if !contracts.IsSpendableNektarAnchorScript(*tx.Outputs[0].LockingScript) {
+		// Historical pre-v4 non-spendable anchor prior to a verified legacy_script_upgrade.
+		hasLegacyUpgrade := false
+		for j := idx + 1; j < len(cur.proof.Anchors); j++ {
+			var nextMeta core.BatchAnchorMeta
+			if len(cur.proof.Anchors[j].BatchMetaJSON) > 0 && json.Unmarshal(cur.proof.Anchors[j].BatchMetaJSON, &nextMeta) == nil &&
+				nextMeta.ReanchorReason == core.ReanchorLegacyScriptUpgrade {
+				hasLegacyUpgrade = true
+				break
+			}
+		}
+		if !hasLegacyUpgrade || idx == len(cur.proof.Anchors)-1 {
+			failArchive(cur.rep, fmt.Sprintf("anchor n=%d invalid NektarAnchor script (not spendable v4)", a.N))
+			return false
+		}
+		rBytes, err1 := hex.DecodeString(strings.TrimSpace(a.RootHex))
+		rpBytes, err2 := hex.DecodeString(strings.TrimSpace(a.ChainedHex))
+		if err1 != nil || err2 != nil || len(rBytes) != 32 || len(rpBytes) != 32 {
+			failArchive(cur.rep, fmt.Sprintf("anchor n=%d legacy anchor invalid R/Rp hex", a.N))
+			return false
+		}
+		if !(idx == 0 && cur.isInc) {
+			wantRp := core.ChainRp(cur.prevRp, rBytes, uint64(a.Size)) //nolint:gosec // a.Size >= 0 checked above
+			if !core.EqualBytes(wantRp, rpBytes) {
+				failArchive(cur.rep, fmt.Sprintf("anchor n=%d legacy R' chain link broken", a.N))
+				return false
+			}
+		}
+		if !verifyArchiveAnchorBUMP(ctx, a, tx, cur) {
+			return false
+		}
+		cur.anchorByN[a.N] = a
+		cur.prevTx = nil
+		cur.prevRp = rpBytes
+		cur.expectedN++
+		cur.rep.AnchorsVerified++
+		return true
+	}
 	st, err := contracts.DecodeNektarAnchor(*tx.Outputs[0].LockingScript)
 	if err != nil {
 		failArchive(cur.rep, fmt.Sprintf("anchor n=%d invalid NektarAnchor script: %v", a.N, err))
@@ -495,7 +533,15 @@ func verifySingleArchiveAnchor(ctx context.Context, idx int, a ArchiveAnchorProo
 		return false
 	}
 	if cur.prevTx != nil {
-		if lErr := contracts.VerifyAnchorUTXOLineageWithBEEF(cur.prevTx, tx, parsedBeef); lErr != nil {
+		var meta core.BatchAnchorMeta
+		_ = json.Unmarshal(a.BatchMetaJSON, &meta)
+		if meta.ReanchorReason == core.ReanchorCustodyHandoff {
+			prevSt, pErr := contracts.DecodeNektarAnchor(*cur.prevTx.Outputs[0].LockingScript)
+			if pErr != nil || prevSt.Shard != st.Shard || prevSt.OwnerPub != st.OwnerPub || bytes.Equal(prevSt.OwnerPKH, st.OwnerPKH) {
+				failArchive(cur.rep, fmt.Sprintf("anchor n=%d invalid custody_handoff boundary", a.N))
+				return false
+			}
+		} else if lErr := contracts.VerifyAnchorUTXOLineageWithBEEF(cur.prevTx, tx, parsedBeef); lErr != nil {
 			failArchive(cur.rep, fmt.Sprintf("anchor n=%d UTXO lineage broken: %v", a.N, lErr))
 			return false
 		}
@@ -567,14 +613,8 @@ func verifyArchiveTraceLeaf(f ArchiveFragmentProof, data, hdpBytes []byte, rep *
 		return "", false
 	}
 	if len(data) > 0 {
-		ct, dErr := core.DecodeCanonicalTransitionCBOR(data)
-		if dErr != nil || core.VerifyCanonicalTransition(ct) != nil {
-			failArchive(rep, fmt.Sprintf("trace seq=%d invalid CanonicalTransition", f.Seq))
-			return "", false
-		}
-		_, gotTH, hErr := core.ComputeCanonicalTransitionHash(ct)
-		if hErr != nil || !core.EqualBytes(gotTH, transBytes) {
-			failArchive(rep, fmt.Sprintf("trace seq=%d transitionHash mismatch", f.Seq))
+		if err := core.VerifyTraceRecordPayload(data, f.Class, transBytes); err != nil {
+			failArchive(rep, fmt.Sprintf("trace seq=%d %v", f.Seq, err))
 			return "", false
 		}
 	}

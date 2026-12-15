@@ -264,6 +264,8 @@ type AnchorLink struct {
 	BlockHeaderHex string `json:"blockHeaderHex,omitempty"` // 80-byte (160-hex) BSV block header committing BUMP MerkleRoot
 	HeaderTimeUnix int64  `json:"headerTimeUnix,omitempty"` // verified BSV block header timestamp (bytes [68:72])
 	AnchorBEEF     []byte `json:"anchorBeef,omitempty"`
+	Sponsored      bool   `json:"sponsored,omitempty"`      // true when this historical ChainTail link was notarized via 0-sat Sponsored Hub
+	ReanchorReason string `json:"reanchorReason,omitempty"` // optional verified boundary: sponsored_upgrade | legacy_script_upgrade | custody_handoff
 }
 
 // CompactProofBundle proves any historical fragment against the shard's HEAD NektarAnchor UTXO

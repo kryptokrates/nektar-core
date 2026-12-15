@@ -587,11 +587,50 @@ func IsAlreadyKnownBroadcastError(err error) bool {
 		strings.Contains(low, "transaction already in block chain")
 }
 
+// ErrWalletUserDeclined is returned when the user explicitly declines or cancels an interactive
+// signing/spending prompt inside BSV Desktop / Metanet Desktop (mapped to BRC-326 permission-denied).
+var ErrWalletUserDeclined = errors.New("wallet: user declined action in BSV Desktop")
+
+// IsWalletUserDeclinedError reports whether err indicates an explicit human refusal or cancellation
+// in an external BRC-100 wallet (such as clicking Deny in BSV Desktop).
+func IsWalletUserDeclinedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrWalletUserDeclined) {
+		return true
+	}
+	low := strings.ToLower(err.Error())
+	for _, tok := range []string{
+		"err_user_rejected",
+		"user rejected",
+		"user declined",
+		"declined by user",
+		"rejected by user",
+		"action cancelled",
+		"action canceled",
+		"user cancelled",
+		"user canceled",
+		"permission denied by user",
+		"spending authorization denied",
+		"status 403",
+		"http 403",
+	} {
+		if strings.Contains(low, tok) {
+			return true
+		}
+	}
+	return false
+}
+
 // IsUncertainBroadcastError reports whether err is a timeout, canceled context, network transport
 // failure, rate-limit (429), or 5xx response where the transaction MAY have been accepted by the
-// network. Definite network refusals classified by bcommon/chainview return false.
+// network. Definite network refusals classified by bcommon/chainview and explicit user declines return false.
 func IsUncertainBroadcastError(err error) bool {
 	if err == nil {
+		return false
+	}
+	if IsWalletUserDeclinedError(err) {
 		return false
 	}
 	if errors.Is(err, ErrBroadcastUnknown) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {

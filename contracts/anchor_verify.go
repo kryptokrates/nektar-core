@@ -242,6 +242,41 @@ func verifyChainTailStateQStep(i int, link AnchorLink, requireMeta bool, prevSta
 	return wantQ, wantQHex, nil
 }
 
+func hasLegacyUpgradeAfter(tail []AnchorLink, idx int) bool {
+	for j := idx + 1; j < len(tail); j++ {
+		if tail[j].ReanchorReason == core.ReanchorLegacyScriptUpgrade {
+			return true
+		}
+	}
+	return false
+}
+
+func verifyCustodyHandoffBoundary(prevTx, curTx *transaction.Transaction) error {
+	if prevTx == nil || curTx == nil || len(prevTx.Outputs) == 0 || len(curTx.Outputs) == 0 ||
+		prevTx.Outputs[0] == nil || curTx.Outputs[0] == nil ||
+		prevTx.Outputs[0].LockingScript == nil || curTx.Outputs[0].LockingScript == nil {
+		return errors.New("custody_handoff requires valid predecessor and successor NektarAnchor outputs")
+	}
+	prevSt, err := DecodeNektarAnchor(*prevTx.Outputs[0].LockingScript)
+	if err != nil {
+		return fmt.Errorf("custody_handoff decode prev anchor: %w", err)
+	}
+	curSt, err := DecodeNektarAnchor(*curTx.Outputs[0].LockingScript)
+	if err != nil {
+		return fmt.Errorf("custody_handoff decode next anchor: %w", err)
+	}
+	if curSt.N != prevSt.N+1 {
+		return fmt.Errorf("custody_handoff must advance n by 1 (prev=%d next=%d)", prevSt.N, curSt.N)
+	}
+	if prevSt.Shard != curSt.Shard || prevSt.OwnerPub != curSt.OwnerPub {
+		return errors.New("custody_handoff mutated immutable genesis shard/ownerPub")
+	}
+	if bytes.Equal(prevSt.OwnerPKH, curSt.OwnerPKH) {
+		return errors.New("custody_handoff refused: ownerPkh unchanged (strict Append UTXO lineage required)")
+	}
+	return nil
+}
+
 func verifyChainTail(bundle ProofBundle, anchorTx *transaction.Transaction, parsedBeef *transaction.Beef, state *AnchorState) *VerifyResult {
 	if len(bundle.ChainTail) == 0 {
 		return &VerifyResult{OK: false, Reason: "ChainInconsistent", Detail: "empty chainTail"}
@@ -263,6 +298,7 @@ func verifyChainTail(bundle ProofBundle, anchorTx *transaction.Transaction, pars
 	prevStateQ := core.Zero32Bytes()
 	mmr, _ := core.NewMMR(nil)
 	var prevLinkTx *transaction.Transaction
+	var prevWasSponsored, prevWasLegacy bool
 	for i, link := range bundle.ChainTail {
 		if link.N != uint64(i) {
 			return &VerifyResult{OK: false, Reason: "ChainInconsistent", Detail: fmt.Sprintf("gap at n=%d", i)}
@@ -283,9 +319,20 @@ func verifyChainTail(bundle ProofBundle, anchorTx *transaction.Transaction, pars
 		if link.MmrRoot != "" && !strings.EqualFold(link.MmrRoot, wantMmrHex) {
 			return &VerifyResult{OK: false, Reason: "ChainInconsistent", Detail: fmt.Sprintf("MmrRoot link broken at n=%d", i)}
 		}
-		nextQ, wantStateHex, qFail := verifyChainTailStateQStep(i, link, requireMeta, prevStateQ, rBytes, mmrRoot)
+		nextQ, wantStateHex, qFail := verifyChainTailStateQStep(i, link, requireMeta && !hasLegacyUpgradeAfter(bundle.ChainTail, i), prevStateQ, rBytes, mmrRoot)
 		if qFail != nil {
 			return qFail
+		}
+		if link.Sponsored {
+			if i == len(bundle.ChainTail)-1 {
+				return &VerifyResult{OK: false, Reason: "ChainInconsistent", Detail: "direct NektarAnchor head cannot be marked sponsored"}
+			}
+			prevLinkTx = nil
+			prevWasSponsored = true
+			prevWasLegacy = false
+			prevRp = rpBytes
+			prevStateQ = nextQ
+			continue
 		}
 		curLinkTx, curLinkBeef, fail := resolveChainTailLinkTx(i, len(bundle.ChainTail), link, anchorTx, parsedBeef)
 		if fail != nil {
@@ -296,19 +343,44 @@ func verifyChainTail(bundle ProofBundle, anchorTx *transaction.Transaction, pars
 				return &VerifyResult{OK: false, Reason: "UTXOLineageBroken", Detail: fmt.Sprintf("missing anchor transaction at n=%d to verify intermediate state and UTXO lineage", i)}
 			}
 		} else {
-			if i > 0 {
-				if prevLinkTx == nil {
-					return &VerifyResult{OK: false, Reason: "UTXOLineageBroken", Detail: fmt.Sprintf("missing predecessor anchor transaction at n=%d to verify UTXO spend lineage", i-1)}
+			isSpendableV4 := len(curLinkTx.Outputs) > 0 && curLinkTx.Outputs[0] != nil &&
+				curLinkTx.Outputs[0].LockingScript != nil && IsSpendableNektarAnchorScript(*curLinkTx.Outputs[0].LockingScript)
+			if !isSpendableV4 {
+				if i == len(bundle.ChainTail)-1 || !hasLegacyUpgradeAfter(bundle.ChainTail, i) {
+					return &VerifyResult{OK: false, Reason: "ChainInconsistent", Detail: fmt.Sprintf("chainTail tx at n=%d is not a spendable v4 NektarAnchor", i)}
 				}
-				if lErr := VerifyAnchorUTXOLineageWithBEEF(prevLinkTx, curLinkTx, curLinkBeef); lErr != nil {
-					return &VerifyResult{OK: false, Reason: "UTXOLineageBroken", Detail: fmt.Sprintf("anchor n=%d failed UTXO spend lineage: %v", i, lErr)}
+				prevLinkTx = nil
+				prevWasLegacy = true
+				prevWasSponsored = false
+				prevRp = rpBytes
+				prevStateQ = nextQ
+				continue
+			}
+			if i > 0 {
+				switch {
+				case prevLinkTx != nil && link.ReanchorReason == core.ReanchorCustodyHandoff:
+					if hErr := verifyCustodyHandoffBoundary(prevLinkTx, curLinkTx); hErr != nil {
+						return &VerifyResult{OK: false, Reason: "UTXOLineageBroken", Detail: fmt.Sprintf("anchor n=%d %v", i, hErr)}
+					}
+				case prevLinkTx != nil:
+					if lErr := VerifyAnchorUTXOLineageWithBEEF(prevLinkTx, curLinkTx, curLinkBeef); lErr != nil {
+						return &VerifyResult{OK: false, Reason: "UTXOLineageBroken", Detail: fmt.Sprintf("anchor n=%d failed UTXO spend lineage: %v", i, lErr)}
+					}
+				case prevWasSponsored && (link.ReanchorReason == "" || link.ReanchorReason == core.ReanchorSponsoredUpgrade):
+					// Valid transition from 0-sat Sponsored Hub batch to first direct v4 NektarAnchor UTXO.
+				case prevWasLegacy && link.ReanchorReason == core.ReanchorLegacyScriptUpgrade:
+					// Valid transition from pre-v4 non-spendable historical anchor to fresh v4 NektarAnchor UTXO.
+				default:
+					return &VerifyResult{OK: false, Reason: "UTXOLineageBroken", Detail: fmt.Sprintf("missing predecessor anchor transaction at n=%d to verify UTXO spend lineage", i-1)}
 				}
 			}
 			if fail := verifyChainTailLinkState(i, link, wantMmrHex, wantStateHex, curLinkTx, state, rBytes, rpBytes); fail != nil {
 				return fail
 			}
+			prevLinkTx = curLinkTx
+			prevWasSponsored = false
+			prevWasLegacy = false
 		}
-		prevLinkTx = curLinkTx
 		prevRp = rpBytes
 		prevStateQ = nextQ
 	}

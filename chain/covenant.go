@@ -49,6 +49,30 @@ func (p *Port) FundPKH(ctx context.Context) ([]byte, error) {
 	return core.Hash160(pub.Compressed()), nil
 }
 
+// CanSignCovenantPKH reports whether the active wallet (embedded or BSV Desktop client) controls
+// a key whose Hash160 matches targetPKH without exposing any raw private key material.
+func (p *Port) CanSignCovenantPKH(ctx context.Context, targetPKH []byte) bool {
+	if p == nil || len(targetPKH) != 20 {
+		return false
+	}
+	if fundPub, err := p.FundPubKey(ctx); err == nil && fundPub != nil {
+		if bytes.Equal(core.Hash160(fundPub.Compressed()), targetPKH) {
+			return true
+		}
+	}
+	if signPub, err := p.SigningPubKey(ctx); err == nil && signPub != nil {
+		if bytes.Equal(core.Hash160(signPub.Compressed()), targetPKH) {
+			return true
+		}
+	}
+	if p.engine != nil && p.engine.IdentityKey() != nil {
+		if bytes.Equal(core.Hash160(p.engine.IdentityKey().Compressed()), targetPKH) {
+			return true
+		}
+	}
+	return false
+}
+
 // SignCovenantSighash signs a 32-byte BIP-143 sighash using the local BRC-43/identity key whose
 // Hash160 matches targetPKH, returning (lowSDERWithAllForkID, compressedPubKey33, error).
 // Raw private keys NEVER leave internal/wallet or the remote BRC-100 wallet.

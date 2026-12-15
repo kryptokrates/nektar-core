@@ -177,20 +177,35 @@ func (p *Port) buildFueledCovenantSpend(ctx context.Context, req CovenantSpendRe
 	}
 
 	acceptDelayed := false
-	signed, err := p.wallet.SignAction(ctx, sdkwallet.SignActionArgs{
-		Reference: created.SignableTransaction.Reference,
-		Spends: map[uint32]sdkwallet.SignActionSpend{
-			0: {
-				UnlockingScript: append([]byte(nil), (*unlock)...),
-				SequenceNumber:  &seq,
+	var signed *sdkwallet.SignActionResult
+	signCall := func() error {
+		var sErr error
+		signed, sErr = p.wallet.SignAction(ctx, sdkwallet.SignActionArgs{
+			Reference: created.SignableTransaction.Reference,
+			Spends: map[uint32]sdkwallet.SignActionSpend{
+				0: {
+					UnlockingScript: append([]byte(nil), (*unlock)...),
+					SequenceNumber:  &seq,
+				},
 			},
-		},
-		Options: &sdkwallet.SignActionOptions{
-			NoSend:                 &noSend,
-			AcceptDelayedBroadcast: &acceptDelayed,
-		},
-	}, Originator)
+			Options: &sdkwallet.SignActionOptions{
+				NoSend:                 &noSend,
+				AcceptDelayedBroadcast: &acceptDelayed,
+			},
+		}, Originator)
+		return sErr
+	}
+	if p.engine == nil {
+		err = p.trackClientWalletApproval(prep.desc, prep.outTotal, signCall)
+	} else {
+		err = signCall()
+	}
 	if err != nil {
+		if p.engine == nil && nwallet.IsWalletUserDeclinedError(err) {
+			cancelRes()
+			abortAction()
+			return nil, fmt.Errorf("chain: covenant SignAction: %w: %w", nwallet.ErrWalletUserDeclined, err)
+		}
 		if p.engine == nil && nwallet.IsUncertainBroadcastError(err) {
 			// Remote wallet may already have broadcast: keep SpendGuard reservation intact and never AbortAction.
 			return nil, fmt.Errorf("chain: covenant SignAction: %w: %w", nwallet.ErrBroadcastUnknown, err)
@@ -279,26 +294,40 @@ func (p *Port) createCovenantAction(ctx context.Context, req CovenantSpendReques
 		lt := req.LockTime
 		lockTimePtr = &lt
 	}
-	created, err := p.wallet.CreateAction(ctx, sdkwallet.CreateActionArgs{
-		Description: prep.desc,
-		Labels:      prep.labels,
-		InputBEEF:   prep.inputBeef,
-		Inputs: []sdkwallet.CreateActionInput{{
-			Outpoint:              transaction.Outpoint{Txid: *req.InputTx.TxID(), Index: req.InputVout},
-			InputDescription:      prep.desc,
-			UnlockingScriptLength: prep.unlockLen,
-			SequenceNumber:        &seq,
-		}},
-		Outputs:  prep.wOuts,
-		LockTime: lockTimePtr,
-		Options: &sdkwallet.CreateActionOptions{
-			SignAndProcess:         &signAndProc,
-			NoSend:                 &noSend,
-			AcceptDelayedBroadcast: &acceptDelayed,
-			RandomizeOutputs:       &randomize,
-		},
-	}, Originator)
+	var created *sdkwallet.CreateActionResult
+	var err error
+	createCall := func() error {
+		var cErr error
+		created, cErr = p.wallet.CreateAction(ctx, sdkwallet.CreateActionArgs{
+			Description: prep.desc,
+			Labels:      prep.labels,
+			InputBEEF:   prep.inputBeef,
+			Inputs: []sdkwallet.CreateActionInput{{
+				Outpoint:              transaction.Outpoint{Txid: *req.InputTx.TxID(), Index: req.InputVout},
+				InputDescription:      prep.desc,
+				UnlockingScriptLength: prep.unlockLen,
+				SequenceNumber:        &seq,
+			}},
+			Outputs:  prep.wOuts,
+			LockTime: lockTimePtr,
+			Options: &sdkwallet.CreateActionOptions{
+				SignAndProcess:         &signAndProc,
+				NoSend:                 &noSend,
+				AcceptDelayedBroadcast: &acceptDelayed,
+				RandomizeOutputs:       &randomize,
+			},
+		}, Originator)
+		return cErr
+	}
+	if p.engine == nil {
+		err = p.trackClientWalletApproval(prep.desc, prep.outTotal, createCall)
+	} else {
+		err = createCall()
+	}
 	if err != nil {
+		if p.engine == nil && nwallet.IsWalletUserDeclinedError(err) {
+			return nil, fmt.Errorf("chain: covenant CreateAction: %w: %w", nwallet.ErrWalletUserDeclined, err)
+		}
 		return nil, fmt.Errorf("chain: covenant CreateAction: %w", err)
 	}
 	if created == nil || created.SignableTransaction == nil {

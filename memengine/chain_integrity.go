@@ -1,8 +1,10 @@
 package memengine
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/lightwebinc/bcommon/guard"
 
+	verifycore "github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
 	policy "github.com/kryptokrates/nektar-core/guard"
@@ -45,13 +48,8 @@ func verifyChainTraceLeaf(f store.FragmentRecord, hdpBytes []byte) (string, bool
 		return fmt.Sprintf("missing 32-byte trace transitionHash at seq %d", f.Seq), false
 	}
 	if len(f.Data) > 0 {
-		ct, dErr := core.DecodeCanonicalTransitionCBOR(f.Data)
-		if dErr != nil || core.VerifyCanonicalTransition(ct) != nil {
-			return fmt.Sprintf("invalid CanonicalTransition at seq %d", f.Seq), false
-		}
-		_, gotTH, hErr := core.ComputeCanonicalTransitionHash(ct)
-		if hErr != nil || !core.EqualBytes(gotTH, transBytes) {
-			return fmt.Sprintf("trace transitionHash tamper detected at seq %d", f.Seq), false
+		if err := core.VerifyTraceRecordPayload(f.Data, f.Class, transBytes); err != nil {
+			return fmt.Sprintf("%v at seq %d", err, f.Seq), false
 		}
 	}
 	recomputedLeaf := core.ToHex(core.ComputeTraceLeafEnvelope(hdpBytes, core.ComputeEH(f.Ciphertext), transBytes))
@@ -195,15 +193,17 @@ func verifyShardTransitions(transitions []store.TransitionRow, rep *ShardChainRe
 }
 
 type anchorChainCursor struct {
-	prevRp          []byte
-	prevStateQ      []byte
-	mmr             *core.MMR
-	prevAnchorTx    *transaction.Transaction
-	genesisShard    string
-	genesisOwnerPub string
+	prevRp           []byte
+	prevStateQ       []byte
+	mmr              *core.MMR
+	prevAnchorTx     *transaction.Transaction
+	prevWasSponsored bool
+	prevWasLegacy    bool
+	genesisShard     string
+	genesisOwnerPub  string
 }
 
-func verifySingleAnchor(i int, a store.BatchAnchor, cur *anchorChainCursor, rep *ShardChainReport) bool {
+func verifySingleAnchor(i int, total int, a store.BatchAnchor, cur *anchorChainCursor, rep *ShardChainReport) bool {
 	failAnchor := func(reason string) bool {
 		rep.OK = false
 		rep.AnchorsOK = false
@@ -227,6 +227,42 @@ func verifySingleAnchor(i int, a store.BatchAnchor, cur *anchorChainCursor, rep 
 	}
 	wantMmr := cur.mmr.Root()
 
+	// 1. Zero-Wallet Sponsored Hub Notarization batch: verify composite Hub proof structurally,
+	// verify R'/MMR/Q_n continuity, and reset direct UTXO lineage cursor cleanly.
+	if isSponsored, _, _, sErr := verifycore.VerifySponsoredBatchAnchor(context.Background(), a.RootHex, a.TxID, a.Size, a.BatchMetaJSON, a.Beef, verifycore.CompositeVerifyOptions{
+		OfflineStructural: true,
+		AllowUnsettled:    true,
+	}); isSponsored {
+		if sErr != nil {
+			return failAnchor(fmt.Sprintf("anchor n=%d sponsored verification failed: %v", a.N, sErr))
+		}
+		var nextQ []byte
+		if len(a.BatchMetaJSON) > 0 {
+			metaHash, ok := store.RecomputeBatchMetaHash(a.BatchMetaJSON)
+			if !ok {
+				return failAnchor(fmt.Sprintf("anchor n=%d malformed BatchMetaJSON", a.N))
+			}
+			nextQ = core.ChainStateQ(cur.prevStateQ, rBytes, metaHash, wantMmr)
+			if a.StateHash != "" && !strings.EqualFold(core.ToHex(nextQ), a.StateHash) {
+				return failAnchor(fmt.Sprintf("anchor n=%d sponsored StateHash Q_n mismatch", a.N))
+			}
+		} else if sq := decodeHex32(a.StateHash); len(sq) == 32 {
+			nextQ = sq
+		} else {
+			nextQ = cur.prevStateQ
+		}
+		cur.prevAnchorTx = nil
+		cur.prevWasSponsored = true
+		cur.prevWasLegacy = false
+		cur.prevRp = rpBytes
+		cur.prevStateQ = nextQ
+		rep.HeadMmrRoot = core.ToHex(wantMmr)
+		if len(nextQ) == 32 {
+			rep.HeadStateQ = core.ToHex(nextQ)
+		}
+		return true
+	}
+
 	if len(a.Beef) == 0 {
 		return failAnchor(fmt.Sprintf("anchor n=%d missing AtomicBEEF for UTXO lineage check", a.N))
 	}
@@ -237,6 +273,37 @@ func verifySingleAnchor(i int, a store.BatchAnchor, cur *anchorChainCursor, rep 
 	if len(curTx.Outputs) == 0 || curTx.Outputs[0].LockingScript == nil {
 		return failAnchor(fmt.Sprintf("anchor n=%d missing NektarAnchor output 0", a.N))
 	}
+	if !contracts.IsSpendableNektarAnchorScript(*curTx.Outputs[0].LockingScript) {
+		// Pre-v4 non-spendable historical anchor (e.g., legacy OP_RETURN / older artifact revision):
+		// still verify R', MMR, and Q_n continuity, and mark legacy boundary so a subsequent v4 upgrade re-seeds cleanly.
+		var nextQ []byte
+		if len(a.BatchMetaJSON) > 0 {
+			metaHash, ok := store.RecomputeBatchMetaHash(a.BatchMetaJSON)
+			if !ok {
+				return failAnchor(fmt.Sprintf("anchor n=%d malformed BatchMetaJSON", a.N))
+			}
+			nextQ = core.ChainStateQ(cur.prevStateQ, rBytes, metaHash, wantMmr)
+			if a.StateHash != "" && !strings.EqualFold(core.ToHex(nextQ), a.StateHash) {
+				return failAnchor(fmt.Sprintf("anchor n=%d legacy StateHash Q_n mismatch", a.N))
+			}
+		} else if sq := decodeHex32(a.StateHash); len(sq) == 32 {
+			nextQ = sq
+		} else {
+			nextQ = cur.prevStateQ
+		}
+		_ = total
+		cur.prevAnchorTx = nil
+		cur.prevWasLegacy = true
+		cur.prevWasSponsored = false
+		cur.prevRp = rpBytes
+		cur.prevStateQ = nextQ
+		rep.HeadMmrRoot = core.ToHex(wantMmr)
+		if len(nextQ) == 32 {
+			rep.HeadStateQ = core.ToHex(nextQ)
+		}
+		return true
+	}
+
 	st, dErr := contracts.DecodeNektarAnchor(*curTx.Outputs[0].LockingScript)
 	if dErr != nil {
 		return failAnchor(fmt.Sprintf("anchor n=%d invalid spendable META NektarAnchor: %v", a.N, dErr))
@@ -249,7 +316,9 @@ func verifySingleAnchor(i int, a store.BatchAnchor, cur *anchorChainCursor, rep 
 	if a.StateHash != "" && !strings.EqualFold(core.ToHex(st.StateHash), a.StateHash) {
 		return failAnchor(fmt.Sprintf("anchor n=%d on-chain StateHash Q_n mismatches persisted anchor", a.N))
 	}
+	var meta core.BatchAnchorMeta
 	if len(a.BatchMetaJSON) > 0 {
+		_ = json.Unmarshal(a.BatchMetaJSON, &meta)
 		metaHash, ok := store.RecomputeBatchMetaHash(a.BatchMetaJSON)
 		if !ok {
 			return failAnchor(fmt.Sprintf("anchor n=%d malformed BatchMetaJSON", a.N))
@@ -266,11 +335,36 @@ func verifySingleAnchor(i int, a store.BatchAnchor, cur *anchorChainCursor, rep 
 		return failAnchor(fmt.Sprintf("anchor n=%d mutated immutable genesis shard/ownerPub", a.N))
 	}
 	if cur.prevAnchorTx != nil {
-		if lErr := contracts.VerifyAnchorUTXOLineageWithBEEF(cur.prevAnchorTx, curTx, curBeef); lErr != nil {
+		if meta.ReanchorReason == core.ReanchorCustodyHandoff {
+			prevSt, pErr := contracts.DecodeNektarAnchor(*cur.prevAnchorTx.Outputs[0].LockingScript)
+			if pErr != nil || bytes.Equal(prevSt.OwnerPKH, st.OwnerPKH) {
+				return failAnchor(fmt.Sprintf("anchor n=%d custody_handoff refused: ownerPKH unchanged", a.N))
+			}
+			if meta.AuthorSigHex != "" && meta.AuthorPubHex != "" {
+				auth := contracts.AnchorAuthorship{
+					Method:        "batch",
+					Shard:         st.Shard,
+					N:             st.N,
+					TimestampUnix: meta.AuthorTimeUnix,
+					OwnerPubHex:   meta.AuthorPubHex,
+					SigDERHex:     meta.AuthorSigHex,
+					RHex:          meta.RootHex,
+					RpHex:         meta.RpHex,
+					StateHashHex:  meta.StateHash,
+				}
+				if aErr := contracts.VerifyAnchorAuthorship(auth); aErr != nil {
+					return failAnchor(fmt.Sprintf("anchor n=%d custody_handoff authorship invalid: %v", a.N, aErr))
+				}
+			}
+		} else if lErr := contracts.VerifyAnchorUTXOLineageWithBEEF(cur.prevAnchorTx, curTx, curBeef); lErr != nil {
 			return failAnchor(fmt.Sprintf("anchor n=%d UTXO spend lineage broken: %v", a.N, lErr))
 		}
+	} else if i > 0 && !cur.prevWasSponsored && !cur.prevWasLegacy {
+		return failAnchor(fmt.Sprintf("anchor n=%d missing predecessor UTXO spend lineage", a.N))
 	}
 	cur.prevAnchorTx = curTx
+	cur.prevWasSponsored = false
+	cur.prevWasLegacy = false
 	cur.prevRp = rpBytes
 	cur.prevStateQ = append([]byte(nil), st.StateHash...)
 	rep.HeadMmrRoot = core.ToHex(wantMmr)
@@ -322,7 +416,7 @@ func (s *Service) VerifyShardChainAuthorized(shard string, principal policy.Prin
 		mmr:        mmr,
 	}
 	for i, a := range anchors {
-		if !verifySingleAnchor(i, a, cur, rep) {
+		if !verifySingleAnchor(i, len(anchors), a, cur, rep) {
 			return rep, nil
 		}
 	}

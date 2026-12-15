@@ -1192,6 +1192,14 @@ func (s *Service) proveWithMemo(ctx context.Context, shard string, seq int64, pr
 			metaHex = core.ToHex(mh)
 		}
 		hdrHex, hdrTime := extractAnchorHeaderFields(a.BatchMetaJSON)
+		_, isSponsored := decodeSponsoredBatchEnvelope(a.BatchMetaJSON)
+		var metaReanchor string
+		if len(a.BatchMetaJSON) > 0 {
+			var bm store.BatchAnchorMeta
+			if json.Unmarshal(a.BatchMetaJSON, &bm) == nil {
+				metaReanchor = bm.ReanchorReason
+			}
+		}
 		link := contracts.AnchorLink{
 			TxID:           a.TxID,
 			OutputIndex:    0,
@@ -1205,6 +1213,8 @@ func (s *Service) proveWithMemo(ctx context.Context, shard string, seq int64, pr
 			BlockHeaderHex: hdrHex,
 			HeaderTimeUnix: hdrTime,
 			AnchorBEEF:     a.Beef,
+			Sponsored:      isSponsored,
+			ReanchorReason: metaReanchor,
 		}
 		if a.N <= rec.BatchN {
 			tail = append(tail, link)
