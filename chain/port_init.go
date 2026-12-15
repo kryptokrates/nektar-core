@@ -191,7 +191,7 @@ func (p *Port) openClientWallet(ctx context.Context, cfg Config, dir string, sti
 	if err := wirewallet.CheckURL(wireURL); err != nil {
 		return fmt.Errorf("chain: BRC-100 wire URL refused: %w", err)
 	}
-	w, err := nwallet.DialDesktopWallet(ctx, Originator, wireURL, 30*time.Second)
+	w, err := nwallet.DialDesktopWallet(ctx, Originator, wireURL, 180*time.Second)
 	if err != nil {
 		return fmt.Errorf("chain: dial BRC-100 wallet at %s: %w", wireURL, err)
 	}
@@ -258,7 +258,7 @@ func (p *Port) AttachClientSigner(ctx context.Context, wireURL string) (string, 
 	if err := wirewallet.CheckURL(wireURL); err != nil {
 		return "", fmt.Errorf("chain: BRC-100 wire URL refused: %w", err)
 	}
-	w, err := nwallet.DialDesktopWallet(ctx, Originator, wireURL, 30*time.Second)
+	w, err := nwallet.DialDesktopWallet(ctx, Originator, wireURL, 180*time.Second)
 	if err != nil {
 		return "", fmt.Errorf("chain: dial BRC-100 wallet at %s: %w", wireURL, err)
 	}
