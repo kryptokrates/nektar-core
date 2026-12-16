@@ -233,6 +233,8 @@ type Node struct {
 	packZips            map[string][]byte
 	offersMu            sync.RWMutex
 	offers              map[string]RulebookServiceOffer
+	offerTunnelMu       sync.Mutex
+	offerTunnel         *offerTunnelBroker
 	gaspConcurrency     int
 	gaspWakeCh          chan struct{}
 	gaspBudget          *termsroute.HandshakeBudget
@@ -1965,11 +1967,19 @@ func (n *Node) SetHandleRegistrar(fn http.HandlerFunc) {
 	n.mu.Unlock()
 }
 
-// CloseSSE disconnects active /v1/events/topics SSE streams immediately so http.Server.Shutdown
-// does not stall waiting for long-lived clients before storage/journal close.
+// CloseSSE disconnects active /v1/events/topics and /v1/offers/tunnel/stream SSE streams immediately
+// so http.Server.Shutdown does not stall waiting for long-lived clients before storage/journal close.
 func (n *Node) CloseSSE() {
 	if n != nil && n.sseTopics != nil {
 		n.sseTopics.Close()
+	}
+	if n != nil {
+		n.offerTunnelMu.Lock()
+		bt := n.offerTunnel
+		n.offerTunnelMu.Unlock()
+		if bt != nil {
+			bt.Close()
+		}
 	}
 }
 

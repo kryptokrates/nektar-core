@@ -313,3 +313,21 @@ func (p *Port) ProveBRC29PaymentOwnership(_ context.Context, sellerPubHex, prefi
 	}
 	return p.engine.ProveBRC29PaymentOwnership(sellerPubHex, prefix, suffix)
 }
+
+// InspectLegacyTables inspects the embedded wallet.sqlite for orphaned legacy GORM bsv_* tables
+// without modifying the database. Returns an empty report in client wallet mode.
+func (p *Port) InspectLegacyTables(ctx context.Context) (nwallet.LegacyTablesReport, error) {
+	if p == nil || p.engine == nil {
+		return nwallet.LegacyTablesReport{}, nil
+	}
+	return p.engine.InspectLegacyTables(ctx)
+}
+
+// PruneLegacyBSVTables creates a timestamped wallet.sqlite backup, verifies active wallet_outputs/wallet_txs
+// exist, drops only allowlisted orphaned legacy GORM bsv_* tables, and runs VACUUM.
+func (p *Port) PruneLegacyBSVTables(ctx context.Context) (nwallet.LegacyTablesReport, error) {
+	if p == nil || p.engine == nil {
+		return nwallet.LegacyTablesReport{}, errors.New("chain: prune-legacy requires embedded wallet mode")
+	}
+	return p.engine.PruneLegacyBSVTables(ctx)
+}

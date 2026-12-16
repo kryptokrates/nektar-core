@@ -87,6 +87,14 @@ func (n *Node) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/offers/{id}/manifest", n.handleGetOfferManifest)
 	mux.Handle("POST /v1/offers", n.withBRC104Optional(http.HandlerFunc(n.handlePublishOffer)))
 	mux.Handle("DELETE /v1/offers/{id}", n.withBRC104Optional(http.HandlerFunc(n.handleRevokeOffer)))
+	mux.HandleFunc("GET /v1/offers/tunnel/stream", n.handleOfferTunnelStream)
+	mux.HandleFunc("POST /v1/offers/tunnel/reply", n.handleOfferTunnelReply)
+	mux.HandleFunc("POST /v1/offers/{id}/adjudicate", func(w http.ResponseWriter, r *http.Request) {
+		n.handleOfferTunnelRelay(w, r, "/v1/adjudicate")
+	})
+	mux.HandleFunc("POST /v1/offers/{id}/adjudicate/batch", func(w http.ResponseWriter, r *http.Request) {
+		n.handleOfferTunnelRelay(w, r, "/v1/adjudicate/batch")
+	})
 	if n.chirpHost != nil {
 		n.chirpHost.RegisterUploadAndObjectRoutes(mux)
 	}
@@ -103,7 +111,7 @@ func (n *Node) Handler() http.Handler {
 func withHubMaxBodyGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if p == "/v1/events/topics" || strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+		if p == "/v1/events/topics" || p == "/v1/offers/tunnel/stream" || strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
 			_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 		}
 		if r.Body != nil && r.Body != http.NoBody {
@@ -980,13 +988,16 @@ func (n *Node) ManifestObject(domainOrigin, overlayOrigin string) map[string]any
 		"cborExtensionRule":   "rfc9413-even-critical",
 		"relay":               n.RelayDescriptor(),
 		"offers": map[string]any{
-			"catalogUrl":               overlayOrigin + "/v1/offers",
-			"manifestUrlTemplate":      overlayOrigin + "/v1/offers/{id}/manifest",
-			"capabilityManifestSchema": RulebookCapabilityManifestSchema,
-			"paymentProtocol":          "BRC-105",
-			"paymentVersion":           "1.0",
-			"count":                    n.offerCount(),
-			"allowExternalProviders":   true,
+			"catalogUrl":                 overlayOrigin + "/v1/offers",
+			"manifestUrlTemplate":        overlayOrigin + "/v1/offers/{id}/manifest",
+			"tunnelStreamUrl":            overlayOrigin + "/v1/offers/tunnel/stream",
+			"tunnelReplyUrl":             overlayOrigin + "/v1/offers/tunnel/reply",
+			"relayAdjudicateUrlTemplate": overlayOrigin + "/v1/offers/{id}/adjudicate",
+			"capabilityManifestSchema":   RulebookCapabilityManifestSchema,
+			"paymentProtocol":            "BRC-105",
+			"paymentVersion":             "1.0",
+			"count":                      n.offerCount(),
+			"allowExternalProviders":     true,
 		},
 	}
 	return map[string]any{"metanet": metanet}

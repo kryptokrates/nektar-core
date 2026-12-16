@@ -70,18 +70,28 @@ func (e *Engine) freeSpendableCoinCount() int {
 }
 
 // planSplitChangeOutputs implements LightBSV bcommon/purse-style zero-extra-TX change splitting:
-// when a wallet has few free parallel UTXOs (<8) and generous change (>= 2000 sats), split the
-// change into 2-4 equal default outputs so concurrent goroutines never starve on 1 serial UTXO.
+// when a wallet has few free parallel UTXOs (<8) and enough change above the 546-sat ARC dust floor,
+// split the change into 2-8 equal default outputs (pre-accounting for extra ~34B output fees) so
+// concurrent micro-spends never starve or hit MaxUnprovenDepth on 1 serial UTXO.
 func (e *Engine) planSplitChangeOutputs(rest, dust uint64, freePoolCoins, plannedOutCount int) []pendingPlannedOutput {
+	minSplit := max(dust, uint64(546))
 	split := 1
-	if freePoolCoins < 8 && plannedOutCount < 8 && rest >= 2000 {
-		if rest >= 4000 && freePoolCoins < 4 {
-			split = 4
-		} else {
-			split = 2
+	if freePoolCoins < 8 && plannedOutCount < 8 {
+		candidates := []int{8, 4, 2}
+		if freePoolCoins >= 4 {
+			candidates = []int{4, 2}
+		}
+		for _, cand := range candidates {
+			// Reserve ~10 sats per extra P2PKH output (~34 B) so the fee-convergence loop
+			// never drops below policy min fee rate after adding split outputs.
+			extraFeeHeadroom := uint64(cand-1) * 10
+			if rest >= uint64(cand)*minSplit+extraFeeHeadroom {
+				split = cand
+				break
+			}
 		}
 	}
-	if split == 1 || rest/uint64(split) < dust {
+	if split == 1 || rest/uint64(split) < minSplit {
 		return []pendingPlannedOutput{{
 			LockingScript: append([]byte(nil), (*e.fundScript)...),
 			Satoshis:      rest,

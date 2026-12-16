@@ -42,6 +42,16 @@ type QueryCapability struct {
 	PlainSummary string   `json:"plainSummary"`
 }
 
+// InputFactSpec declares one buyer-supplied ephemeral queryFact predicate deterministically extracted
+// from public Rulebook AST clauses (positive input_*/req_*/case_* or shard-declared caller_input_pred).
+type InputFactSpec struct {
+	Predicate   string   `json:"predicate"`
+	Arity       int      `json:"arity"`
+	ArgNames    []string `json:"argNames,omitempty"`
+	ArgTypes    []string `json:"argTypes,omitempty"` // "string" | "int64" | "any"
+	ExampleAtom string   `json:"exampleAtom,omitempty"`
+}
+
 // ExpectedVerdictSpec declares one sample input -> expected verdict contract entry in a Capability Manifest.
 type ExpectedVerdictSpec struct {
 	Label                string `json:"label"`
@@ -62,6 +72,7 @@ type RulebookServiceOffer struct {
 	Category              string                `json:"category,omitempty"`
 	Shard                 string                `json:"shard"`
 	AdjudicateURL         string                `json:"adjudicateUrl"`
+	TunnelMode            bool                  `json:"tunnelMode,omitempty"`
 	ProviderPubHex        string                `json:"providerPubHex"`
 	ProviderHandle        string                `json:"providerHandle,omitempty"`
 	PayeePubHex           string                `json:"payeePubHex"`
@@ -77,6 +88,7 @@ type RulebookServiceOffer struct {
 	Status                string                `json:"status"` // "active" | "revoked"
 	SupportedVerdicts     []string              `json:"supportedVerdicts"`
 	QueryCapabilities     []QueryCapability     `json:"queryCapabilities"`
+	RequiredInputs        []InputFactSpec       `json:"requiredInputs,omitempty"`
 	ProhibitionPredicates []string              `json:"prohibitionPredicates,omitempty"`
 	ExpectedOutcomes      []ExpectedVerdictSpec `json:"expectedOutcomes,omitempty"`
 	HonestyBoundary       string                `json:"honestyBoundary"`

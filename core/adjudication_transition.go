@@ -54,6 +54,7 @@ type AdjudicationTransition struct {
 	SignatureHex      string              `json:"signatureHex,omitempty"`      // low-S DER ECDSA signature over UnsignedDigest
 	AnchorBatchN      int64               `json:"anchorBatchN,omitempty"`      // post-anchor BSV batch N (>=0 when anchored)
 	AnchorTxID        string              `json:"anchorTxid,omitempty"`        // post-anchor BSV NektarAnchor txid
+	Detached          bool                `json:"detached,omitempty"`          // true for stateless zero-retention paid verdicts (Seq=0, PreStateRoot=64x0, never chained)
 }
 
 // ComputeAdjudicationInputDigest computes deterministic sigma_i = DSHA256("nektar:adj-input:v2" || query || atAnchor || ctxAttrs).
@@ -115,6 +116,12 @@ func ComputeAdjudicationPostStateRoot(t AdjudicationTransition) (string, error) 
 	if t.DerivedTier > 0 {
 		parts = append(parts, U32LE(uint32(t.DerivedTier))) // #nosec G115 -- tier bounded [0..100]
 	}
+	if t.Detached {
+		// Bind detached zero-retention verdicts uniquely to their RFC 9562 UUIDv7 ID so two
+		// identical paid queries never collide in single-use proofgate ReplayGuards while
+		// preserving bit-identical PostStateRoot hashes for all stateful transitions.
+		parts = append(parts, []byte("detached:v1"), Field([]byte(strings.TrimSpace(t.ID))))
+	}
 	return ToHex(DSHA256(Concat(parts...))), nil
 }
 
@@ -147,6 +154,9 @@ func EncodeUnsignedAdjudicationCBOR(t AdjudicationTransition) ([]byte, error) {
 	}
 	if t.DerivedTier > 0 {
 		m = append(m, cbor.Map{{Key: uint64(19), Val: uint64(t.DerivedTier)}}...)
+	}
+	if t.Detached {
+		m = append(m, cbor.Map{{Key: uint64(20), Val: true}}...)
 	}
 	return cbor.Encode(m)
 }
@@ -231,15 +241,24 @@ func VerifyAdjudicationTransition(t AdjudicationTransition, expectedPubHex strin
 	if strings.TrimSpace(t.Shard) == "" || strings.TrimSpace(t.QueryAtom) == "" {
 		return errors.New("adjudication: shard and queryAtom are required")
 	}
-	if t.Seq == 0 {
-		return errors.New("adjudication: seq must be >= 1")
+	zero64 := strings.Repeat("0", 64)
+	if t.Detached {
+		if t.Seq != 0 {
+			return errors.New("adjudication: detached zero-retention transition requires seq=0")
+		}
+		if t.PreStateRoot != zero64 {
+			return errors.New("adjudication: detached zero-retention transition requires 64-zero preStateRoot")
+		}
+	} else {
+		if t.Seq == 0 {
+			return errors.New("adjudication: seq must be >= 1")
+		}
+		if t.Seq == 1 && t.PreStateRoot != zero64 {
+			return errors.New("adjudication: seq=1 requires 64-zero preStateRoot")
+		}
 	}
 	if !ValidAdjudicationVerdict(t.Verdict) {
 		return fmt.Errorf("adjudication: invalid verdict %q", t.Verdict)
-	}
-	zero64 := strings.Repeat("0", 64)
-	if t.Seq == 1 && t.PreStateRoot != zero64 {
-		return errors.New("adjudication: seq=1 requires 64-zero preStateRoot")
 	}
 	if t.Verdict == VerdictUnprovable && t.DerivationDigest != zero64 {
 		return errors.New("adjudication: UNPROVABLE verdict must carry 64-zero derivationDigest")
@@ -284,6 +303,9 @@ func VerifyAdjudicationChain(chain []AdjudicationTransition, expectedPubHex stri
 	}
 	prevQ := strings.Repeat("0", 64)
 	for i, t := range chain {
+		if t.Detached {
+			return "", fmt.Errorf("adjudication chain[%d]: detached zero-retention transition cannot appear in stateful chain", i)
+		}
 		if err := VerifyAdjudicationTransition(t, expectedPubHex); err != nil {
 			return "", fmt.Errorf("adjudication chain[%d]: %w", i, err)
 		}

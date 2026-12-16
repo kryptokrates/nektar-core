@@ -63,6 +63,9 @@ func (e *Engine) Balance(ctx context.Context) (BalanceBreakdown, error) {
 		if isDepthCapped == 0 {
 			b.SpendableSats += sats
 			b.SpendableCount += cnt
+		} else {
+			b.DepthCappedSats += sats
+			b.DepthCappedCount += cnt
 		}
 		if isConfirmed != 0 {
 			b.ConfirmedSats += sats

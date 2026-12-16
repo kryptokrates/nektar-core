@@ -349,8 +349,10 @@ type BalanceBreakdown struct {
 	ReservedSats      uint64 `json:"reservedSats"`
 	TotalSats         uint64 `json:"totalSats"`
 	SpendableSats     uint64 `json:"spendableSats"`
+	DepthCappedSats   uint64 `json:"depthCappedSats"`
 	UTXOCount         int    `json:"utxoCount"`
 	SpendableCount    int    `json:"spendableCount"`
+	DepthCappedCount  int    `json:"depthCappedCount"`
 	FuelCount         int    `json:"fuelCount"`
 	FuelSats          uint64 `json:"fuelSats"`
 	ProvenFuelCount   int    `json:"provenFuelCount"`

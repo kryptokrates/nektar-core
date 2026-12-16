@@ -980,19 +980,23 @@ func formatVerifyURL(base, tok string) string {
 // ReceiptVerification is the traffic-light verdict returned by VerifyReceipt and GET /v1/verify/{token}.
 type ReceiptVerification struct {
 	OK                    bool               `json:"ok"`
-	Verdict               string             `json:"verdict"` // green | amber | red
+	Verdict               string             `json:"verdict"`            // green | amber | red
+	Finality              string             `json:"finality,omitempty"` // local_signed | mempool_accepted | block_settled
 	Reason                string             `json:"reason"`
 	ReceiptHash           string             `json:"receiptHash"`
 	ReceiptToken          string             `json:"receiptToken"`
 	Receipt               *reasoning.Receipt `json:"receipt,omitempty"`
 	ReceiptAnchored       bool               `json:"receiptAnchored"`
+	ReceiptBroadcast      bool               `json:"receiptBroadcast,omitempty"`
 	PolicyAnchored        bool               `json:"policyAnchored,omitempty"`
 	OntologyAnchored      bool               `json:"ontologyAnchored,omitempty"`
+	OntologyBroadcast     bool               `json:"ontologyBroadcast,omitempty"`
 	DerivationsVerified   int                `json:"derivationsVerified,omitempty"`
 	BoxExecutionsVerified int                `json:"boxExecutionsVerified,omitempty"`
 	TraceText             string             `json:"traceText,omitempty"`
 	CitationsChecked      int                `json:"citationsChecked"`
 	CitationsMined        int                `json:"citationsMined"`
+	CitationsBroadcast    int                `json:"citationsBroadcast,omitempty"`
 	CitationsMissing      int                `json:"citationsMissing"`
 	CitationsInvalid      int                `json:"citationsInvalid,omitempty"`
 	CitationsUnavailable  int                `json:"citationsUnavailable,omitempty"`
@@ -1217,6 +1221,7 @@ func (s *Service) verifyReceiptOntologyRules(
 	openOpts := verifierOpenOpts(s, principal)
 	heightCache := make(map[string]map[int64]int64)
 	allRulesMined := len(allRuleRefs) > 0
+	allRulesBroadcastOrMined := len(allRuleRefs) > 0
 	h := s.currentHooks()
 	for _, rr := range allRuleRefs {
 		if rr.Seq == 0 {
@@ -1246,11 +1251,19 @@ func (s *Service) verifyReceiptOntologyRules(
 		ruleHashesByRef[rr] = hset
 		if rf.BatchN < 0 {
 			allRulesMined = false
-		} else if _, rvr, _, err := s.proveWithMemo(ctx, rf.Shard, rf.Seq, ownerPrincipal(), nil); err != nil || rvr == nil || !rvr.OK || !rvr.Settled {
+			allRulesBroadcastOrMined = false
+		} else if _, rvr, _, err := s.proveWithMemo(ctx, rf.Shard, rf.Seq, ownerPrincipal(), nil); err != nil || rvr == nil {
 			allRulesMined = false
+			allRulesBroadcastOrMined = false
+		} else if !rvr.OK || !rvr.Settled {
+			allRulesMined = false
+			if !(rvr.AncestryVerified || rvr.AnchorState == "broadcast" || rvr.Reason == "Unsettled" || rvr.Reason == "InsufficientDepth") {
+				allRulesBroadcastOrMined = false
+			}
 		}
 	}
 	out.OntologyAnchored = allRulesMined
+	out.OntologyBroadcast = !allRulesMined && allRulesBroadcastOrMined
 	return ruleHashesByRef, true
 }
 
@@ -1348,9 +1361,16 @@ func tallyCitationSPVOutcome(
 	case vr.OK && vr.Settled:
 		out.CitationsMined++
 		settledByRef[ref] = true
+	case vr.OK && !vr.Settled:
+		if vr.AncestryVerified || vr.AnchorState == "broadcast" {
+			out.CitationsBroadcast++
+		}
 	case !vr.OK:
 		switch vr.Reason {
 		case "Unsettled", "InsufficientDepth":
+			if vr.AncestryVerified || vr.AnchorState == "broadcast" {
+				out.CitationsBroadcast++
+			}
 		case "TrackerUnavailable":
 			out.CitationsUnavailable++
 		default:
@@ -1655,8 +1675,12 @@ func (s *Service) VerifyReceiptAuthorized(
 	}
 	out.HistoricalMaxHeight = maxBlockHeight
 	if rec.ShardSeq > 0 {
-		if _, rvr, _, rpErr := s.proveWithMemo(ctx, ReceiptsShard, rec.ShardSeq, ownerPrincipal(), nil); rpErr == nil && rvr != nil && rvr.OK && rvr.Settled {
-			out.ReceiptAnchored = true
+		if _, rvr, _, rpErr := s.proveWithMemo(ctx, ReceiptsShard, rec.ShardSeq, ownerPrincipal(), nil); rpErr == nil && rvr != nil {
+			if rvr.OK && rvr.Settled {
+				out.ReceiptAnchored = true
+			} else if rvr.AncestryVerified || rvr.AnchorState == "broadcast" || rvr.Reason == "Unsettled" || rvr.Reason == "InsufficientDepth" {
+				out.ReceiptBroadcast = true
+			}
 		}
 	}
 	if !s.verifyReceiptPolicyCommitment(ctx, rcp, out) {
@@ -1716,12 +1740,23 @@ func finalizeReceiptVerificationVerdict(rcp *reasoning.Receipt, out *ReceiptVeri
 		out.Reason = "cited fragments verified, but one or more cited ontology rules are not yet anchored on-chain"
 	case out.CitationsChecked > 0 && out.CitationsMined == out.CitationsChecked:
 		out.Verdict = "green"
+		out.Finality = "block_settled"
 		out.OK = true
 		out.Reason = "all cited fragments SPV-verified against mined anchors"
 	default:
 		out.Verdict = "amber"
 		out.OK = true
 		out.Reason = "receipt valid locally; one or more cited fragments are not yet mined"
+	}
+	if out.OK && out.Finality == "" {
+		switch {
+		case out.Verdict == "green":
+			out.Finality = "block_settled"
+		case out.CitationsBroadcast > 0 || out.OntologyBroadcast || out.ReceiptBroadcast || out.CitationsMined > 0 || out.OntologyAnchored || out.ReceiptAnchored:
+			out.Finality = "mempool_accepted"
+		default:
+			out.Finality = "local_signed"
+		}
 	}
 }
 
