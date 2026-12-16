@@ -73,8 +73,9 @@ type RulebookServiceOffer struct {
 	Shard                 string                `json:"shard"`
 	AdjudicateURL         string                `json:"adjudicateUrl"`
 	TunnelMode            bool                  `json:"tunnelMode,omitempty"`
-	ProviderPubHex        string                `json:"providerPubHex"`
-	ProviderHandle        string                `json:"providerHandle,omitempty"`
+	ProviderPubHex          string                `json:"providerPubHex"`
+	PublisherIdentityPubHex string                `json:"publisherIdentityPubHex,omitempty"` // optional BRC-100 root identity key when ProviderPubHex is a BRC-42 derived signing key
+	ProviderHandle          string                `json:"providerHandle,omitempty"`
 	PayeePubHex           string                `json:"payeePubHex"`
 	BRC179Fingerprint     string                `json:"brc179Fingerprint,omitempty"` // self-declared operator profile (not hardware TEE)
 	MaxPublicTier         int                   `json:"maxPublicTier"`
@@ -292,6 +293,7 @@ func (n *Node) handlePublishOffer(w http.ResponseWriter, r *http.Request) {
 	}
 	offer.ID = strings.ToLower(strings.TrimSpace(offer.ID))
 	offer.ProviderPubHex = strings.ToLower(strings.TrimSpace(offer.ProviderPubHex))
+	offer.PublisherIdentityPubHex = strings.ToLower(strings.TrimSpace(offer.PublisherIdentityPubHex))
 	offer.PayeePubHex = strings.ToLower(strings.TrimSpace(offer.PayeePubHex))
 	if !hubOfferIDRe.MatchString(offer.ID) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "offer.id must match ^[a-z0-9][a-z0-9_-]{0,63}$"})
@@ -301,9 +303,9 @@ func (n *Node) handlePublishOffer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "offer.schema must be " + RulebookCapabilityManifestSchema})
 		return
 	}
-	if hasBRC104 && !isOp && !strings.EqualFold(callerPub, offer.ProviderPubHex) {
+	if hasBRC104 && !isOp && !offerMatchesCallerPub(offer, callerPub) {
 		writeJSON(w, http.StatusForbidden, map[string]string{
-			"error": "BRC-104 caller pubkey does not match offer.providerPubHex (impersonation rejected)",
+			"error": "BRC-104 caller pubkey does not match offer.providerPubHex or signed publisherIdentityPubHex (impersonation rejected)",
 		})
 		return
 	}
@@ -352,7 +354,8 @@ func (n *Node) handlePublishOffer(w http.ResponseWriter, r *http.Request) {
 	n.offersMu.Lock()
 	defer n.offersMu.Unlock()
 	if existing, exists := n.offers[offer.ID]; exists {
-		if !strings.EqualFold(existing.ProviderPubHex, offer.ProviderPubHex) && !isOp {
+		if !strings.EqualFold(existing.ProviderPubHex, offer.ProviderPubHex) &&
+			!(hasBRC104 && offerMatchesCallerPub(existing, callerPub)) && !isOp {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "offer id is owned by a different providerPubHex"})
 			return
 		}
@@ -405,7 +408,7 @@ func (n *Node) handleRevokeOffer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "offer not found"})
 		return
 	}
-	if !isOp && !strings.EqualFold(callerPub, existing.ProviderPubHex) {
+	if !isOp && !offerMatchesCallerPub(existing, callerPub) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the publishing provider or hub operator can revoke this offer"})
 		return
 	}
@@ -419,4 +422,18 @@ func (n *Node) handleRevokeOffer(w http.ResponseWriter, r *http.Request) {
 		"id":     id,
 		"status": "revoked",
 	})
+}
+
+func offerMatchesCallerPub(o RulebookServiceOffer, callerPub string) bool {
+	c := strings.TrimSpace(callerPub)
+	if c == "" {
+		return false
+	}
+	if strings.EqualFold(c, strings.TrimSpace(o.ProviderPubHex)) {
+		return true
+	}
+	if p := strings.TrimSpace(o.PublisherIdentityPubHex); p != "" && strings.EqualFold(c, p) {
+		return true
+	}
+	return false
 }
