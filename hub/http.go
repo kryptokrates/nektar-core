@@ -80,6 +80,9 @@ func (n *Node) Handler() http.Handler {
 	}
 	mux.Handle("POST /v1/notarize/root", n.withBRC104Optional(http.HandlerFunc(n.handleNotarizeRoot)))
 	mux.HandleFunc("GET /v1/notarize/proof/{hubLeaf}", n.handleGetNotarizeProof)
+	mux.HandleFunc("GET /v1/packs", n.handleListPacks)
+	mux.HandleFunc("GET /v1/packs/{id}", n.handleGetPack)
+	mux.Handle("POST /v1/packs", n.withBRC104Optional(http.HandlerFunc(n.handlePublishPack)))
 	if n.chirpHost != nil {
 		n.chirpHost.RegisterUploadAndObjectRoutes(mux)
 	}

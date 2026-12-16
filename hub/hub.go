@@ -228,6 +228,9 @@ type Node struct {
 	adminTopicLeases    map[string]map[string]time.Time
 	gaspPeers           []string
 	gaspInterval        time.Duration
+	packsMu             sync.RWMutex
+	packs               map[string]HubRulebookPack
+	packZips            map[string][]byte
 	gaspConcurrency     int
 	gaspWakeCh          chan struct{}
 	gaspBudget          *termsroute.HandshakeBudget
@@ -492,6 +495,7 @@ func NewNode(cfg Config) (*Node, error) {
 		n.wg.Go(func() { n.gaspSyncLoop() })
 	}
 	n.wg.Go(func() { n.blobGCLoop() })
+	n.initPacksFromDisk()
 	return n, nil
 }
 
