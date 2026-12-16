@@ -2,12 +2,15 @@ package core
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
+	"sort"
+	"unicode/utf8"
 
 	"github.com/lightwebinc/bcommon/cbor"
 )
@@ -15,6 +18,10 @@ import (
 const (
 	// MaxCBORSeqDepth matches bcommon/cbor's MaxDepth (16) for nested containers.
 	MaxCBORSeqDepth = 16
+	// MaxProofCBORDepth bounds canonical CBOR encoding for recursive Datalog DerivationStep
+	// proof trees and Receipts. Each proof hop nests 3 containers (premises[] -> premise{} -> step{}),
+	// so 256 safely covers 64+ recursive hops while remaining strictly bounded against DoS.
+	MaxProofCBORDepth = 256
 	// MaxCBORMapKeys matches bcommon/record.MaxKeys (64) to bound uint-keyed CBOR maps before indexing.
 	MaxCBORMapKeys = 64
 	// DefaultMaxCBORSeqItemBytes caps any single RFC 8742 CBOR sequence record (16 MiB).
@@ -40,6 +47,126 @@ var (
 // Every map key is strictly ordered and non-canonical types (floats, tags, indefinite lengths) are rejected.
 func EncodeCBOR(v cbor.Value) ([]byte, error) {
 	return cbor.Encode(v)
+}
+
+// EncodeCBORWithMaxDepth encodes v into RFC 8949 §4.2.1 core deterministic canonical CBOR
+// with an explicit bounded container nesting ceiling (e.g. MaxProofCBORDepth for deep
+// recursive Datalog DerivationStep proof trees). Output bytes are 100% byte-for-byte
+// identical to bcommon/cbor.Encode for every value within bcommon/cbor.MaxDepth.
+func EncodeCBORWithMaxDepth(v cbor.Value, maxDepth int) ([]byte, error) {
+	if maxDepth <= 0 {
+		maxDepth = MaxCBORSeqDepth
+	}
+	if maxDepth <= MaxCBORSeqDepth {
+		return cbor.Encode(v)
+	}
+	var b bytes.Buffer
+	if err := encodeCBORBounded(&b, v, 0, maxDepth); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+func encodeCBORBounded(b *bytes.Buffer, v cbor.Value, depth, maxDepth int) error {
+	if depth > maxDepth {
+		return cbor.ErrDepth
+	}
+	switch x := v.(type) {
+	case nil:
+		b.WriteByte(0xf6)
+	case bool:
+		if x {
+			b.WriteByte(0xf5)
+		} else {
+			b.WriteByte(0xf4)
+		}
+	case uint64:
+		writeCBORHead(b, 0, x)
+	case uint:
+		writeCBORHead(b, 0, uint64(x))
+	case uint8:
+		writeCBORHead(b, 0, uint64(x))
+	case int:
+		encodeCBORSigned(b, int64(x))
+	case int64:
+		encodeCBORSigned(b, x)
+	case []byte:
+		writeCBORHead(b, 2, uint64(len(x)))
+		b.Write(x)
+	case string:
+		if !utf8.ValidString(x) {
+			return cbor.ErrUTF8
+		}
+		writeCBORHead(b, 3, uint64(len(x)))
+		b.WriteString(x)
+	case []cbor.Value:
+		writeCBORHead(b, 4, uint64(len(x)))
+		for _, e := range x {
+			if err := encodeCBORBounded(b, e, depth+1, maxDepth); err != nil {
+				return err
+			}
+		}
+	case cbor.Map:
+		type entry struct{ k, v []byte }
+		entries := make([]entry, len(x))
+		for i, p := range x {
+			var kb, vb bytes.Buffer
+			if err := encodeCBORBounded(&kb, p.Key, depth+1, maxDepth); err != nil {
+				return err
+			}
+			if err := encodeCBORBounded(&vb, p.Val, depth+1, maxDepth); err != nil {
+				return err
+			}
+			entries[i] = entry{kb.Bytes(), vb.Bytes()}
+		}
+		sort.SliceStable(entries, func(i, j int) bool {
+			return bytes.Compare(entries[i].k, entries[j].k) < 0
+		})
+		for i := 1; i < len(entries); i++ {
+			if bytes.Equal(entries[i-1].k, entries[i].k) {
+				return cbor.ErrDuplicateKey
+			}
+		}
+		writeCBORHead(b, 5, uint64(len(entries)))
+		for _, e := range entries {
+			b.Write(e.k)
+			b.Write(e.v)
+		}
+	default:
+		return fmt.Errorf("%w: %T", cbor.ErrUnsupported, v)
+	}
+	return nil
+}
+
+func encodeCBORSigned(b *bytes.Buffer, x int64) {
+	if x < 0 {
+		writeCBORHead(b, 1, uint64(-1-x))
+		return
+	}
+	writeCBORHead(b, 0, uint64(x))
+}
+
+func writeCBORHead(b *bytes.Buffer, mt byte, n uint64) {
+	mt <<= 5
+	switch {
+	case n < 24:
+		b.WriteByte(mt | byte(n))
+	case n <= math.MaxUint8:
+		b.WriteByte(mt | 24)
+		b.WriteByte(byte(n))
+	case n <= math.MaxUint16:
+		b.WriteByte(mt | 25)
+		b.Write([]byte{byte(n >> 8), byte(n)})
+	case n <= math.MaxUint32:
+		b.WriteByte(mt | 26)
+		b.Write([]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)})
+	default:
+		b.WriteByte(mt | 27)
+		b.Write([]byte{
+			byte(n >> 56), byte(n >> 48), byte(n >> 40), byte(n >> 32),
+			byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n),
+		})
+	}
 }
 
 // DecodeCBOR strictly decodes RFC 8949 canonical CBOR, refusing any non-canonical encoding.

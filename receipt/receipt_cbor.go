@@ -112,7 +112,7 @@ func EncodeDerivationCBOR(step *DerivationStep) ([]byte, error) {
 	if step == nil {
 		return nil, nil
 	}
-	return cbor.Encode(derivationStepToCBOR(*step))
+	return core.EncodeCBORWithMaxDepth(derivationStepToCBOR(*step), core.MaxProofCBORDepth)
 }
 
 // ComputeDerivationDigest computes the canonical 64-hex domain-separated DSHA256 digest H(Pi) of step.
@@ -298,5 +298,5 @@ func EncodeReceiptCBOR(r Receipt) ([]byte, error) {
 		}
 		m = append(m, cbor.Pair{Key: uint64(28), Val: hm})
 	}
-	return core.EncodeCBOR(m)
+	return core.EncodeCBORWithMaxDepth(m, core.MaxProofCBORDepth)
 }
