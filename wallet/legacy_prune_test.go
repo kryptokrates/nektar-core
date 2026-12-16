@@ -103,12 +103,15 @@ func TestPruneLegacyBSVTablesCreatesBackupAndPreservesActiveWallet(t *testing.T)
 	defer func() { _ = eng.Close() }()
 
 	ctx := context.Background()
-	// Seed active wallet row + two allowlisted legacy bsv_* tables + one unknown bsv_custom_keep table.
+	// Seed active wallet row + inter-referencing legacy GORM bsv_* tables with FOREIGN KEYs + one unknown table.
 	_, err := eng.sqlDB.ExecContext(ctx, `
 		INSERT INTO wallet_outputs (txid, vout, satoshis, locking_script, basket, spendable, utxo_status, unproven_depth, created_at) VALUES ('active1', 0, 1234, '76a9140088ac', 'default', 1, 'mined', 0, 1);
-		CREATE TABLE bsv_user_utxos (id INTEGER PRIMARY KEY, sats INTEGER);
-		INSERT INTO bsv_user_utxos (sats) VALUES (1703);
-		CREATE TABLE bsv_transactions (id INTEGER PRIMARY KEY, txid TEXT);
+		CREATE TABLE bsv_known_txes (txid TEXT PRIMARY KEY);
+		INSERT INTO bsv_known_txes (txid) VALUES ('legacy_tx_1');
+		CREATE TABLE bsv_user_utxos (id INTEGER PRIMARY KEY, sats INTEGER, txid TEXT REFERENCES bsv_known_txes(txid));
+		INSERT INTO bsv_user_utxos (sats, txid) VALUES (1703, 'legacy_tx_1');
+		CREATE TABLE bsv_transactions (id INTEGER PRIMARY KEY, txid TEXT REFERENCES bsv_known_txes(txid));
+		INSERT INTO bsv_transactions (txid) VALUES ('legacy_tx_1');
 		CREATE TABLE bsv_custom_keep (id INTEGER PRIMARY KEY, note TEXT);
 	`)
 	if err != nil {
@@ -122,7 +125,7 @@ func TestPruneLegacyBSVTablesCreatesBackupAndPreservesActiveWallet(t *testing.T)
 	if !inspectRep.ActiveTablesOK {
 		t.Fatalf("expected ActiveTablesOK=true: %+v", inspectRep)
 	}
-	if !slices.Contains(inspectRep.TablesFound, "bsv_user_utxos") || !slices.Contains(inspectRep.TablesFound, "bsv_transactions") {
+	if !slices.Contains(inspectRep.TablesFound, "bsv_known_txes") || !slices.Contains(inspectRep.TablesFound, "bsv_user_utxos") || !slices.Contains(inspectRep.TablesFound, "bsv_transactions") {
 		t.Fatalf("expected allowlisted legacy tables in TablesFound, got %+v", inspectRep.TablesFound)
 	}
 	if slices.Contains(inspectRep.TablesFound, "bsv_custom_keep") {
@@ -133,8 +136,8 @@ func TestPruneLegacyBSVTablesCreatesBackupAndPreservesActiveWallet(t *testing.T)
 	if err != nil {
 		t.Fatalf("PruneLegacyBSVTables: %v", err)
 	}
-	if !pruneRep.Pruned || len(pruneRep.TablesDropped) != 2 {
-		t.Fatalf("expected 2 dropped tables + pruned=true, got %+v", pruneRep)
+	if !pruneRep.Pruned || len(pruneRep.TablesDropped) != 3 {
+		t.Fatalf("expected 3 dropped tables + pruned=true, got %+v", pruneRep)
 	}
 	if pruneRep.BackupPath == "" || !strings.Contains(filepath.Base(pruneRep.BackupPath), ".pre-prune-") {
 		t.Fatalf("expected timestamped backup path, got %q", pruneRep.BackupPath)

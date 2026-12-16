@@ -132,7 +132,21 @@ func (e *Engine) PruneLegacyBSVTables(ctx context.Context) (LegacyTablesReport, 
 		}
 	}
 
-	tx, err := e.sqlDB.BeginTx(ctx, nil)
+	// Use a dedicated SQLite connection so PRAGMA foreign_keys = OFF applies ONLY while dropping
+	// inter-referencing legacy GORM bsv_* tables and is cleanly restored before VACUUM.
+	conn, err := e.sqlDB.Conn(ctx)
+	if err != nil {
+		return rep, fmt.Errorf("wallet: acquire prune connection: %w", err)
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), `PRAGMA foreign_keys = ON`)
+		_ = conn.Close()
+	}()
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		return rep, fmt.Errorf("wallet: disable foreign_keys for legacy drop: %w", err)
+	}
+
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return rep, fmt.Errorf("wallet: begin prune tx: %w", err)
 	}
@@ -150,8 +164,9 @@ func (e *Engine) PruneLegacyBSVTables(ctx context.Context) (LegacyTablesReport, 
 	if err := tx.Commit(); err != nil {
 		return rep, fmt.Errorf("wallet: commit legacy prune: %w", err)
 	}
-	_, _ = e.sqlDB.ExecContext(ctx, `VACUUM`)
-	_, _ = e.sqlDB.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	_, _ = conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`)
+	_, _ = conn.ExecContext(ctx, `VACUUM`)
+	_, _ = conn.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 
 	if dbPath := e.walletSQLitePath(); dbPath != "" {
 		if st, sErr := os.Stat(dbPath); sErr == nil {
