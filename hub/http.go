@@ -83,6 +83,10 @@ func (n *Node) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/packs", n.handleListPacks)
 	mux.HandleFunc("GET /v1/packs/{id}", n.handleGetPack)
 	mux.Handle("POST /v1/packs", n.withBRC104Optional(http.HandlerFunc(n.handlePublishPack)))
+	mux.HandleFunc("GET /v1/offers", n.handleListOffers)
+	mux.HandleFunc("GET /v1/offers/{id}/manifest", n.handleGetOfferManifest)
+	mux.Handle("POST /v1/offers", n.withBRC104Optional(http.HandlerFunc(n.handlePublishOffer)))
+	mux.Handle("DELETE /v1/offers/{id}", n.withBRC104Optional(http.HandlerFunc(n.handleRevokeOffer)))
 	if n.chirpHost != nil {
 		n.chirpHost.RegisterUploadAndObjectRoutes(mux)
 	}
@@ -975,6 +979,15 @@ func (n *Node) ManifestObject(domainOrigin, overlayOrigin string) map[string]any
 		"supportedKinds":      []string{"want", "offer", "attestation", "retirement", "feed_update"},
 		"cborExtensionRule":   "rfc9413-even-critical",
 		"relay":               n.RelayDescriptor(),
+		"offers": map[string]any{
+			"catalogUrl":               overlayOrigin + "/v1/offers",
+			"manifestUrlTemplate":      overlayOrigin + "/v1/offers/{id}/manifest",
+			"capabilityManifestSchema": RulebookCapabilityManifestSchema,
+			"paymentProtocol":          "BRC-105",
+			"paymentVersion":           "1.0",
+			"count":                    n.offerCount(),
+			"allowExternalProviders":   true,
+		},
 	}
 	return map[string]any{"metanet": metanet}
 }

@@ -231,6 +231,8 @@ type Node struct {
 	packsMu             sync.RWMutex
 	packs               map[string]HubRulebookPack
 	packZips            map[string][]byte
+	offersMu            sync.RWMutex
+	offers              map[string]RulebookServiceOffer
 	gaspConcurrency     int
 	gaspWakeCh          chan struct{}
 	gaspBudget          *termsroute.HandshakeBudget
@@ -496,6 +498,7 @@ func NewNode(cfg Config) (*Node, error) {
 	}
 	n.wg.Go(func() { n.blobGCLoop() })
 	n.initPacksFromDisk()
+	n.initOffersFromDisk()
 	return n, nil
 }
 
