@@ -131,10 +131,12 @@ func VerifyOfferSignature(o RulebookServiceOffer) error {
 }
 
 // ValidateOfferEndpointURL enforces strict SSRF protection on adjudicateUrl based on network policy.
-// Mainnet requires HTTPS and blocks all loopback/private/link-local/metadata IPs; memory/regtest allow loopback.
+// Mainnet requires HTTPS and blocks all loopback/private/link-local/metadata IPs; memory/regtest
+// (or explicit opt-in NEKTAR_ALLOW_LOCAL_OFFER_TEST=1 for local operator benchmarks) allow loopback.
 func ValidateOfferEndpointURL(rawURL, network string) error {
 	netNorm := strings.ToLower(strings.TrimSpace(network))
-	isLocalTest := netNorm == "memory" || netNorm == "regtest" || netNorm == "local"
+	isLocalTest := netNorm == "memory" || netNorm == "regtest" || netNorm == "local" ||
+		strings.TrimSpace(os.Getenv("NEKTAR_ALLOW_LOCAL_OFFER_TEST")) == "1"
 	opts := core.SafeHTTPOpts{
 		AllowPrivate: isLocalTest,
 		RequireHTTPS: !isLocalTest && (netNorm == "" || netNorm == "main" || netNorm == "mainnet"),
