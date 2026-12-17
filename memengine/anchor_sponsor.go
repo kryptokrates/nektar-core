@@ -332,6 +332,9 @@ func (s *Service) anchorShardViaSponsorRelay(ctx context.Context, in sponsorBatc
 	if err := s.db.RecordBatchAnchor(batch, in.seqs); err != nil {
 		return nil, err
 	}
+	if _, maxAdjSeq, aErr := s.db.LatestAdjudicationPostStateRoot(in.shard); aErr == nil && maxAdjSeq > 0 {
+		_ = s.db.MarkAdjudicationTransitionsAnchored(in.shard, maxAdjSeq, batch.N, batch.TxID)
+	}
 	s.recordAnchorTag(ctx, in.shard, batch)
 	s.invalidateProjectionCache()
 	return &batch, nil
