@@ -232,16 +232,19 @@ func (s *Service) ReconcilePendingAnchors(ctx context.Context) (int, error) {
 	recovered := 0
 	var errs []error
 	for _, p := range pending {
+		unlockAnchor := s.lockAnchor(p.Shard)
 		unlock := s.lockShard(p.Shard)
 		existingAnchors, aErr := s.db.ListAnchors(p.Shard)
 		if aErr != nil {
 			unlock()
+			unlockAnchor()
 			errs = append(errs, fmt.Errorf("shard %s n=%d list anchors: %w", p.Shard, p.N, aErr))
 			continue
 		}
 		_, shardID, gErr := s.resolveRepoGenesis(ctx, p.Shard, existingAnchors)
 		if gErr != nil {
 			unlock()
+			unlockAnchor()
 			errs = append(errs, fmt.Errorf("shard %s n=%d resolve repo genesis: %w", p.Shard, p.N, gErr))
 			continue
 		}
@@ -266,10 +269,12 @@ func (s *Service) ReconcilePendingAnchors(ctx context.Context) (int, error) {
 				errs = append(errs, fmt.Errorf("shard %s n=%d cleanup pending: %w", p.Shard, p.N, delErr))
 			}
 			unlock()
+			unlockAnchor()
 			continue
 		}
 		recBatch, _, _, rErr := s.reconcilePendingAnchorLocked(ctx, p, shardID)
 		unlock()
+		unlockAnchor()
 		if rErr != nil {
 			errs = append(errs, fmt.Errorf("shard %s n=%d: %w", p.Shard, p.N, rErr))
 		} else if recBatch != nil {

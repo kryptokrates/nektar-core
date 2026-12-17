@@ -699,6 +699,10 @@ func (s *Service) AnchorShard(ctx context.Context, shard string) (retBatch *stor
 		cleanupPending = false
 		return nil, fmt.Errorf("memory: persist pending anchor txid: %w", uErr)
 	}
+	// Release shardLocks before ARC broadcast & header/BEEF network I/O while keeping anchorLocks
+	// held so concurrent Adjudicate / Remember / nektar gate calls NEVER stall on network latency.
+	releaseShard()
+
 	txid, err := s.port.Broadcast(ctx, built.tx, built.fee, built.spend)
 	if err != nil {
 		if !errors.Is(err, nwallet.ErrSpendRejected) {
@@ -729,11 +733,19 @@ func (s *Service) AnchorShard(ctx context.Context, shard string) (retBatch *stor
 		BlockHeight:   height,
 		CreatedAt:     now,
 	}
+	unlockCommit := s.lockShard(shard)
+	defer unlockCommit()
 	if err := s.db.RecordBatchAnchor(batch, seqs); err != nil {
 		return nil, err
 	}
-	if _, maxAdjSeq, aErr := s.db.LatestAdjudicationPostStateRoot(shard); aErr == nil && maxAdjSeq > 0 {
-		_ = s.db.MarkAdjudicationTransitionsAnchored(shard, maxAdjSeq, batch.N, batch.TxID)
+	markSeq := maxAdjSeq
+	if markSeq == 0 {
+		if _, latestSeq, aErr := s.db.LatestAdjudicationPostStateRoot(shard); aErr == nil && latestSeq > 0 {
+			markSeq = latestSeq
+		}
+	}
+	if markSeq > 0 {
+		_ = s.db.MarkAdjudicationTransitionsAnchored(shard, markSeq, batch.N, batch.TxID)
 	}
 	s.recordAnchorTag(ctx, shard, batch)
 	s.invalidateProjectionCache()
