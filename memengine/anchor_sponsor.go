@@ -198,6 +198,7 @@ type sponsorBatchIn struct {
 	rp             []byte
 	nextStateQ     []byte
 	mmrRoot        []byte
+	maxAdjSeq      uint64
 	baseMetaStruct store.BatchAnchorMeta
 }
 
@@ -329,11 +330,19 @@ func (s *Service) anchorShardViaSponsorRelay(ctx context.Context, in sponsorBatc
 		Settled:       anchorState == "mined",
 		CreatedAt:     in.nowUnix,
 	}
+	unlockCommit := s.lockShard(in.shard)
+	defer unlockCommit()
 	if err := s.db.RecordBatchAnchor(batch, in.seqs); err != nil {
 		return nil, err
 	}
-	if _, maxAdjSeq, aErr := s.db.LatestAdjudicationPostStateRoot(in.shard); aErr == nil && maxAdjSeq > 0 {
-		_ = s.db.MarkAdjudicationTransitionsAnchored(in.shard, maxAdjSeq, batch.N, batch.TxID)
+	markSeq := in.maxAdjSeq
+	if markSeq == 0 {
+		if _, latestSeq, aErr := s.db.LatestAdjudicationPostStateRoot(in.shard); aErr == nil && latestSeq > 0 {
+			markSeq = latestSeq
+		}
+	}
+	if markSeq > 0 {
+		_ = s.db.MarkAdjudicationTransitionsAnchored(in.shard, markSeq, batch.N, batch.TxID)
 	}
 	s.recordAnchorTag(ctx, in.shard, batch)
 	s.invalidateProjectionCache()

@@ -562,8 +562,21 @@ func (s *Service) ensureAdjudicationCheckpointFragmentLocked(ctx context.Context
 // enforcing Merkle Automaton StateHash (Q_n) chaining and O(log N) MmrRoot accumulation on-chain,
 // serialized per-shard with durable pre-broadcast pending_anchors persistence, guarded by SpendGuard.
 func (s *Service) AnchorShard(ctx context.Context, shard string) (retBatch *store.BatchAnchor, retErr error) {
-	unlock := s.lockShard(shard)
-	defer unlock()
+	// Serialize concurrent AnchorShard calls for the same shard on a dedicated anchor lock so
+	// slow network I/O (15-45s Sponsored Notarization Hub calls) NEVER holds shardLocks and
+	// NEVER starves concurrent Adjudicate / nektar gate / Remember calls.
+	unlockAnchor := s.lockAnchor(shard)
+	defer unlockAnchor()
+
+	unlockShard := s.lockShard(shard)
+	shardLocked := true
+	releaseShard := func() {
+		if shardLocked {
+			unlockShard()
+			shardLocked = false
+		}
+	}
+	defer releaseShard()
 
 	unanchored, err := s.db.ListUnanchored(shard)
 	if err != nil {
@@ -607,12 +620,14 @@ func (s *Service) AnchorShard(ctx context.Context, shard string) (retBatch *stor
 	}
 
 	now := time.Now().Unix()
+	_, maxAdjSeq, _ := s.db.LatestAdjudicationPostStateRoot(shard)
 	sponsorSpec := sponsorBatchIn{
 		shard: shard, shardID: shardID, nextN: step.nextN, nowUnix: now,
 		leaves: leaves, seqs: seqs, root: root, rp: step.rp,
-		nextStateQ: nextStateQ, mmrRoot: step.mmrRoot, baseMetaStruct: batchMetaStruct,
+		nextStateQ: nextStateQ, mmrRoot: step.mmrRoot, maxAdjSeq: maxAdjSeq, baseMetaStruct: batchMetaStruct,
 	}
 	if s.shouldSponsorZeroWalletSpace(shard) {
+		releaseShard()
 		return s.anchorShardViaSponsorRelay(ctx, sponsorSpec)
 	}
 
@@ -665,6 +680,12 @@ func (s *Service) AnchorShard(ctx context.Context, shard string) (retBatch *stor
 	if err != nil {
 		if !IsSystemShard(shard) && isInsufficientFundsAnchorErr(err) {
 			if u, _ := s.activeSponsorRelay(); u != "" {
+				// Clean up pending_anchors row under shard lock, then release shard lock before network relay.
+				if dErr := s.db.DeletePendingAnchor(shard, step.nextN); dErr != nil {
+					return nil, fmt.Errorf("memory: delete pending anchor before sponsor fallback: %w", dErr)
+				}
+				cleanupPending = false
+				releaseShard()
 				return s.anchorShardViaSponsorRelay(ctx, sponsorSpec)
 			}
 		}

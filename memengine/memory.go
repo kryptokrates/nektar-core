@@ -140,6 +140,7 @@ type Service struct {
 	decisionMu         sync.Mutex
 	hookWG             sync.WaitGroup
 	shardLocks         [64]sync.Mutex
+	anchorLocks        [64]sync.Mutex
 	writeCoalescer     [64]shardCoalesceSlot
 	publicChirpMu      sync.RWMutex
 	publicChirps       map[[32]byte]struct{}
@@ -344,6 +345,12 @@ func (s *Service) IsPublicChirp(h [32]byte) bool {
 
 func (s *Service) lockShard(shard string) func() {
 	m := &s.shardLocks[s.shardSlotIndex(shard)]
+	m.Lock()
+	return m.Unlock
+}
+
+func (s *Service) lockAnchor(shard string) func() {
+	m := &s.anchorLocks[s.shardSlotIndex(shard)]
 	m.Lock()
 	return m.Unlock
 }
