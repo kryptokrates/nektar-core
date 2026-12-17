@@ -60,6 +60,7 @@ type LANDiscovery struct {
 
 	listenConns []net.PacketConn
 	sendConn    *net.UDPConn
+	wakeCh      chan struct{}
 	cancel      context.CancelFunc
 	wg          sync.WaitGroup
 }
@@ -85,6 +86,7 @@ func StartLANDiscovery(
 		localPub:    strings.ToLower(strings.TrimSpace(localPub)),
 		getCfg:      getCfg,
 		onPeer:      onPeer,
+		wakeCh:      make(chan struct{}, 2),
 		cancel:      cancel,
 	}
 
@@ -167,6 +169,17 @@ func (d *LANDiscovery) bindSockets() error {
 	return nil
 }
 
+// ForceAnnounce triggers an immediate LAN beacon burst (e.g. after Wi-Fi roam or laptop wake).
+func (d *LANDiscovery) ForceAnnounce() {
+	if d == nil || d.wakeCh == nil {
+		return
+	}
+	select {
+	case d.wakeCh <- struct{}{}:
+	default:
+	}
+}
+
 func (d *LANDiscovery) announceLoop(ctx context.Context) {
 	// Fast initial burst (0 ms, 300 ms, 1 s) so fresh restarts discover Wi-Fi siblings immediately.
 	d.sendOnce()
@@ -184,6 +197,8 @@ func (d *LANDiscovery) announceLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-d.wakeCh:
+			d.sendOnce()
 		case <-ticker.C:
 			d.sendOnce()
 		}
@@ -320,10 +335,10 @@ func (d *LANDiscovery) handlePacket(raw []byte, raddr net.Addr) {
 		return
 	}
 	pub := strings.ToLower(strings.TrimSpace(body.PubHex))
-	if pub == "" || pub == d.localPub || body.DeviceID == cfg.LocalDeviceID {
+	if pub == "" || (body.DeviceID != "" && body.DeviceID == cfg.LocalDeviceID) || (body.DeviceID == "" && pub == d.localPub) {
 		return
 	}
-	if cfg.IsDeviceRevoked(pub) {
+	if cfg.IsPeerRevoked(body.DeviceID, pub) {
 		return
 	}
 	udpAddr, ok := raddr.(*net.UDPAddr)

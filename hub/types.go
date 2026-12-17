@@ -81,7 +81,12 @@ type Config struct {
 	MinFeeSatPerKB       uint64
 	MinRelayFeeSats      uint64 // required NektarRelayBounty sats per paid tm_bbox_* envelope hop (0 = free; env OVERLAY_MIN_RELAY_FEE_SATS)
 	BstorePricePerMiBSats uint64 // volumetric BRC-105 rate for bstore closures >64 KiB (defaults to 10 sats/MiB when MinRelayFeeSats > 0; env OVERLAY_BSTORE_PRICE_PER_MIB_SATS)
-	STUNListenAddr        string // optional built-in RFC 5389 STUN UDP listen addr (e.g. ":3478"; env NEKTAR_HUB_STUN_LISTEN)
+	STUNListenAddr        string // optional built-in RFC 5389 STUN / RFC 5766 TURN UDP listen addr (e.g. ":3478"; env NEKTAR_HUB_STUN_LISTEN)
+	TURNPublicIP          string // optional public IPv4 enabling RFC 5766/8656 TURN relay on STUNListenAddr (env NEKTAR_HUB_TURN_PUBLIC_IP)
+	TURNRealm             string // optional TURN realm (default "nektar.run"; env NEKTAR_HUB_TURN_REALM)
+	TURNMinPort           uint16 // optional TURN relay min UDP port (default 49152; env NEKTAR_HUB_TURN_PORT_MIN)
+	TURNMaxPort           uint16 // optional TURN relay max UDP port (default 49652; env NEKTAR_HUB_TURN_PORT_MAX)
+	TURNAllowLoopback     bool   // strictly for unit tests; allows loopback TURN relay targets
 	FreePeerPubKeys      []string
 	RelayPayoutPKH   []byte // optional 20-byte P2PKH override for swept relay bounties (defaults to Hub's BRC-42 relay claim PKH)
 	RelayBroadcaster func(ctx context.Context, claimTx *transaction.Transaction, claimedSats uint64) error

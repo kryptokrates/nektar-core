@@ -3,12 +3,14 @@ package p2pgasp
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +25,9 @@ import (
 const (
 	rendezvousPollPeriod = 25 * time.Second
 	dialCooldownPeriod   = 5 * time.Second
+	defaultRoamInterval  = 5 * time.Second
+	sleepJumpThreshold   = 10 * time.Second
+	turnCacheSafetyLead  = 5 * time.Minute
 )
 
 // SignalingCardEnvelope is one encrypted ICE signaling card fetched from a Hub rendezvous endpoint.
@@ -38,6 +43,9 @@ type HostAdapter interface {
 	LocalPubHex() string
 	Wallet() sdkwallet.Interface
 	LocalDigest(ctx context.Context) (DigestState, error)
+	// HasCommit returns true if shard already contains commitHash in its local Git-DAG history
+	// (preventing stale waking peers from triggering redundant reverse capsule exports).
+	HasCommit(shard, commitHash string) bool
 	ExportShardDelta(ctx context.Context, shard, sinceCommit string) (bstack.SyncDeltaEnvelope, bool, error)
 	ExportPolicy(ctx context.Context) (bstack.SyncDeltaEnvelope, bool, error)
 	ApplyIncomingEnvelope(ctx context.Context, senderPub, frameHash string, env bstack.SyncDeltaEnvelope) error
@@ -45,17 +53,21 @@ type HostAdapter interface {
 	// Optional Hub first-contact signaling (nil in pure zero-Hub mode).
 	PublishSignalingCard(ctx context.Context, targetPub string, sealedCard []byte) error
 	FetchSignalingCards(ctx context.Context) ([]SignalingCardEnvelope, error)
+	// Optional Hub TURN relay credential lease (invoked ONLY if direct LAN + STUN ICE fail).
+	FetchTURNCredentials(ctx context.Context) ([]TURNServerSpec, error)
 }
 
 // MeshConfig configures the asynchronous Device-to-Device P2P GASP mesh.
 type MeshConfig struct {
-	ListenAddr      string   // UDP listen addr for direct QUIC (default ":0")
-	LANMulticast    string   // LAN multicast addr (default DefaultLANMulticastAddr)
-	LANUnicastDsts  []string // optional direct UDP peers for deterministic tests
-	DisableLAN      bool     // disable LAN multicast beacons
-	DisablePortMap  bool     // disable UPnP/NAT-PMP port mapping (e.g. in tests)
-	AllowLoopback   bool     // allow loopback ICE candidates (for tests)
-	STUNURLs        []string // explicit STUN/TURN URLs (in addition to Hub hosts:3478)
+	ListenAddr       string        // UDP listen addr for direct QUIC (default ":0")
+	LANMulticast     string        // LAN multicast addr (default DefaultLANMulticastAddr)
+	LANUnicastDsts   []string      // optional direct UDP peers for deterministic tests
+	DisableLAN       bool          // disable LAN multicast beacons
+	DisablePortMap   bool          // disable UPnP/NAT-PMP port mapping (e.g. in tests)
+	DisableRoamWatch bool          // disable background network-roam/sleep-wake monitor
+	RoamCheckPeriod  time.Duration // interval for interface/clock-jump check (default 5s)
+	AllowLoopback    bool          // allow loopback ICE candidates (for tests)
+	STUNURLs         []string      // explicit STUN/TURN URLs (in addition to Hub hosts:3478)
 }
 
 // MeshStatus snapshots live direct P2P GASP metrics for CLI, Console, and `/nektar sync`.
@@ -69,6 +81,8 @@ type MeshStatus struct {
 	DirectBytesRecv     uint64       `json:"directBytesRecv"`
 	DirectEnvelopesSent uint64       `json:"directEnvelopesSent"`
 	DirectEnvelopesRecv uint64       `json:"directEnvelopesRecv"`
+	RoamEvents          uint64       `json:"roamEvents,omitempty"`
+	TURNFallbacks       uint64       `json:"turnFallbacks,omitempty"`
 	Peers               []PeerStatus `json:"peers,omitempty"`
 }
 
@@ -88,19 +102,34 @@ type Mesh struct {
 	lanDisc   *LANDiscovery
 
 	mu           sync.RWMutex
-	sessions     map[string]*peerSession // lower(pubHex) -> active direct QUIC GASP session
+	sessions     map[string]*peerSession // peerSessionKey(deviceID, pubHex) -> active direct QUIC GASP session
 	dialAttempt  map[string]time.Time
 	iceWaiters   map[string]chan ICECard // sessionID -> answer card waiter
 	iceHandled   map[string]time.Time    // offer sessionID -> handled time
+	turnCacheMu  sync.Mutex
+	turnCache    []TURNServerSpec
 
 	directBytesSent     atomic.Uint64
 	directBytesRecv     atomic.Uint64
 	directEnvelopesSent atomic.Uint64
 	directEnvelopesRecv atomic.Uint64
+	roamEvents          atomic.Uint64
+	turnFallbacks       atomic.Uint64
 
 	rdvWakeCh chan struct{}
 	cancel    context.CancelFunc
 	wg        sync.WaitGroup
+}
+
+func peerSessionKey(deviceID, pubHex string) string {
+	if d := strings.ToLower(strings.TrimSpace(deviceID)); d != "" {
+		return d
+	}
+	return strings.ToLower(strings.TrimSpace(pubHex))
+}
+
+func peerTieBreakKey(pubHex, deviceID string) string {
+	return strings.ToLower(strings.TrimSpace(pubHex)) + "|" + strings.ToLower(strings.TrimSpace(deviceID))
 }
 
 // StartMesh binds a direct QUIC UDP transport, starts LAN discovery + UPnP/NAT-PMP +
@@ -165,6 +194,9 @@ func StartMesh(parent context.Context, host HostAdapter, cfg MeshConfig) (*Mesh,
 
 	m.wg.Go(func() { m.acceptLoop(ctx) })
 	m.wg.Go(func() { m.rendezvousLoop(ctx) })
+	if !cfg.DisableRoamWatch {
+		m.wg.Go(func() { m.roamWatchLoop(ctx) })
+	}
 	return m, nil
 }
 
@@ -271,8 +303,9 @@ func (m *Mesh) BroadcastEnvelope(ctx context.Context, env bstack.SyncDeltaEnvelo
 
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	delivKeys := make(map[string]bool)
 	for _, ps := range sessions {
-		if cfg.IsDeviceRevoked(ps.peer.PubHex) {
+		if cfg.IsPeerRevoked(ps.peer.DeviceID, ps.peer.PubHex) {
 			ps.close()
 			continue
 		}
@@ -280,6 +313,8 @@ func (m *Mesh) BroadcastEnvelope(ctx context.Context, env bstack.SyncDeltaEnvelo
 			if aErr := ps.sendEnvelopeAndWaitAck(ctx, fh, wire); aErr == nil {
 				mu.Lock()
 				delivered = append(delivered, ps.peer.PubHex)
+				delivKeys[peerSessionKey(ps.peer.DeviceID, ps.peer.PubHex)] = true
+				delivKeys[strings.ToLower(strings.TrimSpace(ps.peer.PubHex))] = true
 				mu.Unlock()
 			}
 		})
@@ -287,25 +322,28 @@ func (m *Mesh) BroadcastEnvelope(ctx context.Context, env bstack.SyncDeltaEnvelo
 	wg.Wait()
 
 	// Check whether every non-revoked remote paired peer in cfg.Devices received direct delivery!
-	delivSet := make(map[string]bool, len(delivered))
-	for _, p := range delivered {
-		delivSet[strings.ToLower(p)] = true
-	}
 	remoteCount := 0
 	allReached := true
 	for _, d := range cfg.Devices {
-		if d.RevokedAt > 0 || strings.EqualFold(d.PubHex, localPub) {
+		if d.RevokedAt > 0 || isLocalDevice(d, cfg.LocalDeviceID, localPub) {
 			continue
 		}
 		remoteCount++
-		if !delivSet[strings.ToLower(d.PubHex)] {
+		if !delivKeys[peerSessionKey(d.DeviceID, d.PubHex)] && !delivKeys[strings.ToLower(strings.TrimSpace(d.PubHex))] {
 			allReached = false
 		}
 	}
 	return delivered, remoteCount > 0 && allReached, nil
 }
 
-// DisconnectRevoked immediately drops any live direct session whose peer pubkey is now revoked.
+func isLocalDevice(d bstack.SyncDevice, localDeviceID, localPub string) bool {
+	if localDeviceID != "" && d.DeviceID != "" {
+		return strings.EqualFold(d.DeviceID, localDeviceID)
+	}
+	return strings.EqualFold(d.PubHex, localPub)
+}
+
+// DisconnectRevoked immediately drops any live direct session whose peer pubkey or deviceID is now revoked.
 func (m *Mesh) DisconnectRevoked() {
 	if m == nil {
 		return
@@ -315,7 +353,7 @@ func (m *Mesh) DisconnectRevoked() {
 		return
 	}
 	for _, ps := range m.snapshotSessions() {
-		if cfg.IsDeviceRevoked(ps.peer.PubHex) {
+		if cfg.IsPeerRevoked(ps.peer.DeviceID, ps.peer.PubHex) {
 			ps.close()
 		}
 	}
@@ -355,6 +393,8 @@ func (m *Mesh) Status() MeshStatus {
 		DirectBytesRecv:     m.directBytesRecv.Load(),
 		DirectEnvelopesSent: m.directEnvelopesSent.Load(),
 		DirectEnvelopesRecv: m.directEnvelopesRecv.Load(),
+		RoamEvents:          m.roamEvents.Load(),
+		TURNFallbacks:       m.turnFallbacks.Load(),
 	}
 	if m.portMap != nil {
 		if ip, port, proto := m.portMap.ExternalAddr(); ip != nil && port > 0 {
@@ -363,12 +403,12 @@ func (m *Mesh) Status() MeshStatus {
 		}
 	}
 
-	liveByPub := make(map[string]PeerStatus)
+	liveByKey := make(map[string]PeerStatus)
 	for _, ps := range m.snapshotSessions() {
 		pSt := ps.status()
-		liveByPub[strings.ToLower(pSt.PubHex)] = pSt
+		liveByKey[peerSessionKey(pSt.DeviceID, pSt.PubHex)] = pSt
 	}
-	st.ConnectedDirect = len(liveByPub)
+	st.ConnectedDirect = len(liveByKey)
 
 	localPub := strings.ToLower(strings.TrimSpace(m.host.LocalPubHex()))
 	cfg := m.host.GroupConfig()
@@ -376,11 +416,12 @@ func (m *Mesh) Status() MeshStatus {
 	if cfg != nil {
 		for _, d := range cfg.Devices {
 			pub := strings.ToLower(strings.TrimSpace(d.PubHex))
-			if d.RevokedAt > 0 || pub == "" || pub == localPub {
+			if d.RevokedAt > 0 || pub == "" || isLocalDevice(d, cfg.LocalDeviceID, localPub) {
 				continue
 			}
-			seen[pub] = true
-			if pSt, ok := liveByPub[pub]; ok {
+			k := peerSessionKey(d.DeviceID, pub)
+			seen[k] = true
+			if pSt, ok := liveByKey[k]; ok {
 				st.Peers = append(st.Peers, pSt)
 			} else {
 				st.Peers = append(st.Peers, PeerStatus{
@@ -393,8 +434,8 @@ func (m *Mesh) Status() MeshStatus {
 			}
 		}
 	}
-	for pub, pSt := range liveByPub {
-		if !seen[pub] {
+	for k, pSt := range liveByKey {
+		if !seen[k] {
 			st.Peers = append(st.Peers, pSt)
 		}
 	}
@@ -460,15 +501,16 @@ func (m *Mesh) attachQUICConn(ctx context.Context, qconn *quic.Conn, isInitiator
 		Label:       cfg.LocalLabel,
 		Epoch:       cfg.Epoch,
 		IsInitiator: isInitiator,
-		IsAllowed: func(peerPub string) error {
+		IsAllowed: func(peerPub, peerDeviceID string) error {
 			cur := m.host.GroupConfig()
 			if cur == nil {
 				return errors.New("sync group unavailable")
 			}
-			if strings.EqualFold(peerPub, localPub) {
+			if (peerDeviceID != "" && cur.LocalDeviceID != "" && strings.EqualFold(peerDeviceID, cur.LocalDeviceID)) ||
+				(peerDeviceID == "" && strings.EqualFold(peerPub, localPub)) {
 				return errors.New("self connection rejected")
 			}
-			if cur.IsDeviceRevoked(peerPub) {
+			if cur.IsPeerRevoked(peerDeviceID, peerPub) {
 				return errors.New("device revoked")
 			}
 			return nil
@@ -499,7 +541,7 @@ func (m *Mesh) attachQUICConn(ctx context.Context, qconn *quic.Conn, isInitiator
 	}
 
 	ps := newPeerSession(ctx, m, ap, path, qconn, gaspStream, cleanup)
-	key := strings.ToLower(ap.PubHex)
+	key := peerSessionKey(ap.DeviceID, ap.PubHex)
 	m.mu.Lock()
 	old := m.sessions[key]
 	m.sessions[key] = ps
@@ -512,17 +554,29 @@ func (m *Mesh) attachQUICConn(ctx context.Context, qconn *quic.Conn, isInitiator
 }
 
 func (m *Mesh) onLANDiscovered(ctx context.Context, p LANPeer) {
+	cfg := m.host.GroupConfig()
 	localPub := strings.ToLower(strings.TrimSpace(m.host.LocalPubHex()))
+	localDev := ""
+	if cfg != nil {
+		localDev = cfg.LocalDeviceID
+	}
 	remotePub := strings.ToLower(strings.TrimSpace(p.PubHex))
-	if remotePub == "" || remotePub == localPub || m.hasSession(remotePub) {
+	if remotePub == "" || (p.DeviceID != "" && localDev != "" && strings.EqualFold(p.DeviceID, localDev)) {
 		return
 	}
-	// Deterministic tie-breaking: lexicographically smaller pubkey dials on LAN,
-	// while the larger pubkey accepts incoming QUIC on its already-open listener!
-	if localPub > remotePub {
+	if p.DeviceID == "" && remotePub == localPub {
 		return
 	}
-	if !m.allowDialAttempt(remotePub) {
+	sessKey := peerSessionKey(p.DeviceID, remotePub)
+	if m.hasSession(sessKey) {
+		return
+	}
+	// Deterministic tie-breaking: lexicographically smaller (pubHex|deviceID) dials on LAN,
+	// while the larger peer accepts incoming QUIC on its already-open listener!
+	if peerTieBreakKey(localPub, localDev) > peerTieBreakKey(remotePub, p.DeviceID) {
+		return
+	}
+	if !m.allowDialAttempt(sessKey) {
 		return
 	}
 	go func() {
@@ -579,11 +633,14 @@ func (m *Mesh) runRendezvousPass(ctx context.Context) {
 		return
 	}
 	for _, env := range cards {
-		if strings.EqualFold(env.WriterPub, localPub) {
-			continue
-		}
 		card, oErr := OpenICECard(cfg, env.WriterPub, env.Sealed)
 		if oErr != nil {
+			continue
+		}
+		if card.DeviceID != "" && cfg.LocalDeviceID != "" && strings.EqualFold(card.DeviceID, cfg.LocalDeviceID) {
+			continue
+		}
+		if card.DeviceID == "" && strings.EqualFold(env.WriterPub, localPub) {
 			continue
 		}
 		m.handleSignalingCard(ctx, cfg, localPub, card)
@@ -595,10 +652,10 @@ func (m *Mesh) hasDisconnectedPeers(cfg *bstack.SyncGroupConfig, localPub string
 		return true
 	}
 	for _, d := range cfg.Devices {
-		if d.RevokedAt > 0 || strings.EqualFold(d.PubHex, localPub) {
+		if d.RevokedAt > 0 || isLocalDevice(d, cfg.LocalDeviceID, localPub) {
 			continue
 		}
-		if !m.hasSession(d.PubHex) {
+		if !m.hasSession(peerSessionKey(d.DeviceID, d.PubHex)) {
 			return true
 		}
 	}
@@ -636,9 +693,16 @@ func (m *Mesh) handleSignalingCard(ctx context.Context, cfg *bstack.SyncGroupCon
 		return
 	}
 	fromPub := strings.ToLower(strings.TrimSpace(card.FromPub))
-	if fromPub == "" || fromPub == localPub || cfg.IsDeviceRevoked(fromPub) {
+	if fromPub == "" || cfg.IsPeerRevoked(card.DeviceID, fromPub) {
 		return
 	}
+	if card.DeviceID != "" && cfg.LocalDeviceID != "" && strings.EqualFold(card.DeviceID, cfg.LocalDeviceID) {
+		return
+	}
+	if card.DeviceID == "" && fromPub == localPub {
+		return
+	}
+	sessKey := peerSessionKey(card.DeviceID, fromPub)
 	switch card.Role {
 	case "answer":
 		m.mu.Lock()
@@ -651,12 +715,12 @@ func (m *Mesh) handleSignalingCard(ctx context.Context, cfg *bstack.SyncGroupCon
 			}
 		}
 	case "offer":
-		if m.hasSession(fromPub) || !m.claimOfferSession(card.SessionID) {
+		if m.hasSession(sessKey) || !m.claimOfferSession(card.SessionID) {
 			return
 		}
 		go m.answerICEOffer(ctx, cfg, localPub, card)
 	case "announce":
-		if m.hasSession(fromPub) || !m.allowDialAttempt(fromPub) {
+		if m.hasSession(sessKey) || !m.allowDialAttempt(sessKey) {
 			return
 		}
 		go m.connectViaAnnounce(ctx, cfg, localPub, card)
@@ -689,14 +753,32 @@ func (m *Mesh) connectViaAnnounce(ctx context.Context, cfg *bstack.SyncGroupConf
 			return
 		}
 	}
-	// Step 2: Deterministic tie-breaking for WAN ICE hole punching (smaller pubkey sends ICE offer).
-	if localPub >= strings.ToLower(card.FromPub) {
+	// Step 2: Deterministic tie-breaking for WAN ICE hole punching (smaller pubHex|deviceID sends ICE offer).
+	if peerTieBreakKey(localPub, cfg.LocalDeviceID) >= peerTieBreakKey(card.FromPub, card.DeviceID) {
 		return
 	}
-	m.initiateICEOffer(ctx, cfg, localPub, card.FromPub)
+	m.initiateICEOffer(ctx, cfg, localPub, card.FromPub, peerSessionKey(card.DeviceID, card.FromPub))
 }
 
-func (m *Mesh) initiateICEOffer(ctx context.Context, cfg *bstack.SyncGroupConfig, localPub, targetPub string) {
+func (m *Mesh) initiateICEOffer(ctx context.Context, cfg *bstack.SyncGroupConfig, localPub, targetPub, targetSessKey string) {
+	// Attempt 1: 0-sat direct/STUN ICE hole punching.
+	if m.runICEOfferAttempt(ctx, cfg, localPub, targetPub, nil, false) == nil {
+		return
+	}
+	if ctx.Err() != nil || m.hasSession(targetSessKey) {
+		return
+	}
+	// Attempt 2 (only if direct LAN + STUN ICE failed, e.g. double symmetric CGNAT):
+	// fetch cached/fresh short-lived TURN credentials (BRC-105 metered on commercial Hubs) and retry over TURN!
+	turnSpecs := m.getTURNCredentials(ctx)
+	if len(turnSpecs) == 0 {
+		return
+	}
+	m.turnFallbacks.Add(1)
+	_ = m.runICEOfferAttempt(ctx, cfg, localPub, targetPub, turnSpecs, true)
+}
+
+func (m *Mesh) runICEOfferAttempt(ctx context.Context, cfg *bstack.SyncGroupConfig, localPub, targetPub string, turnSpecs []TURNServerSpec, forceRelay bool) error {
 	sid := randomSessionID()
 	ansCh := make(chan ICECard, 1)
 	m.mu.Lock()
@@ -709,18 +791,20 @@ func (m *Mesh) initiateICEOffer(ctx context.Context, cfg *bstack.SyncGroupConfig
 	}()
 
 	qconn, path, cleanup, err := EstablishICEQUIC(ctx, ICEEstablishConfig{
-		IsOfferer:     true,
-		SessionID:     sid,
-		FromPub:       localPub,
-		TargetPub:     targetPub,
-		DeviceID:      cfg.LocalDeviceID,
-		Label:         cfg.LocalLabel,
-		Epoch:         cfg.Epoch,
-		STUNURLs:      m.resolveSTUNURLs(cfg),
-		AllowLoopback: m.cfg.AllowLoopback,
-		ServerTLS:     m.serverTLS,
-		ClientTLS:     m.clientTLS,
-		RemoteCardCh:  ansCh,
+		IsOfferer:      true,
+		SessionID:      sid,
+		FromPub:        localPub,
+		TargetPub:      targetPub,
+		DeviceID:       cfg.LocalDeviceID,
+		Label:          cfg.LocalLabel,
+		Epoch:          cfg.Epoch,
+		STUNURLs:       m.resolveSTUNURLs(cfg),
+		TURNServers:    turnSpecs,
+		ForceTURNRelay: forceRelay,
+		AllowLoopback:  m.cfg.AllowLoopback,
+		ServerTLS:      m.serverTLS,
+		ClientTLS:      m.clientTLS,
+		RemoteCardCh:   ansCh,
 		EmitLocalCard: func(c ICECard) error {
 			sealed, sErr := SealICECard(cfg, c)
 			if sErr != nil {
@@ -730,27 +814,33 @@ func (m *Mesh) initiateICEOffer(ctx context.Context, cfg *bstack.SyncGroupConfig
 		},
 	})
 	if err != nil {
-		return
+		return err
 	}
-	_ = m.attachQUICConn(ctx, qconn, true, path, cleanup)
+	return m.attachQUICConn(ctx, qconn, true, path, cleanup)
 }
 
 func (m *Mesh) answerICEOffer(ctx context.Context, cfg *bstack.SyncGroupConfig, localPub string, offer ICECard) {
 	remCh := make(chan ICECard, 1)
 	remCh <- offer
+	var turnSpecs []TURNServerSpec
+	if offer.RelayOnly {
+		turnSpecs = m.getTURNCredentials(ctx)
+	}
 	qconn, path, cleanup, err := EstablishICEQUIC(ctx, ICEEstablishConfig{
-		IsOfferer:     false,
-		SessionID:     offer.SessionID,
-		FromPub:       localPub,
-		TargetPub:     offer.FromPub,
-		DeviceID:      cfg.LocalDeviceID,
-		Label:         cfg.LocalLabel,
-		Epoch:         cfg.Epoch,
-		STUNURLs:      m.resolveSTUNURLs(cfg),
-		AllowLoopback: m.cfg.AllowLoopback,
-		ServerTLS:     m.serverTLS,
-		ClientTLS:     m.clientTLS,
-		RemoteCardCh:  remCh,
+		IsOfferer:      false,
+		SessionID:      offer.SessionID,
+		FromPub:        localPub,
+		TargetPub:      offer.FromPub,
+		DeviceID:       cfg.LocalDeviceID,
+		Label:          cfg.LocalLabel,
+		Epoch:          cfg.Epoch,
+		STUNURLs:       m.resolveSTUNURLs(cfg),
+		TURNServers:    turnSpecs,
+		ForceTURNRelay: offer.RelayOnly && len(turnSpecs) > 0,
+		AllowLoopback:  m.cfg.AllowLoopback,
+		ServerTLS:      m.serverTLS,
+		ClientTLS:      m.clientTLS,
+		RemoteCardCh:   remCh,
 		EmitLocalCard: func(c ICECard) error {
 			sealed, sErr := SealICECard(cfg, c)
 			if sErr != nil {
@@ -763,6 +853,133 @@ func (m *Mesh) answerICEOffer(ctx context.Context, cfg *bstack.SyncGroupConfig, 
 		return
 	}
 	_ = m.attachQUICConn(ctx, qconn, false, path, cleanup)
+}
+
+func (m *Mesh) getTURNCredentials(ctx context.Context) []TURNServerSpec {
+	now := time.Now().Unix()
+	m.turnCacheMu.Lock()
+	var valid []TURNServerSpec
+	for _, ts := range m.turnCache {
+		if ts.ExpiresAt == 0 || ts.ExpiresAt > now+int64(turnCacheSafetyLead.Seconds()) {
+			valid = append(valid, ts)
+		}
+	}
+	if len(valid) > 0 {
+		out := append([]TURNServerSpec(nil), valid...)
+		m.turnCacheMu.Unlock()
+		return out
+	}
+	m.turnCacheMu.Unlock()
+
+	fCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	fresh, err := m.host.FetchTURNCredentials(fCtx)
+	if err != nil || len(fresh) == 0 {
+		return nil
+	}
+	m.turnCacheMu.Lock()
+	m.turnCache = append([]TURNServerSpec(nil), fresh...)
+	m.turnCacheMu.Unlock()
+	return fresh
+}
+
+func (m *Mesh) roamWatchLoop(ctx context.Context) {
+	period := m.cfg.RoamCheckPeriod
+	if period <= 0 {
+		period = defaultRoamInterval
+	}
+	lastHash := localInterfaceSnapshotHash()
+	lastMono := time.Now()
+	lastWall := lastMono.Round(0)
+
+	ticker := time.NewTicker(period)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			nowMono := time.Now()
+			nowWall := nowMono.Round(0)
+			monoElapsed := nowMono.Sub(lastMono)
+			wallElapsed := nowWall.Sub(lastWall)
+			drift := wallElapsed - monoElapsed
+			if drift < 0 {
+				drift = -drift
+			}
+			sleepWake := drift > sleepJumpThreshold
+			curHash := localInterfaceSnapshotHash()
+			netChanged := curHash != lastHash
+			lastMono = nowMono
+			lastWall = nowWall
+			lastHash = curHash
+			if sleepWake || netChanged {
+				m.HandleNetworkOrWakeEvent(ctx, sleepWake, netChanged)
+			}
+		}
+	}
+}
+
+// HandleNetworkOrWakeEvent reacts immediately to Wi-Fi/hotspot interface roaming or laptop sleep/wake:
+// clears dial cooldowns, probes active sessions (dropping dead ones fast), renews UPnP/NAT-PMP,
+// bursts LAN discovery beacons, and triggers Hub first-contact rendezvous.
+func (m *Mesh) HandleNetworkOrWakeEvent(ctx context.Context, sleepWake, netChanged bool) {
+	if m == nil {
+		return
+	}
+	m.roamEvents.Add(1)
+	m.mu.Lock()
+	clear(m.dialAttempt)
+	m.mu.Unlock()
+
+	// Probe existing sessions immediately; sessions that don't pong within 2s are torn down cleanly.
+	for _, ps := range m.snapshotSessions() {
+		go func(s *peerSession) {
+			s.sendPing(ctx)
+			timer := time.NewTimer(2 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.done:
+				return
+			case <-timer.C:
+				if s.missedPings.Load() > 0 && (sleepWake || netChanged) {
+					s.close()
+				}
+			}
+		}(ps)
+	}
+	if m.portMap != nil {
+		m.portMap.ForceRenew()
+	}
+	if m.lanDisc != nil {
+		m.lanDisc.ForceAnnounce()
+	}
+	m.TriggerRendezvous()
+}
+
+func localInterfaceSnapshotHash() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	var entries []string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, aErr := iface.Addrs()
+		if aErr != nil {
+			continue
+		}
+		for _, a := range addrs {
+			entries = append(entries, iface.Name+"="+a.String())
+		}
+	}
+	sort.Strings(entries)
+	sum := sha256.Sum256([]byte(strings.Join(entries, "\n")))
+	return hex.EncodeToString(sum[:8])
 }
 
 func (m *Mesh) resolveSTUNURLs(cfg *bstack.SyncGroupConfig) []string {

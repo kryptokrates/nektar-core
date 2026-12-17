@@ -19,8 +19,12 @@ import (
 
 const (
 	maxGASPFrameBytes     = 32 << 20 // 32 MiB direct P2P capsule limit (no CHIRP or Hub ceiling!)
+	bulkStreamThreshold   = 256 << 10 // >256 KiB capsules use dedicated QUIC uni-streams (zero head-of-line blocking!)
 	gaspAntiEntropyPeriod = 30 * time.Second
+	gaspPingWatchPeriod   = 10 * time.Second
+	gaspMaxMissedPings    = 2
 	gaspBroadcastAckWait  = 4 * time.Second
+	gaspBulkAckWait       = 15 * time.Second
 
 	gaspKindDigest   = "digest"
 	gaspKindWant     = "want"
@@ -84,22 +88,26 @@ type peerSession struct {
 	ackMu  sync.Mutex
 	ackChs map[string]chan error
 
-	pingMu    sync.Mutex
-	pingSent  map[int64]time.Time
-	wantedMu  sync.Mutex
-	lastWant  map[string]string // shard -> last remoteHead already requested on this session
-	lastPolW  string            // last remote policyHash already requested on this session
-	latencyMs atomic.Int64
-	lastSeen  atomic.Int64
-	bytesSent atomic.Uint64
-	bytesRecv atomic.Uint64
-	envSent   atomic.Uint64
-	envRecv   atomic.Uint64
+	pingMu      sync.Mutex
+	pingSent    map[int64]time.Time
+	missedPings atomic.Int32
+	wantedMu    sync.Mutex
+	lastWant    map[string]string // shard -> last remoteHead already requested on this session
+	lastPolW    string            // last remote policyHash already requested on this session
+	latencyMs   atomic.Int64
+	lastSeen    atomic.Int64
+	bytesSent   atomic.Uint64
+	bytesRecv   atomic.Uint64
+	envSent     atomic.Uint64
+	envRecv     atomic.Uint64
+	bulkSent    atomic.Uint64
+	bulkRecv    atomic.Uint64
 
 	cancel    context.CancelFunc
 	closeOnce sync.Once
 	done      chan struct{}
-	inCh      chan gaspFrame // inbound envelopes & digests
+	fastInCh  chan gaspFrame // high-priority control digests & small live edits (<=256 KiB)
+	bulkInCh  chan gaspFrame // dedicated low-priority bulk capsules (>256 KiB) from uni-streams
 	outCh     chan gaspFrame // outbound wants (separate goroutine prevents bidirectional stream deadlock!)
 }
 
@@ -130,7 +138,8 @@ func newPeerSession(
 		lastWant:   make(map[string]string),
 		cancel:     cancel,
 		done:       make(chan struct{}),
-		inCh:       make(chan gaspFrame, 256),
+		fastInCh:   make(chan gaspFrame, 256),
+		bulkInCh:   make(chan gaspFrame, 32),
 		outCh:      make(chan gaspFrame, 64),
 	}
 	ps.lastSeen.Store(time.Now().Unix())
@@ -215,6 +224,48 @@ func (ps *peerSession) writeFrame(ctx context.Context, f gaspFrame) error {
 	return nil
 }
 
+func (ps *peerSession) writeBulkEnvelope(ctx context.Context, frameHash string, wire []byte) error {
+	if ps.qconn == nil {
+		return ps.writeFrame(ctx, gaspFrame{Kind: gaspKindEnvelope, FrameHash: frameHash, Wire: wire})
+	}
+	f := gaspFrame{V: 1, Kind: gaspKindEnvelope, FrameHash: frameHash, Wire: wire}
+	raw, err := json.Marshal(f)
+	if err != nil {
+		return err
+	}
+	if len(raw) == 0 || len(raw) > maxGASPFrameBytes {
+		return fmt.Errorf("p2pgasp: bulk frame size %d out of bounds", len(raw))
+	}
+	var hdr [4]byte
+	binary.BigEndian.PutUint32(hdr[:], uint32(len(raw))) //nolint:gosec // bounded by maxGASPFrameBytes
+
+	openCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	uni, err := ps.qconn.OpenUniStreamSync(openCtx)
+	cancel()
+	if err != nil {
+		return err
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		_ = uni.SetWriteDeadline(dl)
+	}
+	if _, err := uni.Write(hdr[:]); err != nil {
+		_ = uni.Close()
+		return err
+	}
+	if _, err := uni.Write(raw); err != nil {
+		_ = uni.Close()
+		return err
+	}
+	if err := uni.Close(); err != nil {
+		return err
+	}
+	n := uint64(4 + len(raw))
+	ps.bytesSent.Add(n)
+	ps.bulkSent.Add(1)
+	ps.mesh.directBytesSent.Add(n)
+	return nil
+}
+
 func (ps *peerSession) sendDigest(ctx context.Context) error {
 	dig, err := ps.mesh.host.LocalDigest(ctx)
 	if err != nil {
@@ -224,6 +275,10 @@ func (ps *peerSession) sendDigest(ctx context.Context) error {
 }
 
 func (ps *peerSession) sendPing(ctx context.Context) {
+	if ps.missedPings.Add(1) > gaspMaxMissedPings {
+		ps.close()
+		return
+	}
 	nonce := time.Now().UnixNano()
 	ps.pingMu.Lock()
 	ps.pingSent[nonce] = time.Now()
@@ -232,7 +287,9 @@ func (ps *peerSession) sendPing(ctx context.Context) {
 		ps.pingSent[nonce] = time.Now()
 	}
 	ps.pingMu.Unlock()
-	_ = ps.writeFrame(ctx, gaspFrame{Kind: gaspKindPing, Nonce: nonce})
+	if err := ps.writeFrame(ctx, gaspFrame{Kind: gaspKindPing, Nonce: nonce}); err != nil {
+		ps.close()
+	}
 }
 
 func (ps *peerSession) sendEnvelopeAndWaitAck(ctx context.Context, frameHash string, wire []byte) error {
@@ -246,17 +303,28 @@ func (ps *peerSession) sendEnvelopeAndWaitAck(ctx context.Context, frameHash str
 		ps.ackMu.Unlock()
 	}()
 
-	if err := ps.writeFrame(ctx, gaspFrame{
-		Kind:      gaspKindEnvelope,
-		FrameHash: frameHash,
-		Wire:      wire,
-	}); err != nil {
+	isBulk := len(wire) > bulkStreamThreshold
+	var err error
+	if isBulk {
+		err = ps.writeBulkEnvelope(ctx, frameHash, wire)
+	} else {
+		err = ps.writeFrame(ctx, gaspFrame{
+			Kind:      gaspKindEnvelope,
+			FrameHash: frameHash,
+			Wire:      wire,
+		})
+	}
+	if err != nil {
 		return err
 	}
 	ps.envSent.Add(1)
 	ps.mesh.directEnvelopesSent.Add(1)
 
-	waitCtx, cancel := context.WithTimeout(ctx, gaspBroadcastAckWait)
+	ackWait := gaspBroadcastAckWait
+	if isBulk {
+		ackWait = gaspBulkAckWait
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, ackWait)
 	defer cancel()
 	select {
 	case err := <-ch:
@@ -269,19 +337,23 @@ func (ps *peerSession) sendEnvelopeAndWaitAck(ctx context.Context, frameHash str
 func (ps *peerSession) run(ctx context.Context) {
 	defer func() {
 		ps.close()
-		ps.mesh.removeSession(ps.peer.PubHex, ps)
+		ps.mesh.removeSession(peerSessionKey(ps.peer.DeviceID, ps.peer.PubHex), ps)
 		close(ps.done)
 	}()
 
-	// Separate inbound-apply and outbound-want workers so bidirectional bulk GASP sync
-	// can NEVER deadlock on QUIC stream flow control!
-	go ps.inboundLoop(ctx)
+	// Dedicated fast lane (digests + live small edits <=256 KiB), separate bulk lane (>256 KiB
+	// unidirectional QUIC streams), and outbound want loop prevent both QUIC stream deadlock
+	// and head-of-line blocking behind multi-megabyte historical shards!
+	go ps.fastInboundLoop(ctx)
+	go ps.bulkInboundLoop(ctx)
+	go ps.acceptBulkUniStreamsLoop(ctx)
 	go ps.outboundLoop(ctx)
 	go func() {
 		_ = ps.sendDigest(ctx)
 		ps.sendPing(ctx)
 	}()
 	go ps.antiEntropyLoop(ctx)
+	go ps.pingWatchdogLoop(ctx)
 
 	var hdr [4]byte
 	for {
@@ -303,6 +375,7 @@ func (ps *peerSession) run(ctx context.Context) {
 		ps.bytesRecv.Add(recBytes)
 		ps.mesh.directBytesRecv.Add(recBytes)
 		ps.lastSeen.Store(time.Now().Unix())
+		ps.missedPings.Store(0)
 
 		var frame gaspFrame
 		if json.Unmarshal(buf, &frame) != nil {
@@ -322,22 +395,97 @@ func (ps *peerSession) run(ctx context.Context) {
 				return
 			}
 		default:
-			select {
-			case ps.inCh <- frame:
-			case <-ctx.Done():
-				return
+			if frame.Kind == gaspKindEnvelope && len(frame.Wire) > bulkStreamThreshold {
+				select {
+				case ps.bulkInCh <- frame:
+				case <-ctx.Done():
+					return
+				}
+			} else {
+				select {
+				case ps.fastInCh <- frame:
+				case <-ctx.Done():
+					return
+				}
 			}
 		}
 	}
 }
 
-func (ps *peerSession) inboundLoop(ctx context.Context) {
+func (ps *peerSession) acceptBulkUniStreamsLoop(ctx context.Context) {
+	if ps.qconn == nil {
+		return
+	}
+	for {
+		uni, err := ps.qconn.AcceptUniStream(ctx)
+		if err != nil {
+			return
+		}
+		go ps.readBulkUniStream(ctx, uni)
+	}
+}
+
+func (ps *peerSession) readBulkUniStream(ctx context.Context, uni *quic.ReceiveStream) {
+	var hdr [4]byte
+	if _, err := io.ReadFull(uni, hdr[:]); err != nil {
+		return
+	}
+	n := binary.BigEndian.Uint32(hdr[:])
+	if n == 0 || n > maxGASPFrameBytes {
+		return
+	}
+	buf := make([]byte, n)
+	if _, err := io.ReadFull(uni, buf); err != nil {
+		return
+	}
+	recBytes := uint64(4 + n)
+	ps.bytesRecv.Add(recBytes)
+	ps.bulkRecv.Add(1)
+	ps.mesh.directBytesRecv.Add(recBytes)
+	ps.lastSeen.Store(time.Now().Unix())
+	ps.missedPings.Store(0)
+
+	var frame gaspFrame
+	if json.Unmarshal(buf, &frame) != nil || frame.Kind != gaspKindEnvelope {
+		return
+	}
+	select {
+	case ps.bulkInCh <- frame:
+	case <-ctx.Done():
+	}
+}
+
+func (ps *peerSession) fastInboundLoop(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case f := <-ps.inCh:
+		case f := <-ps.fastInCh:
 			ps.handleFrame(ctx, f)
+		}
+	}
+}
+
+func (ps *peerSession) bulkInboundLoop(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case f := <-ps.bulkInCh:
+			ps.handleFrame(ctx, f)
+		}
+	}
+}
+
+func (ps *peerSession) pingWatchdogLoop(ctx context.Context) {
+	ticker := time.NewTicker(gaspPingWatchPeriod)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			ps.sendPing(ctx)
 		}
 	}
 }
@@ -354,6 +502,7 @@ func (ps *peerSession) outboundLoop(ctx context.Context) {
 }
 
 func (ps *peerSession) handlePong(nonce int64) {
+	ps.missedPings.Store(0)
 	ps.pingMu.Lock()
 	sentAt, ok := ps.pingSent[nonce]
 	delete(ps.pingSent, nonce)
@@ -417,7 +566,7 @@ func (ps *peerSession) handleDigest(ctx context.Context, remote *DigestState) {
 			continue
 		}
 		localHead := local.Shards[sh]
-		if localHead == remoteHead {
+		if localHead == remoteHead || ps.mesh.host.HasCommit(sh, remoteHead) {
 			delete(ps.lastWant, sh)
 			continue
 		}
@@ -459,9 +608,18 @@ func (ps *peerSession) handleWant(ctx context.Context, wants []gaspShardWant, wa
 			continue
 		}
 		fh := bstack.ComputeSyncFrameHash(cfg.GroupTag, localPub, wire)
-		_ = ps.writeFrame(ctx, gaspFrame{Kind: gaspKindEnvelope, FrameHash: fh, Wire: wire})
-		ps.envSent.Add(1)
-		ps.mesh.directEnvelopesSent.Add(1)
+		if len(wire) > bulkStreamThreshold {
+			go func(frameHash string, payload []byte) {
+				if wErr := ps.writeBulkEnvelope(ctx, frameHash, payload); wErr == nil {
+					ps.envSent.Add(1)
+					ps.mesh.directEnvelopesSent.Add(1)
+				}
+			}(fh, wire)
+		} else {
+			_ = ps.writeFrame(ctx, gaspFrame{Kind: gaspKindEnvelope, FrameHash: fh, Wire: wire})
+			ps.envSent.Add(1)
+			ps.mesh.directEnvelopesSent.Add(1)
+		}
 	}
 	if wantPolicy {
 		env, ok, err := ps.mesh.host.ExportPolicy(ctx)

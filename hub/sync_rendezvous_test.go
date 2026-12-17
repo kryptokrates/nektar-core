@@ -272,3 +272,115 @@ func TestHubSyncRingBRC105MeteringAfterFreeDailyQuota(t *testing.T) {
 		t.Fatalf("forged payment expected 400, got %d", respBad.StatusCode)
 	}
 }
+
+func TestHubTURNCredentialsBRC105Metering(t *testing.T) {
+	envMap := map[string]string{
+		"NEKTAR_HUB_TURN_FREE_DAILY_PER_PUB": "1",
+		"NEKTAR_HUB_TURN_PRICE_SATS":         "10",
+	}
+	node, err := NewNode(Config{
+		Network:           "regtest",
+		STUNListenAddr:    "127.0.0.1:0",
+		TURNAllowLoopback: true,
+		Getenv:            func(k string) string { return envMap[k] },
+	})
+	if err != nil {
+		t.Fatalf("NewNode: %v", err)
+	}
+	defer func() { _ = node.Close() }()
+
+	if node.turnSrv == nil || node.turnSrv.Port() <= 0 {
+		t.Fatal("expected unified STUN/TURN server to be active")
+	}
+
+	node.SetTURNPaymentVerifier(func(_ context.Context, _ string, reqSats uint64, payHdr string, consumePrefix func(string) (uint64, bool)) error {
+		var p struct {
+			DerivationPrefix string `json:"derivationPrefix"`
+			DerivationSuffix string `json:"derivationSuffix"`
+			Valid            bool   `json:"valid"`
+		}
+		if err := json.Unmarshal([]byte(payHdr), &p); err != nil {
+			return errors.New("malformed payment json")
+		}
+		if !p.Valid && p.DerivationSuffix == "" {
+			return errors.New("missing derivationSuffix")
+		}
+		issued, ok := consumePrefix(p.DerivationPrefix)
+		if !ok || issued < reqSats {
+			return errors.New("prefix missing or expired")
+		}
+		return nil
+	})
+
+	ts := httptest.NewServer(node.Handler())
+	defer ts.Close()
+
+	// Verify /manifest.json advertises TURN credentials endpoint + pricing.
+	mResp, err := ts.Client().Get(ts.URL + "/manifest.json")
+	if err != nil {
+		t.Fatalf("GET /manifest.json: %v", err)
+	}
+	var mDoc map[string]any
+	_ = json.NewDecoder(mResp.Body).Decode(&mDoc)
+	_ = mResp.Body.Close()
+	metanet, _ := mDoc["metanet"].(map[string]any)
+	syncP2P, _ := metanet["syncP2P"].(map[string]any)
+	if syncP2P == nil || syncP2P["turnCredentialsUrl"] == "" || syncP2P["stunAddr"] == "" {
+		t.Fatalf("expected syncP2P TURN metadata in manifest, got %+v", syncP2P)
+	}
+
+	af, _ := newTestSyncBRC104Client(t, ts.Client())
+
+	// Lease #1: free daily allowance (200 OK, Paid: false).
+	r1, err := af.Fetch(context.Background(), ts.URL+"/v1/sync/turn-credentials", &authhttp.SimplifiedFetchRequestOptions{
+		Method:  http.MethodPost,
+		Headers: map[string]string{"Content-Type": "application/json"},
+		Body:    []byte("{}"),
+	})
+	if err != nil {
+		t.Fatalf("lease 1: %v", err)
+	}
+	var c1 SyncTURNCredentialsResponse
+	_ = json.NewDecoder(r1.Body).Decode(&c1)
+	_ = r1.Body.Close()
+	if r1.StatusCode != http.StatusOK || !c1.OK || c1.Paid || len(c1.URLs) == 0 || c1.Username == "" || c1.Credential == "" {
+		t.Fatalf("unexpected free TURN lease 1: status=%d body=%+v", r1.StatusCode, c1)
+	}
+
+	// Lease #2: exceeds free daily quota (1) -> Hub issues BRC-105 402 -> go-sdk authhttp auto-pays -> 200 OK, Paid: true!
+	r2, err := af.Fetch(context.Background(), ts.URL+"/v1/sync/turn-credentials", &authhttp.SimplifiedFetchRequestOptions{
+		Method:  http.MethodPost,
+		Headers: map[string]string{"Content-Type": "application/json"},
+		Body:    []byte("{}"),
+	})
+	if err != nil {
+		t.Fatalf("lease 2: %v", err)
+	}
+	var c2 SyncTURNCredentialsResponse
+	_ = json.NewDecoder(r2.Body).Decode(&c2)
+	_ = r2.Body.Close()
+	if r2.StatusCode != http.StatusOK || !c2.OK || !c2.Paid {
+		t.Fatalf("expected paid BRC-105 TURN lease 2, got status=%d body=%+v", r2.StatusCode, c2)
+	}
+	st := node.turnStats()
+	if st.PaidLeases != 1 || st.Refused402 != 1 || st.SatsEarned != 10 || st.CredsIssued != 2 {
+		t.Fatalf("unexpected TURN stats after paid lease: %+v", st)
+	}
+
+	// Lease #3: forged X-BSV-Payment header must be rejected with 400 Bad Request (no recursive 402).
+	r3, err := af.Fetch(context.Background(), ts.URL+"/v1/sync/turn-credentials", &authhttp.SimplifiedFetchRequestOptions{
+		Method: http.MethodPost,
+		Headers: map[string]string{
+			"Content-Type":  "application/json",
+			"X-BSV-Payment": `{"derivationPrefix":"forged","derivationSuffix":"bad","valid":false}`,
+		},
+		Body: []byte("{}"),
+	})
+	if err != nil {
+		t.Fatalf("lease 3 forged: %v", err)
+	}
+	_ = r3.Body.Close()
+	if r3.StatusCode != http.StatusBadRequest {
+		t.Fatalf("forged TURN payment expected 400, got %d", r3.StatusCode)
+	}
+}

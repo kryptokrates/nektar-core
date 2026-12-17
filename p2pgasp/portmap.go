@@ -28,8 +28,9 @@ type PortMapper struct {
 	protocol string // "upnp" | "nat-pmp" | ""
 	release  func(context.Context)
 
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	renewCh chan struct{}
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
 }
 
 // StartPortMapper launches asynchronous UPnP IGD / NAT-PMP port mapping for localUDPPort.
@@ -38,6 +39,7 @@ func StartPortMapper(parent context.Context, localUDPPort int) *PortMapper {
 	ctx, cancel := context.WithCancel(parent)
 	pm := &PortMapper{
 		localPort: localUDPPort,
+		renewCh:   make(chan struct{}, 1),
 		cancel:    cancel,
 	}
 	if localUDPPort <= 0 || localUDPPort > 65535 {
@@ -84,6 +86,17 @@ func (pm *PortMapper) Close() {
 	}
 }
 
+// ForceRenew triggers an immediate best-effort UPnP/NAT-PMP renewal (e.g. after Wi-Fi roam or sleep/wake).
+func (pm *PortMapper) ForceRenew() {
+	if pm == nil || pm.renewCh == nil {
+		return
+	}
+	select {
+	case pm.renewCh <- struct{}{}:
+	default:
+	}
+}
+
 func (pm *PortMapper) run(ctx context.Context) {
 	pm.tryMapOnce(ctx)
 	ticker := time.NewTicker(portMapRenewPeriod)
@@ -92,6 +105,8 @@ func (pm *PortMapper) run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-pm.renewCh:
+			pm.tryMapOnce(ctx)
 		case <-ticker.C:
 			pm.tryMapOnce(ctx)
 		}

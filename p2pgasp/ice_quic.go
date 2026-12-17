@@ -38,6 +38,14 @@ const (
 	PathTURNRelay = "turn-relay-quic"
 )
 
+// TURNServerSpec carries short-lived RFC 5766/8656 TURN REST credentials returned by a Hub.
+type TURNServerSpec struct {
+	URLs       []string
+	Username   string
+	Credential string //nolint:gosec // short-lived runtime TURN REST token
+	ExpiresAt  int64
+}
+
 // ICECard is a tiny (~1 KB) signaling knock exchanged over a Hub's ephemeral rendezvous
 // endpoint (always sealed end-to-end with AES-256-GCM under the SyncGroup epoch key).
 type ICECard struct {
@@ -52,6 +60,7 @@ type ICECard struct {
 	Pwd         string   `json:"pwd,omitempty"`
 	Candidates  []string `json:"candidates,omitempty"`
 	DirectAddrs []string `json:"directAddrs,omitempty"`
+	RelayOnly   bool     `json:"relayOnly,omitempty"`
 	Epoch       uint64   `json:"epoch"`
 	CreatedAt   int64    `json:"createdAt"`
 }
@@ -138,9 +147,10 @@ func newEphemeralQUICTLSConfigs() (serverTLS, clientTLS *tls.Config, err error) 
 
 func defaultQUICConfig() *quic.Config {
 	return &quic.Config{
-		KeepAlivePeriod:    15 * time.Second,
-		MaxIdleTimeout:     60 * time.Second,
-		MaxIncomingStreams: 32,
+		KeepAlivePeriod:       15 * time.Second,
+		MaxIdleTimeout:        60 * time.Second,
+		MaxIncomingStreams:    32,
+		MaxIncomingUniStreams: 64,
 	}
 }
 
@@ -209,25 +219,27 @@ func (silentPionLoggerFactory) NewLogger(string) logging.LeveledLogger { return 
 
 // ICEEstablishConfig drives one RFC 8445 ICE + QUIC session negotiation between two peers.
 type ICEEstablishConfig struct {
-	IsOfferer     bool
-	SessionID     string
-	FromPub       string
-	TargetPub     string
-	DeviceID      string
-	Label         string
-	Epoch         uint64
-	STUNURLs      []string
-	AllowLoopback bool
-	ServerTLS     *tls.Config
-	ClientTLS     *tls.Config
-	EmitLocalCard func(ICECard) error
-	RemoteCardCh  <-chan ICECard
+	IsOfferer      bool
+	SessionID      string
+	FromPub        string
+	TargetPub      string
+	DeviceID       string
+	Label          string
+	Epoch          uint64
+	STUNURLs       []string
+	TURNServers    []TURNServerSpec
+	ForceTURNRelay bool // when true, restricts ICE candidates to TURN relays (symmetric CGNAT fallback / tests)
+	AllowLoopback  bool
+	ServerTLS      *tls.Config
+	ClientTLS      *tls.Config
+	EmitLocalCard  func(ICECard) error
+	RemoteCardCh   <-chan ICECard
 }
 
 // EstablishICEQUIC gathers RFC 8445 ICE candidates (Host + STUN srflx + optional TURN),
 // exchanges signaling cards, punches through NAT, and upgrades the nominated pair to QUIC.
 func EstablishICEQUIC(ctx context.Context, cfg ICEEstablishConfig) (*quic.Conn, string, func(), error) {
-	agent, err := newICEAgent(cfg.STUNURLs, cfg.AllowLoopback)
+	agent, err := newICEAgent(cfg.STUNURLs, cfg.TURNServers, cfg.AllowLoopback, cfg.ForceTURNRelay)
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -251,6 +263,7 @@ func EstablishICEQUIC(ctx context.Context, cfg ICEEstablishConfig) (*quic.Conn, 
 		Ufrag:      ufrag,
 		Pwd:        pwd,
 		Candidates: cands,
+		RelayOnly:  cfg.ForceTURNRelay,
 		Epoch:      cfg.Epoch,
 		CreatedAt:  time.Now().Unix(),
 	}
@@ -302,7 +315,7 @@ func EstablishICEQUIC(ctx context.Context, cfg ICEEstablishConfig) (*quic.Conn, 
 	return qconn, pathKind, cleanup, nil
 }
 
-func newICEAgent(stunURLs []string, allowLoopback bool) (*ice.Agent, error) {
+func newICEAgent(stunURLs []string, turnServers []TURNServerSpec, allowLoopback, forceRelay bool) (*ice.Agent, error) {
 	var uris []*stun.URI
 	for _, raw := range stunURLs {
 		uStr := strings.TrimSpace(raw)
@@ -319,12 +332,31 @@ func newICEAgent(stunURLs []string, allowLoopback bool) (*ice.Agent, error) {
 			uris = append(uris, u)
 		}
 	}
+	for _, ts := range turnServers {
+		for _, raw := range ts.URLs {
+			uStr := strings.TrimSpace(raw)
+			if uStr == "" {
+				continue
+			}
+			if !strings.HasPrefix(uStr, "turn:") && !strings.HasPrefix(uStr, "turns:") {
+				uStr = "turn:" + uStr
+			}
+			if u, err := stun.ParseURI(uStr); err == nil && u != nil {
+				u.Username = ts.Username
+				u.Password = ts.Credential
+				uris = append(uris, u)
+			}
+		}
+	}
 	opts := []ice.AgentOption{
 		ice.WithNetworkTypes([]ice.NetworkType{ice.NetworkTypeUDP4, ice.NetworkTypeUDP6}),
 		ice.WithLoggerFactory(silentPionLoggerFactory{}),
 	}
 	if allowLoopback {
 		opts = append(opts, ice.WithIncludeLoopback())
+	}
+	if forceRelay {
+		opts = append(opts, ice.WithCandidateTypes([]ice.CandidateType{ice.CandidateTypeRelay}))
 	}
 	if len(uris) > 0 {
 		opts = append(opts, ice.WithUrls(uris))

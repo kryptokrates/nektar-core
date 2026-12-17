@@ -162,7 +162,7 @@ type BRC103HandshakeConfig struct {
 	DeviceID    string
 	Label       string
 	Epoch       uint64
-	IsAllowed   func(peerPubHex string) error
+	IsAllowed   func(peerPubHex, peerDeviceID string) error
 	IsInitiator bool
 }
 
@@ -268,17 +268,20 @@ func verifyIncomingHello(senderPub *ec.PublicKey, payload []byte, cfg BRC103Hand
 		return AuthenticatedPeer{}, errors.New("brc103: missing sender public key")
 	}
 	pubHex := strings.ToLower(hex.EncodeToString(senderPub.Compressed()))
-	if cfg.IsAllowed != nil {
-		if err := cfg.IsAllowed(pubHex); err != nil {
-			return AuthenticatedPeer{}, fmt.Errorf("brc103: unauthorized peer %s: %w", pubHex, err)
-		}
-	}
 	var h brc103Hello
 	if err := json.Unmarshal(payload, &h); err != nil || h.V != 1 {
 		return AuthenticatedPeer{}, errors.New("brc103: malformed peer hello payload")
 	}
 	if !strings.EqualFold(h.GroupTag, cfg.GroupTag) {
 		return AuthenticatedPeer{}, errors.New("brc103: sync groupTag mismatch")
+	}
+	if cfg.DeviceID != "" && h.DeviceID != "" && strings.EqualFold(cfg.DeviceID, h.DeviceID) {
+		return AuthenticatedPeer{}, errors.New("brc103: self connection rejected")
+	}
+	if cfg.IsAllowed != nil {
+		if err := cfg.IsAllowed(pubHex, h.DeviceID); err != nil {
+			return AuthenticatedPeer{}, fmt.Errorf("brc103: unauthorized peer %s: %w", pubHex, err)
+		}
 	}
 	return AuthenticatedPeer{
 		PubHex:   pubHex,

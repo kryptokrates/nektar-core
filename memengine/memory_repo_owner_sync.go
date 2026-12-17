@@ -154,14 +154,26 @@ func (s *Service) ImportOwnerSyncCapsule(
 			f.Ciphertext = ctBytes
 			f.KeyedMeta = metaBytes
 			f.LatticeEpoch = env.Epoch
-			// Recompute local Leaf binding the locally re-sealed ciphertext & identical HDP.
-			hdpBytes, _ := hex.DecodeString(f.HDP)
-			commitBytes, _ := hex.DecodeString(f.CommitHash)
-			f.Leaf = core.ToHex(core.ComputeLeaf(core.Fragment{
-				HDP:        hdpBytes,
-				Ciphertext: ctBytes,
-				CommitHash: commitBytes,
-			}))
+			// Recompute canonical local Leaf binding the locally re-sealed ciphertext, HDP,
+			// MPERoot, ContentSHA256, CommitHash, and TransitionHash (matches capsule_verify.go
+			// so multi-hop 3+ device relays A -> B -> C verify with zero leaf mismatch!).
+			hdpBytes, _ := hex.DecodeString(strings.TrimSpace(f.HDP))
+			mpeBytes, _ := hex.DecodeString(strings.TrimSpace(f.MPERoot))
+			contentBytes, _ := hex.DecodeString(strings.TrimSpace(f.ContentSHA256))
+			commitBytes, _ := hex.DecodeString(strings.TrimSpace(f.CommitHash))
+			transBytes, _ := hex.DecodeString(strings.TrimSpace(f.TransitionHash))
+			if core.NormalizeRecordClass(f.RecordClass) == core.RecordClassTrace {
+				f.Leaf = core.ToHex(core.ComputeTraceLeafEnvelope(hdpBytes, core.ComputeEH(ctBytes), transBytes))
+			} else {
+				f.Leaf = core.ToHex(core.ComputeLeaf(core.Fragment{
+					HDP:            hdpBytes,
+					Ciphertext:     ctBytes,
+					MPERoot:        mpeBytes,
+					ContentSHA256:  contentBytes,
+					CommitHash:     commitBytes,
+					TransitionHash: transBytes,
+				}))
+			}
 			capObj.Fragments[i] = f
 		}
 	}

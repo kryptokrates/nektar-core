@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -248,6 +249,8 @@ type Node struct {
 	syncRing            *hubSyncRing
 	syncRendezvous      *hubSyncRendezvous
 	stunSrv             *p2pgasp.STUNServer
+	turnSrv             *p2pgasp.STUNTURNServer
+	turnMeter           *hubTURNMeter
 	notarizer           *hubSponsoredNotarizer
 	httpClient          *http.Client
 	metricsToken        string
@@ -508,11 +511,58 @@ func NewNode(cfg Config) (*Node, error) {
 	if stunListen == "" {
 		stunListen = strings.TrimSpace(getenv("NEKTAR_HUB_STUN_LISTEN"))
 	}
+	turnPubIPRaw := strings.TrimSpace(cfg.TURNPublicIP)
+	if turnPubIPRaw == "" {
+		turnPubIPRaw = strings.TrimSpace(getenv("NEKTAR_HUB_TURN_PUBLIC_IP"))
+	}
 	if stunListen != "" {
-		if ss, stErr := p2pgasp.StartSTUNServer(stunListen); stErr != nil {
-			log.Printf("hub: optional STUN server %s skipped: %v", stunListen, stErr)
+		if turnPubIPRaw != "" || cfg.TURNAllowLoopback {
+			var pubIP net.IP
+			if turnPubIPRaw != "" {
+				pubIP = net.ParseIP(turnPubIPRaw)
+			}
+			minPort := cfg.TURNMinPort
+			if minPort == 0 {
+				if v := parsePositiveEnvInt(getenv, "NEKTAR_HUB_TURN_PORT_MIN", int(p2pgasp.DefaultTURNMinPort)); v > 0 && v <= 65535 {
+					minPort = uint16(v)
+				}
+			}
+			maxPort := cfg.TURNMaxPort
+			if maxPort == 0 {
+				if v := parsePositiveEnvInt(getenv, "NEKTAR_HUB_TURN_PORT_MAX", int(p2pgasp.DefaultTURNMaxPort)); v > 0 && v <= 65535 {
+					maxPort = uint16(v)
+				}
+			}
+			realm := strings.TrimSpace(cfg.TURNRealm)
+			if realm == "" {
+				realm = strings.TrimSpace(getenv("NEKTAR_HUB_TURN_REALM"))
+			}
+			ts, tErr := p2pgasp.StartSTUNTURNServer(p2pgasp.TURNConfig{
+				ListenAddr:    stunListen,
+				PublicIP:      pubIP,
+				Realm:         realm,
+				SharedSecret:  strings.TrimSpace(getenv("NEKTAR_HUB_TURN_SECRET")),
+				MinPort:       minPort,
+				MaxPort:       maxPort,
+				AllowLoopback: cfg.TURNAllowLoopback,
+			})
+			if tErr != nil {
+				log.Printf("hub: optional STUN/TURN server %s failed (%v); falling back to STUN-only", stunListen, tErr)
+				if ss, stErr := p2pgasp.StartSTUNServer(stunListen); stErr != nil {
+					log.Printf("hub: optional STUN server %s skipped: %v", stunListen, stErr)
+				} else {
+					n.stunSrv = ss
+				}
+			} else {
+				n.turnSrv = ts
+				n.turnMeter = newHubTURNMeter(getenv)
+			}
 		} else {
-			n.stunSrv = ss
+			if ss, stErr := p2pgasp.StartSTUNServer(stunListen); stErr != nil {
+				log.Printf("hub: optional STUN server %s skipped: %v", stunListen, stErr)
+			} else {
+				n.stunSrv = ss
+			}
 		}
 	}
 	n.startSyncRingForwarder()
@@ -2029,6 +2079,9 @@ func (n *Node) Close() error {
 		close(n.stopCh)
 	})
 	n.wg.Wait()
+	if n.turnSrv != nil {
+		_ = n.turnSrv.Close()
+	}
 	if n.stunSrv != nil {
 		_ = n.stunSrv.Close()
 	}

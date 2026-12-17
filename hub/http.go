@@ -87,6 +87,9 @@ func (n *Node) Handler() http.Handler {
 		mux.Handle("POST /v1/sync/rendezvous", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRendezvousPost)))
 		mux.Handle("GET /v1/sync/rendezvous", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRendezvousGet)))
 	}
+	if n.turnSrv != nil {
+		mux.Handle("POST /v1/sync/turn-credentials", n.withBRC104Optional(http.HandlerFunc(n.handleSyncTURNCredentials)))
+	}
 	mux.Handle("POST /v1/notarize/root", n.withBRC104Optional(http.HandlerFunc(n.handleNotarizeRoot)))
 	mux.HandleFunc("GET /v1/notarize/proof/{hubLeaf}", n.handleGetNotarizeProof)
 	mux.HandleFunc("GET /v1/packs", n.handleListPacks)
@@ -375,6 +378,15 @@ func (n *Node) buildHubMetricsPayload() []byte {
 	}
 	if n.stunSrv != nil {
 		writeHubPromCounter(&b, "nektar_hub_stun_requests_total", "Total RFC 5389 STUN Binding responses served by this Hub.", netLbl, float64(n.stunSrv.Requests()))
+	}
+	if n.turnSrv != nil {
+		ts := n.turnStats()
+		writeHubPromGauge(&b, "nektar_hub_turn_allocations", "Active RFC 5766/8656 TURN relay allocations on this Hub.", netLbl, float64(ts.Allocations))
+		writeHubPromCounter(&b, "nektar_hub_turn_credentials_issued_total", "Total TURN REST credential leases issued.", netLbl, float64(ts.CredsIssued))
+		writeHubPromCounter(&b, "nektar_hub_turn_paid_leases_total", "Total BRC-105 paid TURN relay leases issued.", netLbl, float64(ts.PaidLeases))
+		writeHubPromCounter(&b, "nektar_hub_turn_refused_402_total", "Total unpaid TURN lease requests refused with HTTP 402.", netLbl, float64(ts.Refused402))
+		writeHubPromCounter(&b, "nektar_hub_turn_sats_earned_total", "Total satoshis earned from BRC-105 TURN relay leases.", netLbl, float64(ts.SatsEarned))
+		writeHubPromCounter(&b, "nektar_hub_turn_ssrf_denied_total", "Total TURN permission requests to private/loopback/metadata IPs denied.", netLbl, float64(ts.PermissionDenied))
 	}
 	ps := n.PeerPushStats()
 	writeHubPromCounter(&b, "nektar_hub_push_sent_total", "Total admitted carriers pushed asynchronously to sibling Hubs.", netLbl, float64(ps.Sent))
@@ -1081,7 +1093,14 @@ func (n *Node) handleManifestJSON(w http.ResponseWriter, r *http.Request) {
 			"mailboxPriceSats": n.syncRing.priceSats,
 			"freeDailyFrames":  n.syncRing.freeDailyPerPub,
 		}
-		if n.stunSrv != nil {
+		if n.turnSrv != nil {
+			syncP2P["stunAddr"] = n.turnSrv.Addr()
+			syncP2P["turnCredentialsUrl"] = bareOrigin + "/v1/sync/turn-credentials"
+			if n.turnMeter != nil {
+				syncP2P["turnPriceSats"] = n.turnMeter.priceSats
+				syncP2P["turnFreeDaily"] = n.turnMeter.freeDailyPerPub
+			}
+		} else if n.stunSrv != nil {
 			syncP2P["stunAddr"] = n.stunSrv.Addr()
 		}
 		metanet["syncP2P"] = syncP2P

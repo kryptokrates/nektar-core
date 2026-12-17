@@ -236,9 +236,10 @@ func JoinPersonalSyncGroup(p SyncPairingPayload, localPubHex, label string) (*Sy
 			AddedAt:  p.IssuedAt,
 		},
 	}
-	if !strings.EqualFold(pub, p.IssuerPub) {
+	localDevID := "dev-" + devID
+	if !strings.EqualFold(pub, p.IssuerPub) || localDevID != p.IssuerDevice {
 		devices = append(devices, SyncDevice{
-			DeviceID: "dev-" + devID,
+			DeviceID: localDevID,
 			Label:    strings.TrimSpace(label),
 			PubHex:   pub,
 			AddedAt:  now,
@@ -368,22 +369,49 @@ func (g *SyncGroupConfig) IsDeviceRevoked(pubHex string) bool {
 	return false
 }
 
+// IsPeerRevoked checks revocation by DeviceID first (supporting multiple laptops sharing one BSV Desktop seed),
+// falling back to pubHex revocation when DeviceID is empty or matches a revoked key.
+func (g *SyncGroupConfig) IsPeerRevoked(deviceID, pubHex string) bool {
+	if g == nil {
+		return false
+	}
+	dev := strings.TrimSpace(deviceID)
+	pub := strings.ToLower(strings.TrimSpace(pubHex))
+	for _, d := range g.Devices {
+		if dev != "" && d.DeviceID != "" && strings.EqualFold(d.DeviceID, dev) {
+			return d.RevokedAt > 0
+		}
+	}
+	if dev == "" {
+		return g.IsDeviceRevoked(pub)
+	}
+	for _, d := range g.Devices {
+		if d.DeviceID == "" && strings.EqualFold(d.PubHex, pub) && d.RevokedAt > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // UpsertDevice records or updates a paired peer device in the roster (unless revoked).
 func (g *SyncGroupConfig) UpsertDevice(deviceID, label, pubHex string, now int64) bool {
 	if g == nil {
 		return false
 	}
 	pub := strings.ToLower(strings.TrimSpace(pubHex))
+	dev := strings.TrimSpace(deviceID)
 	if pub == "" {
 		return false
 	}
 	for i := range g.Devices {
-		if strings.EqualFold(g.Devices[i].PubHex, pub) {
+		matchByDev := dev != "" && g.Devices[i].DeviceID != "" && strings.EqualFold(g.Devices[i].DeviceID, dev)
+		matchByPub := (dev == "" || g.Devices[i].DeviceID == "") && strings.EqualFold(g.Devices[i].PubHex, pub)
+		if matchByDev || matchByPub {
 			if g.Devices[i].RevokedAt > 0 {
 				return false
 			}
-			if deviceID != "" && g.Devices[i].DeviceID == "" {
-				g.Devices[i].DeviceID = deviceID
+			if dev != "" && g.Devices[i].DeviceID == "" {
+				g.Devices[i].DeviceID = dev
 			}
 			if label != "" && g.Devices[i].Label == "" {
 				g.Devices[i].Label = label
@@ -392,7 +420,7 @@ func (g *SyncGroupConfig) UpsertDevice(deviceID, label, pubHex string, now int64
 		}
 	}
 	g.Devices = append(g.Devices, SyncDevice{
-		DeviceID: deviceID,
+		DeviceID: dev,
 		Label:    label,
 		PubHex:   pub,
 		AddedAt:  now,
