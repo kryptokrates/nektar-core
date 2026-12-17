@@ -154,6 +154,8 @@ func StartSTUNTURNServer(cfg TURNConfig) (*STUNTURNServer, error) {
 	bindAddr := "0.0.0.0"
 	if cfg.AllowLoopback {
 		bindAddr = "127.0.0.1"
+	} else if ua, ok := pc.LocalAddr().(*net.UDPAddr); ok && ua != nil && ua.IP != nil && ua.IP.IsLoopback() {
+		bindAddr = "127.0.0.1"
 	}
 
 	lf := logging.NewDefaultLoggerFactory()
