@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// DefaultLANMulticastAddr is the local-subnet multicast group used for zero-Hub device discovery.
+	// DefaultLANMulticastAddr is the local-subnet multicast group & port used for zero-Hub discovery.
 	DefaultLANMulticastAddr = "239.255.184.20:18429"
 	lanBeaconDomain         = "nektar-sync-lan-v1"
 	lanBeaconInterval       = 3 * time.Second
@@ -31,9 +31,9 @@ type LANPeer struct {
 }
 
 type lanWireBeacon struct {
-	V          int    `json:"v"`
-	TagPrefix  string `json:"t"` // groupTag[:16]
-	SealedB64  string `json:"s"` // NKSY AES-256-GCM encrypted lanBeaconBody
+	V         int    `json:"v"`
+	TagPrefix string `json:"t"` // groupTag[:16]
+	SealedB64 string `json:"s"` // NKSY AES-256-GCM encrypted lanBeaconBody
 }
 
 type lanBeaconBody struct {
@@ -47,21 +47,24 @@ type lanBeaconBody struct {
 // LANDiscovery periodically announces this device on the LAN and listens for paired sibling beacons.
 // Beacon bodies are AES-256-GCM encrypted under the SyncGroup epoch key so passive Wi-Fi listeners
 // never learn device pubkeys, labels, or QUIC ports.
+// Sends via per-interface directed IPv4 subnet broadcast (e.g. 192.168.1.255:18429) AND multicast
+// so discovery works reliably across Windows multi-adapter Wi-Fi, macOS, and Linux routers.
 type LANDiscovery struct {
 	mcastAddr   string
+	port        int
 	unicastDsts []string // optional direct UDP peers (for deterministic loopback unit tests)
 	quicPort    int
 	localPub    string
 	getCfg      func() *bstack.SyncGroupConfig
 	onPeer      func(LANPeer)
 
-	listenConn net.PacketConn
-	sendConn   *net.UDPConn
-	cancel     context.CancelFunc
-	wg         sync.WaitGroup
+	listenConns []net.PacketConn
+	sendConn    *net.UDPConn
+	cancel      context.CancelFunc
+	wg          sync.WaitGroup
 }
 
-// StartLANDiscovery binds a LAN multicast (or test unicast) UDP listener and starts beaconing.
+// StartLANDiscovery binds LAN broadcast/multicast (or test unicast) UDP listeners and starts beaconing.
 func StartLANDiscovery(
 	parent context.Context,
 	mcastAddr string,
@@ -89,17 +92,20 @@ func StartLANDiscovery(
 		cancel()
 		return nil, err
 	}
-	d.wg.Go(func() { d.listenLoop(ctx) })
+	for _, pc := range d.listenConns {
+		c := pc
+		d.wg.Go(func() { d.listenLoop(ctx, c) })
+	}
 	d.wg.Go(func() { d.announceLoop(ctx) })
 	return d, nil
 }
 
-// ListenAddr returns the bound UDP address of the LAN discovery listener.
+// ListenAddr returns the primary bound UDP address of the LAN discovery listener.
 func (d *LANDiscovery) ListenAddr() string {
-	if d == nil || d.listenConn == nil {
+	if d == nil || len(d.listenConns) == 0 {
 		return ""
 	}
-	return d.listenConn.LocalAddr().String()
+	return d.listenConns[0].LocalAddr().String()
 }
 
 // Close stops beaconing and closes discovery sockets cleanly.
@@ -110,8 +116,8 @@ func (d *LANDiscovery) Close() {
 	if d.cancel != nil {
 		d.cancel()
 	}
-	if d.listenConn != nil {
-		_ = d.listenConn.Close()
+	for _, pc := range d.listenConns {
+		_ = pc.Close()
 	}
 	if d.sendConn != nil {
 		_ = d.sendConn.Close()
@@ -124,29 +130,37 @@ func (d *LANDiscovery) bindSockets() error {
 	if err != nil {
 		return fmt.Errorf("p2pgasp: resolve lan addr %s: %w", d.mcastAddr, err)
 	}
+	d.port = udpAddr.Port
+
 	if udpAddr.IP.IsMulticast() {
-		conn, lErr := net.ListenMulticastUDP("udp4", nil, udpAddr)
-		if lErr == nil {
-			_ = conn.SetReadBuffer(64 << 10)
-			d.listenConn = conn
-		} else {
-			// Fallback to listening on an ephemeral UDP socket if OS blocks multicast bind.
+		// 1. Bind direct UDP broadcast receiver on :port (handles directed subnet broadcasts 192.168.x.255 reliably on Windows/Linux!).
+		if bc, bErr := net.ListenPacket("udp4", fmt.Sprintf(":%d", udpAddr.Port)); bErr == nil {
+			d.listenConns = append(d.listenConns, bc)
+		}
+		// 2. Also join multicast group on the default interface as a secondary receiver.
+		if mc, mErr := net.ListenMulticastUDP("udp4", nil, udpAddr); mErr == nil {
+			_ = mc.SetReadBuffer(64 << 10)
+			d.listenConns = append(d.listenConns, mc)
+		}
+		if len(d.listenConns) == 0 {
 			fb, fErr := net.ListenPacket("udp4", ":0")
 			if fErr != nil {
 				return fErr
 			}
-			d.listenConn = fb
+			d.listenConns = append(d.listenConns, fb)
 		}
 	} else {
 		pc, lErr := net.ListenPacket("udp4", d.mcastAddr)
 		if lErr != nil {
 			return lErr
 		}
-		d.listenConn = pc
+		d.listenConns = append(d.listenConns, pc)
 	}
 	sc, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
 	if err != nil {
-		_ = d.listenConn.Close()
+		for _, pc := range d.listenConns {
+			_ = pc.Close()
+		}
 		return err
 	}
 	d.sendConn = sc
@@ -154,7 +168,16 @@ func (d *LANDiscovery) bindSockets() error {
 }
 
 func (d *LANDiscovery) announceLoop(ctx context.Context) {
+	// Fast initial burst (0 ms, 300 ms, 1 s) so fresh restarts discover Wi-Fi siblings immediately.
 	d.sendOnce()
+	for _, delay := range []time.Duration{300 * time.Millisecond, 700 * time.Millisecond} {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+			d.sendOnce()
+		}
+	}
 	ticker := time.NewTicker(lanBeaconInterval)
 	defer ticker.Stop()
 	for {
@@ -205,15 +228,63 @@ func (d *LANDiscovery) sendOnce() {
 		}
 		return
 	}
+	d.broadcastOnPrivateInterfaces(wire)
 	if ua, rErr := net.ResolveUDPAddr("udp4", d.mcastAddr); rErr == nil {
 		_, _ = d.sendConn.WriteToUDP(wire, ua)
 	}
 }
 
-func (d *LANDiscovery) listenLoop(ctx context.Context) {
+// broadcastOnPrivateInterfaces sends wire to each active private IPv4 interface's directed subnet
+// broadcast (e.g. 192.168.1.255:18429) from a socket bound to that interface's IP, bypassing
+// Windows multi-NIC default-route multicast quirks (WSL/Hyper-V/VPN adapters).
+func (d *LANDiscovery) broadcastOnPrivateInterfaces(wire []byte) {
+	if d.port <= 0 {
+		return
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagBroadcast == 0 {
+			continue
+		}
+		addrs, aErr := iface.Addrs()
+		if aErr != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok || ipNet == nil {
+				continue
+			}
+			ip4 := ipNet.IP.To4()
+			if ip4 == nil || !ip4.IsPrivate() || len(ipNet.Mask) != 4 {
+				continue
+			}
+			bcast := net.IPv4(
+				ip4[0]|^ipNet.Mask[0],
+				ip4[1]|^ipNet.Mask[1],
+				ip4[2]|^ipNet.Mask[2],
+				ip4[3]|^ipNet.Mask[3],
+			)
+			sc, sErr := net.ListenUDP("udp4", &net.UDPAddr{IP: ip4, Port: 0})
+			if sErr != nil {
+				continue
+			}
+			_, _ = sc.WriteToUDP(wire, &net.UDPAddr{IP: bcast, Port: d.port})
+			if ma, mErr := net.ResolveUDPAddr("udp4", d.mcastAddr); mErr == nil && ma.IP.IsMulticast() {
+				_, _ = sc.WriteToUDP(wire, ma)
+			}
+			_ = sc.Close()
+		}
+	}
+}
+
+func (d *LANDiscovery) listenLoop(ctx context.Context, pc net.PacketConn) {
 	buf := make([]byte, maxLANBeaconBytes+64)
 	for {
-		n, raddr, err := d.listenConn.ReadFrom(buf)
+		n, raddr, err := pc.ReadFrom(buf)
 		if err != nil {
 			if ctx.Err() != nil {
 				return

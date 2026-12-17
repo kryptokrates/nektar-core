@@ -96,6 +96,8 @@ type peerSession struct {
 	cancel    context.CancelFunc
 	closeOnce sync.Once
 	done      chan struct{}
+	inCh      chan gaspFrame // inbound envelopes & digests
+	outCh     chan gaspFrame // outbound wants (separate goroutine prevents bidirectional stream deadlock!)
 }
 
 func newPeerSession(
@@ -124,6 +126,8 @@ func newPeerSession(
 		pingSent:   make(map[int64]time.Time),
 		cancel:     cancel,
 		done:       make(chan struct{}),
+		inCh:       make(chan gaspFrame, 256),
+		outCh:      make(chan gaspFrame, 64),
 	}
 	ps.lastSeen.Store(time.Now().Unix())
 	go ps.run(ctx)
@@ -265,10 +269,14 @@ func (ps *peerSession) run(ctx context.Context) {
 		close(ps.done)
 	}()
 
-	// Initial asynchronous GASP digest & RTT ping on connect.
-	_ = ps.sendDigest(ctx)
-	ps.sendPing(ctx)
-
+	// Separate inbound-apply and outbound-want workers so bidirectional bulk GASP sync
+	// can NEVER deadlock on QUIC stream flow control!
+	go ps.inboundLoop(ctx)
+	go ps.outboundLoop(ctx)
+	go func() {
+		_ = ps.sendDigest(ctx)
+		ps.sendPing(ctx)
+	}()
 	go ps.antiEntropyLoop(ctx)
 
 	var hdr [4]byte
@@ -296,7 +304,62 @@ func (ps *peerSession) run(ctx context.Context) {
 		if json.Unmarshal(buf, &frame) != nil {
 			continue
 		}
-		ps.handleFrame(ctx, frame)
+		switch frame.Kind {
+		case gaspKindAck:
+			ps.handleAck(frame.FrameHash, frame.OK, frame.Err)
+		case gaspKindPong:
+			ps.handlePong(frame.Nonce)
+		case gaspKindPing:
+			go func(nonce int64) { _ = ps.writeFrame(ctx, gaspFrame{Kind: gaspKindPong, Nonce: nonce}) }(frame.Nonce)
+		case gaspKindWant:
+			select {
+			case ps.outCh <- frame:
+			case <-ctx.Done():
+				return
+			}
+		default:
+			select {
+			case ps.inCh <- frame:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}
+}
+
+func (ps *peerSession) inboundLoop(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case f := <-ps.inCh:
+			ps.handleFrame(ctx, f)
+		}
+	}
+}
+
+func (ps *peerSession) outboundLoop(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case f := <-ps.outCh:
+			ps.handleWant(ctx, f.WantShards, f.WantPolicy)
+		}
+	}
+}
+
+func (ps *peerSession) handlePong(nonce int64) {
+	ps.pingMu.Lock()
+	sentAt, ok := ps.pingSent[nonce]
+	delete(ps.pingSent, nonce)
+	ps.pingMu.Unlock()
+	if ok {
+		ms := time.Since(sentAt).Milliseconds()
+		if ms < 1 {
+			ms = 1
+		}
+		ps.latencyMs.Store(ms)
 	}
 }
 
@@ -327,17 +390,7 @@ func (ps *peerSession) handleFrame(ctx context.Context, f gaspFrame) {
 	case gaspKindPing:
 		_ = ps.writeFrame(ctx, gaspFrame{Kind: gaspKindPong, Nonce: f.Nonce})
 	case gaspKindPong:
-		ps.pingMu.Lock()
-		sentAt, ok := ps.pingSent[f.Nonce]
-		delete(ps.pingSent, f.Nonce)
-		ps.pingMu.Unlock()
-		if ok {
-			ms := time.Since(sentAt).Milliseconds()
-			if ms < 1 {
-				ms = 1
-			}
-			ps.latencyMs.Store(ms)
-		}
+		ps.handlePong(f.Nonce)
 	}
 }
 
