@@ -1296,7 +1296,7 @@ func persistCapsuleFragmentsAndCommitsTx(
 	rtx *store.RepoTx,
 	capObj *memrepo.MemoryCapsule,
 	targetRepo, importBranch string,
-	isForeignImport bool,
+	isForeignImport, ownerSync bool,
 	now int64,
 ) (persistedCapsuleFragStats, error) {
 	localSeqByCommit := make(map[string]int64, len(capObj.Fragments))
@@ -1310,7 +1310,7 @@ func persistCapsuleFragmentsAndCommitsTx(
 		origSeq := f.Seq
 		origHDP := strings.ToLower(strings.TrimSpace(f.HDP))
 		f.Shard = targetRepo
-		f.Tainted = true
+		f.Tainted = !ownerSync
 		if f.Supersedes > 0 {
 			if mapped, ok := localSeqByOriginSeq[f.Supersedes]; ok {
 				f.Supersedes = mapped
@@ -1507,6 +1507,7 @@ type importCapsuleReq struct {
 	targetRepo    string
 	targetBranch  string
 	mergeIntoMain bool
+	ownerSync     bool
 	principal     *policy.Principal
 	mergeStrategy string
 	resolutions   map[string]string
@@ -1563,7 +1564,7 @@ func (s *Service) importDecodedCapsule(ctx context.Context, req importCapsuleReq
 	normStrategy := normalizeCapsuleMergeStrategy(req.mergeStrategy)
 	// Inbound Trojan firewall: scan foreign capsule fragments and inline blobs for prompt-injection
 	// imperatives, Unicode bidi/tag spoofing, role escapes, or fake nektarr1.* footers; auto-quarantine on hit.
-	if isForeignImport && normStrategy != "quarantine" {
+	if isForeignImport && !req.ownerSync && normStrategy != "quarantine" {
 		if capsuleTriggersInboundQuarantine(cap) {
 			normStrategy = "quarantine"
 		}
@@ -1639,7 +1640,7 @@ func (s *Service) importDecodedCapsule(ctx context.Context, req importCapsuleReq
 			return err
 		}
 		var fErr error
-		fragStats, fErr = persistCapsuleFragmentsAndCommitsTx(rtx, cap, targetRepo, importBranch, isForeignImport, now)
+		fragStats, fErr = persistCapsuleFragmentsAndCommitsTx(rtx, cap, targetRepo, importBranch, isForeignImport, req.ownerSync, now)
 		if fErr != nil {
 			return fErr
 		}
@@ -1654,7 +1655,7 @@ func (s *Service) importDecodedCapsule(ctx context.Context, req importCapsuleReq
 					ExpectedHead:          mergePlan.expHead,
 					HasExpectedHead:       true,
 					SkipSyntheticFragment: fragStats.importedFrags > 0,
-					ForceTainted:          isForeignImport,
+					ForceTainted:          isForeignImport && !req.ownerSync,
 				},
 			)
 			if mErr != nil {

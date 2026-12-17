@@ -301,6 +301,12 @@ func (n *Node) handleBboxFastlaneSubmit(w http.ResponseWriter, r *http.Request) 
 	}
 	if n.sseTopics != nil {
 		n.sseTopics.Publish([]string{topic}, envCBOR)
+		n.sseTopics.PublishWakeup(SSEWakeupEvent{
+			Key:    "bbox:" + recipientPubHex,
+			Writer: senderPubHex,
+			Hash:   envCommitHex,
+			HubTS:  now.Unix(),
+		})
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"ok":           true,

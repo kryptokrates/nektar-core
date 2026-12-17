@@ -244,6 +244,7 @@ type Node struct {
 	peerPusher          *peerPushHub
 	relayMgr            *hubRelayManager
 	bboxFastlane        *hubBboxFastlane
+	syncRing            *hubSyncRing
 	notarizer           *hubSponsoredNotarizer
 	httpClient          *http.Client
 	metricsToken        string
@@ -433,7 +434,7 @@ func NewNode(cfg Config) (*Node, error) {
 		topics:           make(map[string]bmodule.TopicManager),
 		prechecks:        make(map[string]oemodule.Prechecker),
 		lookups:          make(map[string]bmodule.LookupService),
-		sseTopics:        newSSETopicHub(),
+		sseTopics:        newSSETopicHub(getenv),
 		dynTopicSeen:     make(map[string]time.Time),
 		restoreTopics:    make(map[string][]string),
 		replayers:        make(map[string]bmodule.Replayer),
@@ -493,6 +494,13 @@ func NewNode(cfg Config) (*Node, error) {
 		pushHTTPS = n.gaspPeers
 	}
 	n.peerPusher = newPeerPushHub(n.modCtx, pushHTTPS, utAddrs, n.httpClient, parsePeerPushWorkers(getenv("OVERLAY_PUSH_WORKERS")))
+	if sr, sErr := openHubSyncRing(filepath.Join(stateBase, "sync"), getenv); sErr != nil {
+		_ = n.Close()
+		return nil, sErr
+	} else {
+		n.syncRing = sr
+	}
+	n.startSyncRingForwarder()
 	n.ready.Store(true)
 
 	if len(n.gaspPeers) > 0 {
@@ -512,6 +520,11 @@ func (n *Node) blobGCLoop() {
 		case <-n.stopCh:
 			return
 		case <-ticker.C:
+			if n.syncRing != nil {
+				pCtx, pCancel := context.WithTimeout(n.modCtx, 10*time.Second)
+				n.syncRing.pruneExpired(pCtx, time.Now())
+				pCancel()
+			}
 			if n.oeStore != nil {
 				gcCtx, cancel := context.WithTimeout(n.modCtx, 30*time.Second)
 				_, _, _ = n.oeStore.TryGC(gcCtx, false, true)
@@ -1434,6 +1447,7 @@ func (n *Node) notifyLocalAdmissions(admittedTopics []string, atomicBytes []byte
 	}
 	if n.sseTopics != nil {
 		n.sseTopics.Publish(admittedTopics, atomicBytes)
+		n.sseTopics.PublishCarrierWakeups(admittedTopics, atomicBytes)
 	}
 	now := time.Now()
 	n.mu.Lock()
@@ -1997,6 +2011,9 @@ func (n *Node) Close() error {
 		close(n.stopCh)
 	})
 	n.wg.Wait()
+	if n.syncRing != nil {
+		_ = n.syncRing.close()
+	}
 	if n.peerPusher != nil {
 		n.peerPusher.Close()
 	}

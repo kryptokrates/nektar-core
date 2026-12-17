@@ -78,6 +78,11 @@ func (n *Node) Handler() http.Handler {
 		mux.Handle("GET /v1/bbox/fastlane/inbox", n.withBRC104Optional(http.HandlerFunc(n.handleBboxFastlaneInbox)))
 		mux.Handle("POST /v1/bbox/fastlane/ack", n.withBRC104Optional(http.HandlerFunc(n.handleBboxFastlaneAck)))
 	}
+	if n.syncRing != nil {
+		mux.Handle("POST /v1/sync/push", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRingPush)))
+		mux.Handle("GET /v1/sync/pull", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRingPull)))
+		mux.Handle("GET /v1/sync/head", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRingHead)))
+	}
 	mux.Handle("POST /v1/notarize/root", n.withBRC104Optional(http.HandlerFunc(n.handleNotarizeRoot)))
 	mux.HandleFunc("GET /v1/notarize/proof/{hubLeaf}", n.handleGetNotarizeProof)
 	mux.HandleFunc("GET /v1/packs", n.handleListPacks)
@@ -344,6 +349,20 @@ func (n *Node) buildHubMetricsPayload() []byte {
 	writeHubPromGauge(&b, "nektar_hub_gasp_lag_seconds", "Seconds elapsed since last clean BRC-88 GASP sync with configured peers.", netLbl, lagSec)
 	writeHubPromCounter(&b, "nektar_hub_gasp_errors_total", "Total failed BRC-88 GASP or Replayer sync rounds.", netLbl, float64(syncErrs))
 	writeHubPromGauge(&b, "nektar_hub_sse_subscribers", "Connected WAN/NAT topic stream SSE subscribers on this Hub.", netLbl, float64(sseSubs))
+	if n.sseTopics != nil {
+		wSent, wDrop := n.sseTopics.WakeupStats()
+		writeHubPromCounter(&b, "nektar_hub_sse_wakeups_sent_total", "Total O(1) scoped SSE wakeup frames sent.", netLbl, float64(wSent))
+		writeHubPromCounter(&b, "nektar_hub_sse_wakeups_dropped_total", "Total scoped SSE wakeup frames dropped for slow consumers.", netLbl, float64(wDrop))
+	}
+	if n.syncRing != nil {
+		sCtx, sCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		srs := n.syncRing.stats(sCtx)
+		sCancel()
+		writeHubPromCounter(&b, "nektar_hub_sync_pushes_total", "Total durable 0-sat encrypted sync frames pushed.", netLbl, float64(srs.Pushes))
+		writeHubPromCounter(&b, "nektar_hub_sync_pulls_total", "Total durable 0-sat encrypted sync pull requests.", netLbl, float64(srs.Pulls))
+		writeHubPromGauge(&b, "nektar_hub_sync_ring_frames", "Stored encrypted delta frames in the Hub sync ring.", netLbl, float64(srs.TotalRows))
+		writeHubPromGauge(&b, "nektar_hub_sync_ring_bytes", "Stored encrypted delta bytes in the Hub sync ring.", netLbl, float64(srs.TotalBytes))
+	}
 	ps := n.PeerPushStats()
 	writeHubPromCounter(&b, "nektar_hub_push_sent_total", "Total admitted carriers pushed asynchronously to sibling Hubs.", netLbl, float64(ps.Sent))
 	writeHubPromCounter(&b, "nektar_hub_push_errors_total", "Total failed sibling Hub push deliveries (repaired by GASP).", netLbl, float64(ps.Errors))
@@ -1041,6 +1060,9 @@ func (n *Node) handleManifestJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	if n.sseTopics != nil && metanet != nil {
 		metanet["events"] = bareOrigin + "/v1/events/topics"
+	}
+	if n.syncRing != nil && metanet != nil {
+		metanet["sync"] = bareOrigin + "/v1/sync"
 	}
 	writeJSONWithETag(w, r, doc)
 }
