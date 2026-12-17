@@ -49,7 +49,7 @@ type HostAdapter interface {
 	// HasCommit returns true if shard already contains commitHash in its local Git-DAG history
 	// (preventing stale waking peers from triggering redundant reverse capsule exports).
 	HasCommit(shard, commitHash string) bool
-	ExportShardDelta(ctx context.Context, shard, sinceCommit string) (bstack.SyncDeltaEnvelope, bool, error)
+	ExportShardDelta(ctx context.Context, shard, sinceCommit string) ([]bstack.SyncDeltaEnvelope, bool, error)
 	ExportPolicy(ctx context.Context) (bstack.SyncDeltaEnvelope, bool, error)
 	ApplyIncomingEnvelope(ctx context.Context, senderPub, frameHash string, env bstack.SyncDeltaEnvelope) error
 	OnPeerAuthenticated(peer AuthenticatedPeer, path string)
@@ -282,11 +282,19 @@ func (m *Mesh) NotifyLocalChange(ctx context.Context) {
 	}
 }
 
-// BroadcastEnvelope seals env once and delivers it directly over QUIC GASP to all connected
-// non-revoked peers. Returns delivered peer pubkeys and whether EVERY non-revoked remote
-// peer in the group roster acknowledged delivery (meaning 0 Hub bytes are needed!).
+// BroadcastEnvelope seals a single envelope and delivers it directly over QUIC GASP to all connected
+// non-revoked peers.
 func (m *Mesh) BroadcastEnvelope(ctx context.Context, env bstack.SyncDeltaEnvelope) (delivered []string, allActivePeersReached bool, err error) {
-	if m == nil {
+	return m.BroadcastEnvelopes(ctx, []bstack.SyncDeltaEnvelope{env})
+}
+
+// BroadcastEnvelopes seals 1..N envelopes (a single control/small-delta frame or a multi-chunk
+// shard transfer) and delivers them directly over QUIC GASP to all connected non-revoked peers.
+// Single small envelopes travel on the fast control stream; multi-chunk or >256 KiB transfers
+// stream sequentially over one dedicated QUIC uni-stream with zero head-of-line blocking and
+// constant <1 MiB memory overhead.
+func (m *Mesh) BroadcastEnvelopes(ctx context.Context, envs []bstack.SyncDeltaEnvelope) (delivered []string, allActivePeersReached bool, err error) {
+	if m == nil || len(envs) == 0 {
 		return nil, false, nil
 	}
 	cfg := m.host.GroupConfig()
@@ -294,12 +302,16 @@ func (m *Mesh) BroadcastEnvelope(ctx context.Context, env bstack.SyncDeltaEnvelo
 		return nil, false, nil
 	}
 	localPub := strings.ToLower(strings.TrimSpace(m.host.LocalPubHex()))
-	ensureSyncedEnvelopeSender(&env, localPub)
-	wire, err := cfg.SealSyncEnvelope(env)
-	if err != nil {
-		return nil, false, err
+	sealed := make([]sealedGASPChunk, 0, len(envs))
+	for _, env := range envs {
+		ensureSyncedEnvelopeSender(&env, localPub)
+		wire, sErr := cfg.SealSyncEnvelope(env)
+		if sErr != nil {
+			return nil, false, sErr
+		}
+		fh := bstack.ComputeSyncFrameHash(cfg.GroupTag, localPub, wire)
+		sealed = append(sealed, sealedGASPChunk{frameHash: fh, wire: wire})
 	}
-	fh := bstack.ComputeSyncFrameHash(cfg.GroupTag, localPub, wire)
 
 	sessions := m.snapshotSessions()
 	if len(sessions) == 0 {
@@ -315,7 +327,7 @@ func (m *Mesh) BroadcastEnvelope(ctx context.Context, env bstack.SyncDeltaEnvelo
 			continue
 		}
 		wg.Go(func() {
-			if aErr := ps.sendEnvelopeAndWaitAck(ctx, fh, wire); aErr == nil {
+			if aErr := ps.sendChunksAndWaitAck(ctx, sealed); aErr == nil {
 				mu.Lock()
 				delivered = append(delivered, ps.peer.PubHex)
 				delivKeys[peerSessionKey(ps.peer.DeviceID, ps.peer.PubHex)] = true

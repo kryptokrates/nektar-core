@@ -181,37 +181,6 @@ func parentsToCBOR(parents []ParentRef) []cbor.Value {
 
 var parentRefKnownKeys = core.KnownKeyRange(1, 4)
 
-func decodeParentsCBOR(arr []cbor.Value) ([]ParentRef, error) {
-	if len(arr) == 0 {
-		return nil, nil
-	}
-	out := make([]ParentRef, len(arr))
-	for i, item := range arr {
-		m, extra, err := core.SplitCBORMap(item, parentRefKnownKeys)
-		if err != nil {
-			return nil, fmt.Errorf("memrepo: parent[%d]: %w", i, err)
-		}
-		var p ParentRef
-		p.Extra = extra
-		if p.CommitHash, err = core.CBORText(m, 1); err != nil {
-			return nil, err
-		}
-		if p.AnchorTxID, err = core.CBORText(m, 2); err != nil {
-			return nil, err
-		}
-		vout, err := core.CBORUint(m, 3)
-		if err != nil {
-			return nil, err
-		}
-		p.AnchorVout = uint32(vout)
-		if p.RepoGenesis, err = core.CBORText(m, 4); err != nil {
-			return nil, err
-		}
-		out[i] = p
-	}
-	return out, nil
-}
-
 func commitSignableCBOR(c CommitObject) cbor.Map {
 	m := cbor.Map{
 		{Key: uint64(1), Val: int64(c.Version)},

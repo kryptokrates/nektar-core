@@ -173,7 +173,7 @@ func TestHubSyncRingDurablePushPullWakeupAndRestart(t *testing.T) {
 	}
 	defer func() { _ = ring.close() }()
 	for i := 1; i <= 5; i++ {
-		if _, err := ring.push(ctx, groupTag, devAPub, "", []byte(fmt.Sprintf("frame-%d", i)), time.Now()); err != nil {
+		if _, err := ring.push(ctx, groupTag, devAPub, "", "", []byte(fmt.Sprintf("frame-%d", i)), time.Now()); err != nil {
 			t.Fatalf("quota push %d: %v", i, err)
 		}
 	}
@@ -265,5 +265,154 @@ func TestHubSyncRingCrossHubForwardingAndWakeup(t *testing.T) {
 	_ = json.NewDecoder(pResp.Body).Decode(&pullRes)
 	if len(pullRes.Frames) != 1 || pullRes.Frames[0].WriterPub != devAPub {
 		t.Fatalf("expected replicated frame on hubB, got %+v", pullRes)
+	}
+}
+
+func TestSyncRingTransferSinglePaymentTicketAndAtomicEviction(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	envMap := map[string]string{
+		"NEKTAR_SYNC_RING_PRICE_SATS":         "2",
+		"NEKTAR_SYNC_RING_FREE_DAILY_PER_PUB": "0",
+	}
+	node, err := NewNode(Config{
+		Network: "memory",
+		DataDir: t.TempDir(),
+		Getenv:  func(k string) string { return envMap[k] },
+	})
+	if err != nil {
+		t.Fatalf("NewNode: %v", err)
+	}
+	defer func() { _ = node.Close() }()
+
+	var rejectPayments bool
+	var paymentCalls int
+	var lastPaidSats uint64
+	node.SetSyncRingPaymentVerifier(func(_ context.Context, _ string, requiredSats uint64, payHdr string, consumePrefix func(string) (uint64, bool)) error {
+		if rejectPayments {
+			return fmt.Errorf("test: payment rejected after budget")
+		}
+		var p struct {
+			DerivationPrefix string `json:"derivationPrefix"`
+		}
+		if err := json.Unmarshal([]byte(payHdr), &p); err != nil {
+			return err
+		}
+		sats, ok := consumePrefix(p.DerivationPrefix)
+		if !ok || sats != requiredSats {
+			return fmt.Errorf("prefix mismatch: ok=%v sats=%d want=%d", ok, sats, requiredSats)
+		}
+		paymentCalls++
+		lastPaidSats = requiredSats
+		return nil
+	})
+	ts := httptest.NewServer(node.Handler())
+	defer ts.Close()
+
+	devW, _ := newTestProtoWallet(t)
+	af := authhttp.New(devW, authhttp.WithHttpClient(ts.Client()))
+	groupTag := strings.Repeat("ef", 32)
+	transferID := strings.Repeat("ab", 16)
+
+	// 1. Request a transfer lease for 18 chunks (~2.5 MiB -> ceil 3 MiB * 2 = 6 sats):
+	//    authhttp automatically completes the single BRC-105 402 handshake and gets back one ticket!
+	trBody, _ := json.Marshal(SyncTransferRequest{
+		GroupTag:   groupTag,
+		TransferID: transferID,
+		ChunkCount: 18,
+		TotalBytes: (2 << 20) + (500 << 10),
+	})
+	rOK, err := af.Fetch(ctx, ts.URL+"/v1/sync/transfer", &authhttp.SimplifiedFetchRequestOptions{
+		Method:  http.MethodPost,
+		Headers: map[string]string{"Content-Type": "application/json"},
+		Body:    trBody,
+	})
+	if err != nil {
+		t.Fatalf("transfer lease: %v", err)
+	}
+	var trResp SyncTransferResponse
+	_ = json.NewDecoder(rOK.Body).Decode(&trResp)
+	_ = rOK.Body.Close()
+	if rOK.StatusCode != http.StatusCreated || trResp.TransferTicket == "" || !trResp.Paid || trResp.SatoshisPaid != 6 {
+		t.Fatalf("expected 201 paid ticket (6 sats), got status=%d resp=%+v", rOK.StatusCode, trResp)
+	}
+
+	// 2. Push all 18 chunks + 1 duplicate retry -> ZERO extra 402s and ZERO PoW stalls!
+	rejectPayments = true // any unexpected per-chunk 402 immediately fails the test!
+	for i := range 18 {
+		ct := []byte(fmt.Sprintf("chunk-payload-%02d", i))
+		pBody, _ := json.Marshal(SyncRingPushRequest{
+			GroupTag:       groupTag,
+			TransferID:     transferID,
+			TransferTicket: trResp.TransferTicket,
+			SuppressWakeup: i < 17,
+			CiphertextB64:  base64.StdEncoding.EncodeToString(ct),
+		})
+		resp, pErr := af.Fetch(ctx, ts.URL+"/v1/sync/push", &authhttp.SimplifiedFetchRequestOptions{
+			Method:  http.MethodPost,
+			Headers: map[string]string{"Content-Type": "application/json"},
+			Body:    pBody,
+		})
+		if pErr != nil {
+			t.Fatalf("chunk %d push: %v", i, pErr)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("chunk %d expected 201, got %d", i, resp.StatusCode)
+		}
+		// Retry chunk 0 once mid-transfer: duplicate MUST NOT consume remaining ticket budget!
+		if i == 0 {
+			dupResp, dErr := af.Fetch(ctx, ts.URL+"/v1/sync/push", &authhttp.SimplifiedFetchRequestOptions{
+				Method:  http.MethodPost,
+				Headers: map[string]string{"Content-Type": "application/json"},
+				Body:    pBody,
+			})
+			if dErr != nil {
+				t.Fatalf("chunk 0 duplicate: %v", dErr)
+			}
+			_ = dupResp.Body.Close()
+			if dupResp.StatusCode != http.StatusOK {
+				t.Fatalf("chunk 0 dup expected 200, got %d", dupResp.StatusCode)
+			}
+		}
+	}
+	if paymentCalls != 1 || lastPaidSats != 6 {
+		t.Fatalf("expected exactly 1 BRC-105 payment (6 sats) for 18-chunk transfer, got calls=%d sats=%d", paymentCalls, lastPaidSats)
+	}
+
+	// 3. Attempting a 19th chunk with the now-exhausted ticket MUST trigger 402 (rejected by rejectPayments=true -> 400)!
+	extraBody, _ := json.Marshal(SyncRingPushRequest{
+		GroupTag:       groupTag,
+		TransferID:     transferID,
+		TransferTicket: trResp.TransferTicket,
+		CiphertextB64:  base64.StdEncoding.EncodeToString([]byte("chunk-19-over-budget")),
+	})
+	rExtra, err := af.Fetch(ctx, ts.URL+"/v1/sync/push", &authhttp.SimplifiedFetchRequestOptions{
+		Method:  http.MethodPost,
+		Headers: map[string]string{"Content-Type": "application/json"},
+		Body:    extraBody,
+	})
+	if err != nil {
+		t.Fatalf("chunk 19 push: %v", err)
+	}
+	_ = rExtra.Body.Close()
+	if rExtra.StatusCode != http.StatusPaymentRequired && rExtra.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected exhausted ticket to require payment (402/400), got %d", rExtra.StatusCode)
+	}
+
+	// 5. Atomic whole-transfer eviction: lower maxBytesPerGrp so a newer transfer triggers quota eviction
+	//    and verify ALL 18 chunks of transferID are evicted together (zero orphan chunks left!).
+	node.syncRing.maxBytesPerGrp = 100
+	newTID := strings.Repeat("12", 16)
+	if _, err := node.syncRing.push(ctx, groupTag, "02"+strings.Repeat("aa", 32), "", newTID, make([]byte, 80), time.Now()); err != nil {
+		t.Fatalf("push newer transfer: %v", err)
+	}
+	pullRes, err := node.syncRing.pull(ctx, groupTag, 0, 64, time.Now())
+	if err != nil {
+		t.Fatalf("pull after eviction: %v", err)
+	}
+	if len(pullRes.Frames) != 1 {
+		t.Fatalf("expected atomic eviction of all 18 old transfer chunks leaving only 1 new frame, got %d", len(pullRes.Frames))
 	}
 }

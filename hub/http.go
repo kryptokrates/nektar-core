@@ -23,6 +23,7 @@ import (
 	"github.com/lightwebinc/bstore/auth104"
 	"github.com/lightwebinc/bweb/siterec"
 
+	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/buildinfo"
 	"github.com/kryptokrates/nektar-core/core"
 	policy "github.com/kryptokrates/nektar-core/guard"
@@ -79,6 +80,7 @@ func (n *Node) Handler() http.Handler {
 		mux.Handle("POST /v1/bbox/fastlane/ack", n.withBRC104Optional(http.HandlerFunc(n.handleBboxFastlaneAck)))
 	}
 	if n.syncRing != nil {
+		mux.Handle("POST /v1/sync/transfer", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRingTransfer)))
 		mux.Handle("POST /v1/sync/push", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRingPush)))
 		mux.Handle("GET /v1/sync/pull", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRingPull)))
 		mux.Handle("GET /v1/sync/head", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRingHead)))
@@ -1090,6 +1092,8 @@ func (n *Node) handleManifestJSON(w http.ResponseWriter, r *http.Request) {
 		metanet["sync"] = bareOrigin + "/v1/sync"
 		syncP2P := map[string]any{
 			"rendezvousUrl":    bareOrigin + "/v1/sync/rendezvous",
+			"transferUrl":      bareOrigin + "/v1/sync/transfer",
+			"maxTransferBytes": bstack.MaxSyncPayloadBytes,
 			"mailboxPriceSats": n.syncRing.priceSats,
 			"freeDailyFrames":  n.syncRing.freeDailyPerPub,
 		}

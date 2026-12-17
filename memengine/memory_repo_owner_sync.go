@@ -14,11 +14,11 @@ import (
 	"github.com/kryptokrates/nektar-core/memrepo"
 )
 
-// ExportOwnerSyncCapsule packages a full or incremental (`sinceCommit..head`) personal sync capsule
+// ExportOwnerSyncCapsule packages a full or incremental (`sinceCommit..head`) personal sync archive (.zip)
 // containing ALL owner tiers (including Tier-0, Tier-25, and Tier-80 secrets) strictly in memory
-// for immediate E2E `borg-epoch-v1` encryption between paired devices owned by the same user.
+// for immediate E2E `NKSY` chunked encryption between paired devices owned by the same user.
 // Returns the export summary, per-HDP CLKA domain map (for exact Tier+Domain re-sealing on the peer),
-// and the serialized `.nkt` capsule bytes.
+// and the serialized Open Memory Archive (.zip) bytes.
 func (s *Service) ExportOwnerSyncCapsule(
 	ctx context.Context,
 	repo, branch, sinceCommit string,

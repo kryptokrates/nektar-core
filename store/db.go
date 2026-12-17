@@ -155,6 +155,14 @@ func (d *DB) CheckOpen() error {
 	return nil
 }
 
+// FilePath returns the SQLite database file path (or ":memory:" for in-memory databases).
+func (d *DB) FilePath() string {
+	if d == nil {
+		return ""
+	}
+	return d.path
+}
+
 // Open initializes (or opens in-memory if path == ":memory:") the Nektar SQLite store
 // with a single serialized WAL writer connection plus a 4-connection read-only WAL reader pool.
 func Open(path string) (*DB, error) {

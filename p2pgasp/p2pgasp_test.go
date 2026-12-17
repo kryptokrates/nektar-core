@@ -45,6 +45,7 @@ type fakeGASPHost struct {
 	policyRules []string
 	applied     map[string]bstack.SyncDeltaEnvelope
 	authedPeers []string
+	asm         *bstack.SyncChunkAssembler
 
 	onPublishCard func(ctx context.Context, targetPub string, sealed []byte) error
 	onFetchCards  func(ctx context.Context) ([]SignalingCardEnvelope, error)
@@ -61,6 +62,7 @@ func newFakeGASPHost(cfg *bstack.SyncGroupConfig, pubHex string, w sdkwallet.Int
 		commits:  make(map[string]map[string]bool),
 		payloads: make(map[string][]byte),
 		applied:  make(map[string]bstack.SyncDeltaEnvelope),
+		asm:      bstack.NewSyncChunkAssembler(""),
 	}
 }
 
@@ -106,25 +108,32 @@ func (f *fakeGASPHost) LocalDigest(context.Context) (DigestState, error) {
 	}, nil
 }
 
-func (f *fakeGASPHost) ExportShardDelta(_ context.Context, shard, sinceCommit string) (bstack.SyncDeltaEnvelope, bool, error) {
+func (f *fakeGASPHost) ExportShardDelta(_ context.Context, shard, sinceCommit string) ([]bstack.SyncDeltaEnvelope, bool, error) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	head := f.shards[shard]
 	if head == "" || head == sinceCommit {
-		return bstack.SyncDeltaEnvelope{}, false, nil
+		return nil, false, nil
 	}
-	return bstack.SyncDeltaEnvelope{
-		Kind:       "shard_delta",
-		WriterPub:  f.pubHex,
-		DeviceID:   f.cfg.LocalDeviceID,
+	payload := f.payloads[shard]
+	if len(payload) == 0 {
+		payload = []byte("empty-test-shard")
+	}
+	chunks, _, _, err := bstack.EncodeSyncShardChunks(bstack.SyncDeltaEnvelope{
+		Kind:        "shard_delta",
+		WriterPub:   f.pubHex,
+		DeviceID:    f.cfg.LocalDeviceID,
 		DeviceLabel: f.cfg.LocalLabel,
-		Shard:      shard,
-		Branch:     "main",
-		BaseCommit: sinceCommit,
-		HeadCommit: head,
-		CapsuleB64: base64.StdEncoding.EncodeToString(f.payloads[shard]),
-		SentAt:     time.Now().Unix(),
-	}, true, nil
+		Shard:       shard,
+		Branch:      "main",
+		BaseCommit:  sinceCommit,
+		HeadCommit:  head,
+		SentAt:      time.Now().Unix(),
+	}, nil, payload)
+	if err != nil {
+		return nil, false, err
+	}
+	return chunks, true, nil
 }
 
 func (f *fakeGASPHost) ExportPolicy(context.Context) (bstack.SyncDeltaEnvelope, bool, error) {
@@ -156,9 +165,12 @@ func (f *fakeGASPHost) ApplyIncomingEnvelope(_ context.Context, senderPub, frame
 		if f.commits[env.Shard] != nil && f.commits[env.Shard][env.HeadCommit] {
 			return nil
 		}
-		raw, err := base64.StdEncoding.DecodeString(env.CapsuleB64)
+		_, raw, complete, err := f.asm.Accept(env)
 		if err != nil {
 			return err
+		}
+		if !complete {
+			return nil
 		}
 		f.shards[env.Shard] = env.HeadCommit
 		f.payloads[env.Shard] = raw
@@ -759,15 +771,17 @@ func TestBulkStreamDoesNotBlockSmallLiveEdit(t *testing.T) {
 	hostB.onBeforeApply = func(env bstack.SyncDeltaEnvelope) {
 		switch env.Shard {
 		case "huge-history":
-			select {
-			case bulkStarted <- struct{}{}:
-			default:
+			if env.TotalChunks <= 1 || env.ChunkIndex == env.TotalChunks-1 {
+				select {
+				case bulkStarted <- struct{}{}:
+				default:
+				}
+				// Simulate a slow multi-megabyte historical SQLite import!
+				time.Sleep(600 * time.Millisecond)
+				tsMu.Lock()
+				bulkDoneAt = time.Now()
+				tsMu.Unlock()
 			}
-			// Simulate a slow multi-megabyte historical SQLite import!
-			time.Sleep(600 * time.Millisecond)
-			tsMu.Lock()
-			bulkDoneAt = time.Now()
-			tsMu.Unlock()
 		case "live-edit":
 			tsMu.Lock()
 			fastDoneAt = time.Now()
@@ -795,15 +809,20 @@ func TestBulkStreamDoesNotBlockSmallLiveEdit(t *testing.T) {
 		t.Fatalf("DialDirect: %v", err)
 	}
 
-	// Send a >256 KiB bulk capsule concurrently with a 2 KiB live edit!
-	bulkPayload := bytes.Repeat([]byte("H"), 400<<10) // 400 KiB raw -> >530 KiB base64 JSON (> bulkStreamThreshold)
+	// Stream a 1.2 MiB multi-chunk transfer (8 x 160 KiB chunks on ONE QUIC uni-stream)
+	// concurrently with a 2 KiB single-chunk live edit on the fast control stream!
+	bulkPayload := bytes.Repeat([]byte("H"), 1200<<10)
+	bulkChunks, _, _, err := bstack.EncodeSyncShardChunks(bstack.SyncDeltaEnvelope{
+		Kind: "shard_delta", WriterPub: pubA, DeviceID: grpA.LocalDeviceID,
+		Shard: "huge-history", Branch: "main", HeadCommit: "bulk-1",
+		SentAt: time.Now().Unix(),
+	}, nil, bulkPayload)
+	if err != nil || len(bulkChunks) < 7 {
+		t.Fatalf("EncodeSyncShardChunks bulk: err=%v count=%d", err, len(bulkChunks))
+	}
 	bulkErrCh := make(chan error, 1)
 	go func() {
-		_, allOK, bErr := meshA.BroadcastEnvelope(ctx, bstack.SyncDeltaEnvelope{
-			Kind: "shard_delta", WriterPub: pubA, DeviceID: grpA.LocalDeviceID,
-			Shard: "huge-history", Branch: "main", HeadCommit: "bulk-1",
-			CapsuleB64: base64.StdEncoding.EncodeToString(bulkPayload), SentAt: time.Now().Unix(),
-		})
+		_, allOK, bErr := meshA.BroadcastEnvelopes(ctx, bulkChunks)
 		if bErr == nil && !allOK {
 			bErr = fmt.Errorf("bulk not acknowledged by all peers")
 		}
@@ -816,12 +835,16 @@ func TestBulkStreamDoesNotBlockSmallLiveEdit(t *testing.T) {
 		t.Fatal("timed out waiting for bulk stream to enter ApplyIncomingEnvelope")
 	}
 
-	fastStart := time.Now()
-	_, fastAllOK, fastErr := meshA.BroadcastEnvelope(ctx, bstack.SyncDeltaEnvelope{
+	fastChunks, _, _, err := bstack.EncodeSyncShardChunks(bstack.SyncDeltaEnvelope{
 		Kind: "shard_delta", WriterPub: pubA, DeviceID: grpA.LocalDeviceID,
 		Shard: "live-edit", Branch: "main", HeadCommit: "live-1",
-		CapsuleB64: base64.StdEncoding.EncodeToString([]byte("tiny-2kb-live-edit")), SentAt: time.Now().Unix(),
-	})
+		SentAt: time.Now().Unix(),
+	}, nil, []byte("tiny-2kb-live-edit"))
+	if err != nil || len(fastChunks) != 1 {
+		t.Fatalf("EncodeSyncShardChunks fast: err=%v count=%d", err, len(fastChunks))
+	}
+	fastStart := time.Now()
+	_, fastAllOK, fastErr := meshA.BroadcastEnvelopes(ctx, fastChunks)
 	fastElapsed := time.Since(fastStart)
 	if fastErr != nil || !fastAllOK {
 		t.Fatalf("fast live edit failed: err=%v allOK=%v", fastErr, fastAllOK)

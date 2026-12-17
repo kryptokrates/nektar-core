@@ -25,6 +25,7 @@ const (
 	gaspMaxMissedPings    = 2
 	gaspBroadcastAckWait  = 4 * time.Second
 	gaspBulkAckWait       = 15 * time.Second
+	gaspMaxBulkAckWait    = 90 * time.Second
 
 	gaspKindDigest   = "digest"
 	gaspKindWant     = "want"
@@ -224,21 +225,23 @@ func (ps *peerSession) writeFrame(ctx context.Context, f gaspFrame) error {
 	return nil
 }
 
-func (ps *peerSession) writeBulkEnvelope(ctx context.Context, frameHash string, wire []byte) error {
-	if ps.qconn == nil {
-		return ps.writeFrame(ctx, gaspFrame{Kind: gaspKindEnvelope, FrameHash: frameHash, Wire: wire})
-	}
-	f := gaspFrame{V: 1, Kind: gaspKindEnvelope, FrameHash: frameHash, Wire: wire}
-	raw, err := json.Marshal(f)
-	if err != nil {
-		return err
-	}
-	if len(raw) == 0 || len(raw) > maxGASPFrameBytes {
-		return fmt.Errorf("p2pgasp: bulk frame size %d out of bounds", len(raw))
-	}
-	var hdr [4]byte
-	binary.BigEndian.PutUint32(hdr[:], uint32(len(raw))) //nolint:gosec // bounded by maxGASPFrameBytes
+type sealedGASPChunk struct {
+	frameHash string
+	wire      []byte
+}
 
+func (ps *peerSession) writeBulkChunkStream(ctx context.Context, chunks []sealedGASPChunk) error {
+	if len(chunks) == 0 {
+		return nil
+	}
+	if ps.qconn == nil {
+		for _, c := range chunks {
+			if err := ps.writeFrame(ctx, gaspFrame{Kind: gaspKindEnvelope, FrameHash: c.frameHash, Wire: c.wire}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	openCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	uni, err := ps.qconn.OpenUniStreamSync(openCtx)
 	cancel()
@@ -248,21 +251,36 @@ func (ps *peerSession) writeBulkEnvelope(ctx context.Context, frameHash string, 
 	if dl, ok := ctx.Deadline(); ok {
 		_ = uni.SetWriteDeadline(dl)
 	}
-	if _, err := uni.Write(hdr[:]); err != nil {
-		_ = uni.Close()
-		return err
-	}
-	if _, err := uni.Write(raw); err != nil {
-		_ = uni.Close()
-		return err
+	var totalBytes uint64
+	var hdr [4]byte
+	for _, c := range chunks {
+		f := gaspFrame{V: 1, Kind: gaspKindEnvelope, FrameHash: c.frameHash, Wire: c.wire}
+		raw, mErr := json.Marshal(f)
+		if mErr != nil {
+			_ = uni.Close()
+			return mErr
+		}
+		if len(raw) == 0 || len(raw) > maxGASPFrameBytes {
+			_ = uni.Close()
+			return fmt.Errorf("p2pgasp: bulk frame size %d out of bounds", len(raw))
+		}
+		binary.BigEndian.PutUint32(hdr[:], uint32(len(raw))) //nolint:gosec // bounded by maxGASPFrameBytes
+		if _, wErr := uni.Write(hdr[:]); wErr != nil {
+			_ = uni.Close()
+			return wErr
+		}
+		if _, wErr := uni.Write(raw); wErr != nil {
+			_ = uni.Close()
+			return wErr
+		}
+		totalBytes += uint64(4 + len(raw))
 	}
 	if err := uni.Close(); err != nil {
 		return err
 	}
-	n := uint64(4 + len(raw))
-	ps.bytesSent.Add(n)
+	ps.bytesSent.Add(totalBytes)
 	ps.bulkSent.Add(1)
-	ps.mesh.directBytesSent.Add(n)
+	ps.mesh.directBytesSent.Add(totalBytes)
 	return nil
 }
 
@@ -292,37 +310,44 @@ func (ps *peerSession) sendPing(ctx context.Context) {
 	}
 }
 
-func (ps *peerSession) sendEnvelopeAndWaitAck(ctx context.Context, frameHash string, wire []byte) error {
+func (ps *peerSession) sendChunksAndWaitAck(ctx context.Context, chunks []sealedGASPChunk) error {
+	if len(chunks) == 0 {
+		return nil
+	}
+	ackKey := chunks[len(chunks)-1].frameHash
 	ch := make(chan error, 1)
 	ps.ackMu.Lock()
-	ps.ackChs[frameHash] = ch
+	ps.ackChs[ackKey] = ch
 	ps.ackMu.Unlock()
 	defer func() {
 		ps.ackMu.Lock()
-		delete(ps.ackChs, frameHash)
+		delete(ps.ackChs, ackKey)
 		ps.ackMu.Unlock()
 	}()
 
-	isBulk := len(wire) > bulkStreamThreshold
+	isBulk := len(chunks) > 1 || len(chunks[0].wire) > bulkStreamThreshold
 	var err error
 	if isBulk {
-		err = ps.writeBulkEnvelope(ctx, frameHash, wire)
+		err = ps.writeBulkChunkStream(ctx, chunks)
 	} else {
 		err = ps.writeFrame(ctx, gaspFrame{
 			Kind:      gaspKindEnvelope,
-			FrameHash: frameHash,
-			Wire:      wire,
+			FrameHash: chunks[0].frameHash,
+			Wire:      chunks[0].wire,
 		})
 	}
 	if err != nil {
 		return err
 	}
-	ps.envSent.Add(1)
-	ps.mesh.directEnvelopesSent.Add(1)
+	ps.envSent.Add(uint64(len(chunks)))
+	ps.mesh.directEnvelopesSent.Add(uint64(len(chunks)))
 
 	ackWait := gaspBroadcastAckWait
 	if isBulk {
-		ackWait = gaspBulkAckWait
+		ackWait = max(gaspBulkAckWait, time.Duration(len(chunks))*250*time.Millisecond)
+		if ackWait > gaspMaxBulkAckWait {
+			ackWait = gaspMaxBulkAckWait
+		}
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, ackWait)
 	defer cancel()
@@ -427,31 +452,37 @@ func (ps *peerSession) acceptBulkUniStreamsLoop(ctx context.Context) {
 
 func (ps *peerSession) readBulkUniStream(ctx context.Context, uni *quic.ReceiveStream) {
 	var hdr [4]byte
-	if _, err := io.ReadFull(uni, hdr[:]); err != nil {
-		return
-	}
-	n := binary.BigEndian.Uint32(hdr[:])
-	if n == 0 || n > maxGASPFrameBytes {
-		return
-	}
-	buf := make([]byte, n)
-	if _, err := io.ReadFull(uni, buf); err != nil {
-		return
-	}
-	recBytes := uint64(4 + n)
-	ps.bytesRecv.Add(recBytes)
-	ps.bulkRecv.Add(1)
-	ps.mesh.directBytesRecv.Add(recBytes)
-	ps.lastSeen.Store(time.Now().Unix())
-	ps.missedPings.Store(0)
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		if _, err := io.ReadFull(uni, hdr[:]); err != nil {
+			return
+		}
+		n := binary.BigEndian.Uint32(hdr[:])
+		if n == 0 || n > maxGASPFrameBytes {
+			return
+		}
+		buf := make([]byte, n)
+		if _, err := io.ReadFull(uni, buf); err != nil {
+			return
+		}
+		recBytes := uint64(4 + n)
+		ps.bytesRecv.Add(recBytes)
+		ps.bulkRecv.Add(1)
+		ps.mesh.directBytesRecv.Add(recBytes)
+		ps.lastSeen.Store(time.Now().Unix())
+		ps.missedPings.Store(0)
 
-	var frame gaspFrame
-	if json.Unmarshal(buf, &frame) != nil || frame.Kind != gaspKindEnvelope {
-		return
-	}
-	select {
-	case ps.bulkInCh <- frame:
-	case <-ctx.Done():
+		var frame gaspFrame
+		if json.Unmarshal(buf, &frame) != nil || frame.Kind != gaspKindEnvelope {
+			return
+		}
+		select {
+		case ps.bulkInCh <- frame:
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 
@@ -599,24 +630,34 @@ func (ps *peerSession) handleWant(ctx context.Context, wants []gaspShardWant, wa
 	}
 	localPub := strings.ToLower(strings.TrimSpace(ps.mesh.host.LocalPubHex()))
 	for _, w := range wants {
-		env, ok, err := ps.mesh.host.ExportShardDelta(ctx, w.Shard, w.SinceCommit)
-		if err != nil || !ok {
+		envs, ok, err := ps.mesh.host.ExportShardDelta(ctx, w.Shard, w.SinceCommit)
+		if err != nil || !ok || len(envs) == 0 {
 			continue
 		}
-		wire, err := cfg.SealSyncEnvelope(env)
-		if err != nil {
+		sealed := make([]sealedGASPChunk, 0, len(envs))
+		sealOK := true
+		for _, env := range envs {
+			ensureSyncedEnvelopeSender(&env, localPub)
+			wire, sErr := cfg.SealSyncEnvelope(env)
+			if sErr != nil {
+				sealOK = false
+				break
+			}
+			fh := bstack.ComputeSyncFrameHash(cfg.GroupTag, localPub, wire)
+			sealed = append(sealed, sealedGASPChunk{frameHash: fh, wire: wire})
+		}
+		if !sealOK || len(sealed) == 0 {
 			continue
 		}
-		fh := bstack.ComputeSyncFrameHash(cfg.GroupTag, localPub, wire)
-		if len(wire) > bulkStreamThreshold {
-			go func(frameHash string, payload []byte) {
-				if wErr := ps.writeBulkEnvelope(ctx, frameHash, payload); wErr == nil {
-					ps.envSent.Add(1)
-					ps.mesh.directEnvelopesSent.Add(1)
+		if len(sealed) > 1 || len(sealed[0].wire) > bulkStreamThreshold {
+			go func(chunks []sealedGASPChunk) {
+				if wErr := ps.writeBulkChunkStream(ctx, chunks); wErr == nil {
+					ps.envSent.Add(uint64(len(chunks)))
+					ps.mesh.directEnvelopesSent.Add(uint64(len(chunks)))
 				}
-			}(fh, wire)
+			}(sealed)
 		} else {
-			_ = ps.writeFrame(ctx, gaspFrame{Kind: gaspKindEnvelope, FrameHash: fh, Wire: wire})
+			_ = ps.writeFrame(ctx, gaspFrame{Kind: gaspKindEnvelope, FrameHash: sealed[0].frameHash, Wire: sealed[0].wire})
 			ps.envSent.Add(1)
 			ps.mesh.directEnvelopesSent.Add(1)
 		}
@@ -655,7 +696,10 @@ func (ps *peerSession) handleEnvelope(ctx context.Context, frameHash string, wir
 		_ = ps.writeFrame(ctx, gaspFrame{Kind: gaspKindAck, FrameHash: frameHash, OK: false, Err: err.Error()})
 		return
 	}
-	_ = ps.writeFrame(ctx, gaspFrame{Kind: gaspKindAck, FrameHash: frameHash, OK: true})
+	// For multi-chunk transfers, emit one final ACK on the last chunk so sender does not stall on N ACKs.
+	if env.TotalChunks <= 1 || env.ChunkIndex == env.TotalChunks-1 {
+		_ = ps.writeFrame(ctx, gaspFrame{Kind: gaspKindAck, FrameHash: frameHash, OK: true})
+	}
 }
 
 func (ps *peerSession) handleAck(frameHash string, ok bool, errStr string) {

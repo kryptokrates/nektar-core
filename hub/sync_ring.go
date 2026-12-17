@@ -34,18 +34,21 @@ import (
 )
 
 const (
-	defaultSyncMaxFrameBytes      = 256 << 10 // 256 KiB max encrypted delta frame (>180 KiB raw overflows to CHIRP)
-	defaultSyncMaxDeltasPerGroup  = 512
-	defaultSyncMaxBytesPerGroup   = 16 << 20 // 16 MiB free rolling quota per sync group
+	defaultSyncMaxFrameBytes      = 256 << 10 // 256 KiB max encrypted chunk frame (160 KiB raw chunk -> ~219 KiB b64)
+	defaultSyncMaxDeltasPerGroup  = 2048
+	defaultSyncMaxBytesPerGroup   = 64 << 20 // 64 MiB rolling quota per sync group
 	defaultSyncTTLDays            = 30
 	defaultSyncPullLimit          = 64
 	maxSyncPullLimit              = 256
 	syncBurstPoWBits              = 14
-	syncPeerForwardQueueDepth     = 512
+	syncPeerForwardQueueDepth     = 1024
 	syncPeerForwardTimeout        = 8 * time.Second
 	defaultSyncFreeDailyPerPub    = 10
 	syncMaxIssuedPrefixes         = 4096
 	syncIssuedPrefixTTL           = 10 * time.Minute
+	syncTransferTicketTTL         = 10 * time.Minute
+	syncMaxTransferTickets        = 4096
+	syncFreeTransferMaxBytes      = 1 << 20 // <=1 MiB transfers can use free daily quota; >1 MiB priced per MiB
 )
 
 var syncGroupTagRe = regexp.MustCompile(`^[0-9a-f]{32,64}$`)
@@ -62,17 +65,42 @@ type SyncRingFrame struct {
 	CreatedAt     int64  `json:"createdAt"`
 }
 
-// SyncRingPushRequest submits an opaque E2E-encrypted sync frame at 0 sats over BRC-104.
+// SyncRingPushRequest submits an opaque E2E-encrypted sync chunk/frame over BRC-104.
 type SyncRingPushRequest struct {
-	GroupTag      string   `json:"groupTag"`
-	WriterPub     string   `json:"writerPub,omitempty"`
-	WriterSigHex  string   `json:"writerSigHex,omitempty"`
-	PrevHash      string   `json:"prevHash,omitempty"`
-	CiphertextB64 string   `json:"ciphertextB64"`
-	PoW           string   `json:"pow,omitempty"`
-	PushHop       bool     `json:"pushHop,omitempty"`
-	PushTTL       int      `json:"pushTtl,omitempty"`
-	PushVisited   []string `json:"pushVisited,omitempty"`
+	GroupTag       string   `json:"groupTag"`
+	WriterPub      string   `json:"writerPub,omitempty"`
+	WriterSigHex   string   `json:"writerSigHex,omitempty"`
+	PrevHash       string   `json:"prevHash,omitempty"`
+	TransferID     string   `json:"transferId,omitempty"`
+	TransferTicket string   `json:"transferTicket,omitempty"`
+	SuppressWakeup bool     `json:"suppressWakeup,omitempty"`
+	CiphertextB64  string   `json:"ciphertextB64"`
+	PoW            string   `json:"pow,omitempty"`
+	PushHop        bool     `json:"pushHop,omitempty"`
+	PushTTL        int      `json:"pushTtl,omitempty"`
+	PushVisited    []string `json:"pushVisited,omitempty"`
+}
+
+// SyncTransferRequest authorizes a multi-chunk offline transfer with one single volumetric
+// BRC-105 payment/rate-limit check so large shards never trigger per-chunk wallet prompts.
+type SyncTransferRequest struct {
+	GroupTag   string `json:"groupTag"`
+	TransferID string `json:"transferId"`
+	ChunkCount int    `json:"chunkCount"`
+	TotalBytes int    `json:"totalBytes"`
+	PoW        string `json:"pow,omitempty"`
+}
+
+// SyncTransferResponse returns a bounded short-lived ticket covering ChunkCount uploads on /v1/sync/push.
+type SyncTransferResponse struct {
+	OK             bool   `json:"ok"`
+	GroupTag       string `json:"groupTag"`
+	TransferID     string `json:"transferId"`
+	TransferTicket string `json:"transferTicket"`
+	MaxChunks      int    `json:"maxChunks"`
+	ExpiresAt      int64  `json:"expiresAt"`
+	Paid           bool   `json:"paid,omitempty"`
+	SatoshisPaid   uint64 `json:"satoshisPaid,omitempty"`
 }
 
 // SyncRingPushResponse reports the durable monotonic sequence assigned by the Hub.
@@ -110,6 +138,14 @@ type syncIssuedPrefix struct {
 	expires      time.Time
 }
 
+type syncTransferTicket struct {
+	writerPub       string
+	groupTag        string
+	transferID      string
+	remainingChunks int
+	expires         time.Time
+}
+
 type syncPaymentVerifier func(ctx context.Context, callerPubHex string, requiredSats uint64, paymentHeader string, consumePrefix func(string) (uint64, bool)) error
 
 type syncForwardJob struct {
@@ -132,6 +168,8 @@ type hubSyncRing struct {
 	dailyFreeUsed    *lru.Cache[string, int]
 	prefixMu         sync.Mutex
 	issuedPrefixes   map[string]syncIssuedPrefix
+	ticketMu         sync.Mutex
+	transferTickets  map[string]*syncTransferTicket
 	payVerifier      syncPaymentVerifier
 	pushes           atomic.Uint64
 	pulls            atomic.Uint64
@@ -178,6 +216,7 @@ CREATE TABLE IF NOT EXISTS sync_frames (
 	writer_pub  TEXT NOT NULL,
 	prev_hash   TEXT NOT NULL,
 	frame_hash  TEXT NOT NULL,
+	transfer_id TEXT NOT NULL DEFAULT '',
 	ciphertext  BLOB NOT NULL,
 	created_at  INTEGER NOT NULL,
 	PRIMARY KEY (group_tag, seq),
@@ -189,6 +228,8 @@ CREATE INDEX IF NOT EXISTS idx_sync_frames_created ON sync_frames(created_at);
 		_ = db.Close()
 		return nil, fmt.Errorf("sync ring: init schema: %w", err)
 	}
+	// Idempotent live migration for existing Hub sync_ring.sqlite databases.
+	_, _ = db.Exec(`ALTER TABLE sync_frames ADD COLUMN transfer_id TEXT NOT NULL DEFAULT ''`)
 
 	maxDeltas := parsePositiveEnvInt(getenv, "NEKTAR_SYNC_MAX_DELTAS_PER_GROUP", defaultSyncMaxDeltasPerGroup)
 	maxBytesMB := parsePositiveEnvInt(getenv, "NEKTAR_SYNC_MAX_BYTES_MB_PER_GROUP", int(defaultSyncMaxBytesPerGroup>>20))
@@ -223,6 +264,7 @@ CREATE INDEX IF NOT EXISTS idx_sync_frames_created ON sync_frames(created_at);
 		callerLimiters:  cl,
 		dailyFreeUsed:   df,
 		issuedPrefixes:  make(map[string]syncIssuedPrefix),
+		transferTickets: make(map[string]*syncTransferTicket),
 		fwdCh:           make(chan syncForwardJob, syncPeerForwardQueueDepth),
 	}, nil
 }
@@ -349,7 +391,67 @@ func (r *hubSyncRing) consumeBRC105PrefixFor(ownerLower string) func(prefix stri
 	}
 }
 
-func (r *hubSyncRing) push(ctx context.Context, groupTag, writerPub, prevHash string, ciphertext []byte, now time.Time) (SyncRingPushResponse, error) {
+func (r *hubSyncRing) issueTransferTicket(writerPub, groupTag, transferID string, maxChunks int, now time.Time) (string, time.Time) {
+	var raw [18]byte
+	_, _ = rand.Read(raw[:])
+	token := base64.RawURLEncoding.EncodeToString(raw[:])
+	exp := now.Add(syncTransferTicketTTL)
+
+	r.ticketMu.Lock()
+	if len(r.transferTickets) >= syncMaxTransferTickets {
+		for k, v := range r.transferTickets {
+			if now.After(v.expires) || v.remainingChunks <= 0 {
+				delete(r.transferTickets, k)
+			}
+		}
+		if len(r.transferTickets) >= syncMaxTransferTickets {
+			for k := range r.transferTickets {
+				delete(r.transferTickets, k)
+				break
+			}
+		}
+	}
+	r.transferTickets[token] = &syncTransferTicket{
+		writerPub:       strings.ToLower(strings.TrimSpace(writerPub)),
+		groupTag:        strings.ToLower(strings.TrimSpace(groupTag)),
+		transferID:      strings.ToLower(strings.TrimSpace(transferID)),
+		remainingChunks: maxChunks,
+		expires:         exp,
+	}
+	r.ticketMu.Unlock()
+	return token, exp
+}
+
+func (r *hubSyncRing) consumeTransferTicketChunk(token, writerPub, groupTag, transferID string, now time.Time) bool {
+	tok := strings.TrimSpace(token)
+	if tok == "" {
+		return false
+	}
+	wPub := strings.ToLower(strings.TrimSpace(writerPub))
+	gTag := strings.ToLower(strings.TrimSpace(groupTag))
+	tid := strings.ToLower(strings.TrimSpace(transferID))
+
+	r.ticketMu.Lock()
+	defer r.ticketMu.Unlock()
+	rec, ok := r.transferTickets[tok]
+	if !ok {
+		return false
+	}
+	if now.After(rec.expires) || rec.remainingChunks <= 0 {
+		delete(r.transferTickets, tok)
+		return false
+	}
+	if rec.writerPub != wPub || rec.groupTag != gTag || rec.transferID != tid {
+		return false
+	}
+	rec.remainingChunks--
+	if rec.remainingChunks <= 0 {
+		delete(r.transferTickets, tok)
+	}
+	return true
+}
+
+func (r *hubSyncRing) push(ctx context.Context, groupTag, writerPub, prevHash, transferID string, ciphertext []byte, now time.Time) (SyncRingPushResponse, error) {
 	if r == nil || r.db == nil {
 		return SyncRingPushResponse{}, errors.New("sync ring unavailable")
 	}
@@ -410,9 +512,9 @@ func (r *hubSyncRing) push(ctx context.Context, groupTag, writerPub, prevHash st
 	}
 
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO sync_frames(group_tag, seq, writer_pub, prev_hash, frame_hash, ciphertext, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		groupTag, nextSeq, writerPub, prevHash, frameHash, ciphertext, nowUnix,
+		`INSERT INTO sync_frames(group_tag, seq, writer_pub, prev_hash, frame_hash, transfer_id, ciphertext, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		groupTag, nextSeq, writerPub, prevHash, frameHash, strings.ToLower(strings.TrimSpace(transferID)), ciphertext, nowUnix,
 	); err != nil {
 		return SyncRingPushResponse{}, err
 	}
@@ -465,9 +567,14 @@ func (r *hubSyncRing) enforceGroupQuotaTx(ctx context.Context, tx *sql.Tx, group
 		return err
 	}
 	if evictBeforeSeq > 0 {
+		// Evict whole multi-chunk transfers atomically so quota pruning never leaves orphan partial chunks.
 		if _, err := tx.ExecContext(ctx,
-			`DELETE FROM sync_frames WHERE group_tag = ? AND seq <= ?`,
-			groupTag, evictBeforeSeq,
+			`DELETE FROM sync_frames
+			 WHERE group_tag = ?
+			   AND (seq <= ? OR (transfer_id != '' AND transfer_id IN (
+			       SELECT DISTINCT transfer_id FROM sync_frames WHERE group_tag = ? AND seq <= ? AND transfer_id != ''
+			   )))`,
+			groupTag, evictBeforeSeq, groupTag, evictBeforeSeq,
 		); err != nil {
 			return err
 		}
@@ -719,22 +826,26 @@ func (n *Node) handleSyncRingPush(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
+	normTag := strings.ToLower(strings.TrimSpace(req.GroupTag))
 	frameHash := ComputeSyncFrameHash(req.GroupTag, writerPub, ciphertext)
+	isDup := n.syncRing.isDuplicateFrame(r.Context(), normTag, frameHash)
+	ticketAuthorized := !isDup && req.TransferTicket != "" && n.syncRing.consumeTransferTicketChunk(req.TransferTicket, writerPub, normTag, req.TransferID, now)
+
 	paidSats := uint64(0)
 	usedFreeQuota := false
-	if !isTrustedPeerRelay && n.syncRing.priceSats > 0 && !n.syncRing.isDuplicateFrame(r.Context(), strings.ToLower(strings.TrimSpace(req.GroupTag)), frameHash) {
+	if !isTrustedPeerRelay && !ticketAuthorized && !isDup && n.syncRing.priceSats > 0 {
 		if n.syncRing.hasFreeDailyQuota(writerPub, now) {
 			usedFreeQuota = true
 		} else {
 			var ok bool
-			paidSats, ok = n.enforceSyncRingBRC105(w, r, writerPub, now)
+			paidSats, ok = n.enforceSyncRingBRC105Amount(w, r, writerPub, n.syncRing.priceSats, now)
 			if !ok {
 				return
 			}
 		}
 	}
 
-	if !isTrustedPeerRelay && paidSats == 0 && !n.syncRing.allowFreePush(writerPub) {
+	if !isTrustedPeerRelay && !ticketAuthorized && !isDup && paidSats == 0 && !n.syncRing.allowFreePush(writerPub) {
 		powSol := strings.TrimSpace(r.Header.Get("X-Nektar-PoW"))
 		if powSol == "" {
 			powSol = strings.TrimSpace(req.PoW)
@@ -750,7 +861,7 @@ func (n *Node) handleSyncRingPush(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	res, err := n.syncRing.push(r.Context(), req.GroupTag, writerPub, req.PrevHash, ciphertext, now)
+	res, err := n.syncRing.push(r.Context(), req.GroupTag, writerPub, req.PrevHash, req.TransferID, ciphertext, now)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -766,7 +877,7 @@ func (n *Node) handleSyncRingPush(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !res.Duplicate {
-		if n.sseTopics != nil {
+		if n.sseTopics != nil && !req.SuppressWakeup {
 			n.sseTopics.PublishWakeup(SSEWakeupEvent{
 				Key:    "sync:" + res.GroupTag,
 				Seq:    res.Seq,
@@ -779,11 +890,13 @@ func (n *Node) handleSyncRingPush(w http.ResponseWriter, r *http.Request) {
 			pushCtx := withPushHopMeta(r.Context(), hopMeta)
 			if nextTTL, visited, _, ok := resolveForwardPushHop(pushCtx, n.nodePushID, n.maxPushHops); ok {
 				fwdReq := SyncRingPushRequest{
-					GroupTag:      res.GroupTag,
-					WriterPub:     writerPub,
-					WriterSigHex:  req.WriterSigHex,
-					PrevHash:      req.PrevHash,
-					CiphertextB64: req.CiphertextB64,
+					GroupTag:       res.GroupTag,
+					WriterPub:      writerPub,
+					WriterSigHex:   req.WriterSigHex,
+					PrevHash:       req.PrevHash,
+					TransferID:     req.TransferID,
+					SuppressWakeup: req.SuppressWakeup,
+					CiphertextB64:  req.CiphertextB64,
 				}
 				select {
 				case n.syncRing.fwdCh <- syncForwardJob{req: fwdReq, nextTTL: nextTTL, visited: visited}:
@@ -798,6 +911,114 @@ func (n *Node) handleSyncRingPush(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusOK
 	}
 	writeJSON(w, status, res)
+}
+
+func (n *Node) handleSyncRingTransfer(w http.ResponseWriter, r *http.Request) {
+	if n == nil || n.syncRing == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "sync ring not enabled on this hub"})
+		return
+	}
+	if n.submitLimiter != nil && !n.submitLimiter.AllowRequest(r) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": ErrRateLimited.Error()})
+		return
+	}
+	callerPub, hasBRC104 := n.BRC104Caller(r)
+	if !hasBRC104 && !isLoopbackRemote(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "BRC-104 authentication required for /v1/sync/transfer"})
+		return
+	}
+	rawBody, err := io.ReadAll(io.LimitReader(r.Body, 8<<10))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "read body: " + err.Error()})
+		return
+	}
+	var req SyncTransferRequest
+	if err := json.Unmarshal(rawBody, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	groupTag := strings.ToLower(strings.TrimSpace(req.GroupTag))
+	transferID := strings.ToLower(strings.TrimSpace(req.TransferID))
+	if !syncGroupTagRe.MatchString(groupTag) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid groupTag"})
+		return
+	}
+	if !bstack.IsValidSyncTransferID(transferID) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid transferId"})
+		return
+	}
+	if req.ChunkCount < 1 || req.ChunkCount > bstack.MaxSyncTransferChunks {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chunkCount out of bounds"})
+		return
+	}
+	if req.TotalBytes < 1 || req.TotalBytes > bstack.MaxSyncPayloadBytes {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "totalBytes out of bounds"})
+		return
+	}
+	writerPub := strings.ToLower(strings.TrimSpace(callerPub))
+	if writerPub == "" {
+		writerPub = "loopback"
+	}
+	if n.denyList != nil && writerPub != "loopback" {
+		if reason, blocked := n.denyList.Check("pubkey", writerPub); blocked {
+			writeJSON(w, http.StatusUnavailableForLegalReasons, map[string]string{"error": reason})
+			return
+		}
+	}
+
+	now := time.Now()
+	mib := uint64((req.TotalBytes + (1 << 20) - 1) / (1 << 20))
+	if mib < 1 {
+		mib = 1
+	}
+	paidSats := uint64(0)
+	usedFreeQuota := false
+	if n.syncRing.priceSats > 0 {
+		if req.TotalBytes <= syncFreeTransferMaxBytes && n.syncRing.hasFreeDailyQuota(writerPub, now) {
+			usedFreeQuota = true
+		} else {
+			reqSats := mib * n.syncRing.priceSats
+			var ok bool
+			paidSats, ok = n.enforceSyncRingBRC105Amount(w, r, writerPub, reqSats, now)
+			if !ok {
+				return
+			}
+		}
+	}
+	if paidSats == 0 && !n.syncRing.allowFreePush(writerPub) {
+		powSol := strings.TrimSpace(r.Header.Get("X-Nektar-PoW"))
+		if powSol == "" {
+			powSol = strings.TrimSpace(req.PoW)
+		}
+		if pErr := core.VerifyPoWSolution(core.ProcessHMACSalt(), "sync-ring", syncBurstPoWBits, powSol, now); pErr != nil {
+			chal := core.IssuePoWChallenge(core.ProcessHMACSalt(), "sync-ring", syncBurstPoWBits, now)
+			w.Header().Set("X-Nektar-PoW-Challenge", chal)
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{
+				"error":        "pow_required",
+				"powChallenge": chal,
+			})
+			return
+		}
+	}
+
+	ticket, exp := n.syncRing.issueTransferTicket(writerPub, groupTag, transferID, req.ChunkCount, now)
+	if paidSats > 0 {
+		n.syncRing.paidPushes.Add(1)
+		n.syncRing.satsEarned.Add(paidSats)
+		w.Header().Set("X-BSV-Payment-Satoshis-Paid", strconv.FormatUint(paidSats, 10))
+	} else if usedFreeQuota {
+		n.syncRing.consumeFreeDailyQuota(writerPub, now)
+	}
+	writeJSON(w, http.StatusCreated, SyncTransferResponse{
+		OK:             true,
+		GroupTag:       groupTag,
+		TransferID:     transferID,
+		TransferTicket: ticket,
+		MaxChunks:      req.ChunkCount,
+		ExpiresAt:      exp.Unix(),
+		Paid:           paidSats > 0,
+		SatoshisPaid:   paidSats,
+	})
 }
 
 func (n *Node) hostIdentityPubHex(ctx context.Context) string {
@@ -819,8 +1040,7 @@ func (n *Node) SetSyncRingPaymentVerifier(fn func(ctx context.Context, callerPub
 	n.syncRing.payVerifier = fn
 }
 
-func (n *Node) enforceSyncRingBRC105(w http.ResponseWriter, r *http.Request, writerPub string, now time.Time) (uint64, bool) {
-	reqSats := n.syncRing.priceSats
+func (n *Node) enforceSyncRingBRC105Amount(w http.ResponseWriter, r *http.Request, writerPub string, reqSats uint64, now time.Time) (uint64, bool) {
 	payHdr := strings.TrimSpace(r.Header.Get("X-BSV-Payment"))
 	if payHdr == "" {
 		prefix := n.syncRing.issueBRC105Prefix(writerPub, reqSats, now)

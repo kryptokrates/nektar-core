@@ -23,8 +23,6 @@ const (
 	SyncPairingTokenPrefix = "nektarsync1."
 	// DefaultSyncPairingTTL is the validity window for a generated device pairing token.
 	DefaultSyncPairingTTL = 10 * time.Minute
-	// MaxInlineOwnerSyncCapsuleBytes caps raw capsule bytes carried inline inside a 256 KiB sync frame.
-	MaxInlineOwnerSyncCapsuleBytes = 180 << 10
 
 	syncEnvelopeMagic     = "NKSY"
 	syncEnvelopeHeaderLen = 4 + 8 + 12 // magic(4) + epoch(u64 BE) + gcmNonce(12)
@@ -32,15 +30,13 @@ const (
 )
 
 // SyncTransportMode selects the underlying delta delivery plane for personal multi-device sync.
-//   - "auto"  : Direct LAN/WAN P2P GASP (0 sats, 0 Hub bytes) with automatic Hub mailbox fallback for sleeping peers (default)
-//   - "p2p"   : Strictly zero-Hub direct LAN/WAN P2P GASP only (never pushes deltas to Hub mailbox)
-//   - "ring"  : Durable Hub sync ring + scoped O(1) SSE wakeups (also accepts direct P2P if discovered)
-//   - "blogs" : Funded on-chain LightBSV `blogs` (`blb\x01` + `bla\x01` + GASP) + scoped SSE wakeups
+//   - "auto" : Direct LAN/WAN P2P GASP (0 sats, 0 Hub bytes) with automatic Hub mailbox fallback for sleeping peers (default)
+//   - "p2p"  : Strictly zero-Hub direct LAN/WAN P2P GASP only (never pushes deltas to Hub mailbox)
+//   - "ring" : Durable Hub sync ring + scoped O(1) SSE wakeups (also accepts direct P2P if discovered)
 const (
-	SyncTransportAuto  = "auto"
-	SyncTransportP2P   = "p2p"
-	SyncTransportRing  = "ring"
-	SyncTransportBlogs = "blogs"
+	SyncTransportAuto = "auto"
+	SyncTransportP2P  = "p2p"
+	SyncTransportRing = "ring"
 )
 
 // SyncDevice represents one paired laptop/agent daemon inside a user's personal sync group.
@@ -93,29 +89,32 @@ type SyncPairingPayload struct {
 	ExpiresAt    int64    `json:"expiresAt"`
 }
 
-// SyncDeltaEnvelope is the E2E-encrypted inner payload carried inside a sync ring frame or blogs batch.
-// Hubs NEVER see any field of this struct.
+// SyncDeltaEnvelope is the E2E-encrypted inner payload carried identically over Direct P2P QUIC
+// and Hub Mailboxes. Hubs NEVER see any field of this struct.
 type SyncDeltaEnvelope struct {
-	Version      int                `json:"v"`
-	Kind         string             `json:"kind"` // "shard_delta" | "policy_sync" | "device_hello" | "epoch_rotate"
-	GroupID      string             `json:"groupId"`
-	Epoch        uint64             `json:"epoch"`
-	WriterPub    string             `json:"writerPub"`
-	DeviceID     string             `json:"deviceId"`
-	DeviceLabel  string             `json:"deviceLabel,omitempty"`
-	Shard        string             `json:"shard,omitempty"`
-	Branch       string             `json:"branch,omitempty"`
-	BaseCommit   string             `json:"baseCommit,omitempty"`
-	HeadCommit   string             `json:"headCommit,omitempty"`
-	DomainsByHDP map[string]string  `json:"domainsByHdp,omitempty"`
-	CapsuleB64   string             `json:"capsuleB64,omitempty"`
-	ChirpURL     string             `json:"chirpUrl,omitempty"`
-	ChirpSHA256  string             `json:"chirpSha256,omitempty"`
-	ChirpKeyB64  string             `json:"chirpKeyB64,omitempty"`
-	PolicyName   string             `json:"policyName,omitempty"`
-	PolicyRules  []string           `json:"policyRules,omitempty"`
-	Rotation     *SyncEpochRotation `json:"rotation,omitempty"`
-	SentAt       int64              `json:"sentAt"`
+	Version       int                `json:"v"`
+	Kind          string             `json:"kind"` // "shard_delta" | "policy_sync" | "device_hello" | "epoch_rotate"
+	GroupID       string             `json:"groupId"`
+	Epoch         uint64             `json:"epoch"`
+	WriterPub     string             `json:"writerPub"`
+	DeviceID      string             `json:"deviceId"`
+	DeviceLabel   string             `json:"deviceLabel,omitempty"`
+	Shard         string             `json:"shard,omitempty"`
+	Branch        string             `json:"branch,omitempty"`
+	BaseCommit    string             `json:"baseCommit,omitempty"`
+	HeadCommit    string             `json:"headCommit,omitempty"`
+	TransferID    string             `json:"transferId,omitempty"`    // 32-hex content-addressed ID = sha256(payload)[:16]
+	PayloadSHA256 string             `json:"payloadSha256,omitempty"` // 64-hex SHA-256 of complete reassembled NKSZ payload
+	PayloadBytes  int                `json:"payloadBytes,omitempty"`  // total byte length of reassembled payload (<=64 MiB)
+	ChunkIndex    int                `json:"chunkIndex,omitempty"`    // 0 .. TotalChunks-1
+	TotalChunks   int                `json:"totalChunks,omitempty"`   // >= 1 (1 for small edits, N for large shards)
+	ChunkB64      string             `json:"chunkB64,omitempty"`      // raw chunk bytes (<=160 KiB)
+	DomainsByHDP  map[string]string  `json:"domainsByHdp,omitempty"`  // legacy v1 read compatibility
+	CapsuleB64    string             `json:"capsuleB64,omitempty"`    // legacy v1 read compatibility
+	PolicyName    string             `json:"policyName,omitempty"`
+	PolicyRules   []string           `json:"policyRules,omitempty"`
+	Rotation      *SyncEpochRotation `json:"rotation,omitempty"`
+	SentAt        int64              `json:"sentAt"`
 }
 
 // SyncEpochRotation announces a key rotation / device revocation to remaining authorized devices.
@@ -153,8 +152,6 @@ func NormalizeSyncTransport(raw string) string {
 		return SyncTransportP2P
 	case SyncTransportRing:
 		return SyncTransportRing
-	case SyncTransportBlogs:
-		return SyncTransportBlogs
 	case SyncTransportAuto, "":
 		return SyncTransportAuto
 	default:
