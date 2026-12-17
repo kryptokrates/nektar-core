@@ -261,18 +261,16 @@ func (rt *RepoTx) RebindImportedAORGEdges(targetShard, originRepo string, import
 		return nil
 	}
 	ctx := context.Background()
-	orig := strings.TrimSpace(originRepo)
-	// 2. Single-pass atomic CASE remapping for intra-capsule edges without target_hdp so
-	// shifted sequence numbers (e.g. 5->4, 4->3) never double-remap across map iteration.
-	oldKeys := make([]int64, 0, len(seqMap))
-	for oldSeq, newSeq := range seqMap {
-		if oldSeq > 0 && newSeq > 0 {
-			oldKeys = append(oldKeys, oldSeq)
-		}
+	edgeFromSeqs, err := rt.listAORGEdgeSourceSeqs(ctx, targetShard)
+	if err != nil || len(edgeFromSeqs) == 0 {
+		return err
 	}
-	slices.Sort(oldKeys)
+	orig := strings.TrimSpace(originRepo)
 
 	for _, fromSeq := range importedSeqs {
+		if !edgeFromSeqs[fromSeq] {
+			continue
+		}
 		// 1. Rebind by exact committed target_hdp when the target fragment also lives in targetShard.
 		if _, err := rt.tx.ExecContext(ctx, `
 			UPDATE OR REPLACE aorg_edges
@@ -285,26 +283,70 @@ func (rt *RepoTx) RebindImportedAORGEdges(targetShard, originRepo string, import
 		); err != nil {
 			return err
 		}
-		if err := rt.rebindUntargetedEdgesAtomic(ctx, targetShard, orig, fromSeq, oldKeys, seqMap); err != nil {
+		if err := rt.rebindUntargetedEdgesAtomic(ctx, targetShard, orig, fromSeq, seqMap); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+func (rt *RepoTx) listAORGEdgeSourceSeqs(ctx context.Context, targetShard string) (map[int64]bool, error) {
+	rows, err := rt.tx.QueryContext(ctx, `SELECT DISTINCT from_seq FROM aorg_edges WHERE from_shard = ?`, targetShard)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[int64]bool)
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			return nil, err
+		}
+		out[seq] = true
+	}
+	return out, rows.Err()
+}
+
 func (rt *RepoTx) rebindUntargetedEdgesAtomic(
 	ctx context.Context,
 	targetShard, orig string,
 	fromSeq int64,
-	oldKeys []int64,
 	seqMap map[int64]int64,
 ) error {
+	rows, err := rt.tx.QueryContext(ctx, `
+		SELECT DISTINCT to_seq FROM aorg_edges
+		WHERE from_shard = ? AND from_seq = ? AND target_hdp = ''
+		  AND (to_shard = ? OR (? != '' AND to_shard = ?))`,
+		targetShard, fromSeq, targetShard, orig, orig,
+	)
+	if err != nil {
+		return err
+	}
+	var existingTargets []int64
+	for rows.Next() {
+		var ts int64
+		if sErr := rows.Scan(&ts); sErr != nil {
+			_ = rows.Close()
+			return sErr
+		}
+		existingTargets = append(existingTargets, ts)
+	}
+	if rErr := rows.Err(); rErr != nil {
+		_ = rows.Close()
+		return rErr
+	}
+	_ = rows.Close()
+	if len(existingTargets) == 0 {
+		return nil
+	}
+	slices.Sort(existingTargets)
+
 	var whenClauses []string
 	var inMarks []string
 	var caseArgs []any
 	var inArgs []any
 	needsUpdate := false
-	for _, oldSeq := range oldKeys {
+	for _, oldSeq := range existingTargets {
 		newSeq := seqMap[oldSeq]
 		if newSeq <= 0 || newSeq == fromSeq {
 			continue
@@ -330,7 +372,7 @@ func (rt *RepoTx) rebindUntargetedEdgesAtomic(
 		strings.Join(whenClauses, " ") +
 		" ELSE to_seq END WHERE from_shard = ? AND from_seq = ? AND target_hdp = '' AND (to_shard = ? OR (? != '' AND to_shard = ?)) AND to_seq IN (" +
 		strings.Join(inMarks, ", ") + ")"
-	_, err := rt.tx.ExecContext(ctx, query, args...)
+	_, err = rt.tx.ExecContext(ctx, query, args...)
 	return err
 }
 
