@@ -86,6 +86,9 @@ type peerSession struct {
 
 	pingMu    sync.Mutex
 	pingSent  map[int64]time.Time
+	wantedMu  sync.Mutex
+	lastWant  map[string]string // shard -> last remoteHead already requested on this session
+	lastPolW  string            // last remote policyHash already requested on this session
 	latencyMs atomic.Int64
 	lastSeen  atomic.Int64
 	bytesSent atomic.Uint64
@@ -124,6 +127,7 @@ func newPeerSession(
 		cleanup:    cleanup,
 		ackChs:     make(map[string]chan error),
 		pingSent:   make(map[int64]time.Time),
+		lastWant:   make(map[string]string),
 		cancel:     cancel,
 		done:       make(chan struct{}),
 		inCh:       make(chan gaspFrame, 256),
@@ -403,6 +407,7 @@ func (ps *peerSession) handleDigest(ctx context.Context, remote *DigestState) {
 		return
 	}
 	cfg := ps.mesh.host.GroupConfig()
+	ps.wantedMu.Lock()
 	var wants []gaspShardWant
 	for sh, remoteHead := range remote.Shards {
 		if remoteHead == "" {
@@ -412,11 +417,22 @@ func (ps *peerSession) handleDigest(ctx context.Context, remote *DigestState) {
 			continue
 		}
 		localHead := local.Shards[sh]
-		if localHead != remoteHead {
-			wants = append(wants, gaspShardWant{Shard: sh, SinceCommit: localHead})
+		if localHead == remoteHead {
+			delete(ps.lastWant, sh)
+			continue
 		}
+		if ps.lastWant[sh] == remoteHead {
+			continue
+		}
+		ps.lastWant[sh] = remoteHead
+		wants = append(wants, gaspShardWant{Shard: sh, SinceCommit: localHead})
 	}
-	wantPolicy := remote.PolicyHash != "" && remote.PolicyHash != local.PolicyHash
+	wantPolicy := false
+	if remote.PolicyHash != "" && remote.PolicyHash != local.PolicyHash && ps.lastPolW != remote.PolicyHash {
+		ps.lastPolW = remote.PolicyHash
+		wantPolicy = true
+	}
+	ps.wantedMu.Unlock()
 	if len(wants) == 0 && !wantPolicy {
 		return
 	}
