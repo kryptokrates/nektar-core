@@ -548,16 +548,9 @@ func verifyCapsuleTraceCommitment(f store.FragmentRecord, hdpBytes []byte, rep *
 		return "", false
 	}
 	if len(f.Data) > 0 {
-		ct, dErr := core.DecodeCanonicalTransitionCBOR(f.Data)
-		if dErr != nil || core.VerifyCanonicalTransition(ct) != nil {
+		if vErr := core.VerifyTraceRecordPayload(f.Data, f.Class, transBytes); vErr != nil {
 			rep.OK = false
-			rep.Reason = fmt.Sprintf("trace fragment seq=%d invalid CanonicalTransition", f.Seq)
-			return "", false
-		}
-		_, gotTH, hErr := core.ComputeCanonicalTransitionHash(ct)
-		if hErr != nil || !core.EqualBytes(gotTH, transBytes) {
-			rep.OK = false
-			rep.Reason = fmt.Sprintf("trace fragment seq=%d transitionHash mismatch", f.Seq)
+			rep.Reason = fmt.Sprintf("trace fragment seq=%d %v", f.Seq, vErr)
 			return "", false
 		}
 	}

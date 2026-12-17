@@ -25,10 +25,13 @@ import (
 const (
 	rendezvousPollPeriod = 25 * time.Second
 	dialCooldownPeriod   = 5 * time.Second
+	lanUpgradeCooldown   = 15 * time.Second
 	defaultRoamInterval  = 5 * time.Second
 	sleepJumpThreshold   = 10 * time.Second
 	turnCacheSafetyLead  = 5 * time.Minute
 )
+
+var errPeerAuthFailed = errors.New("p2pgasp: peer auth failed")
 
 // SignalingCardEnvelope is one encrypted ICE signaling card fetched from a Hub rendezvous endpoint.
 type SignalingCardEnvelope struct {
@@ -83,6 +86,7 @@ type MeshStatus struct {
 	DirectEnvelopesRecv uint64       `json:"directEnvelopesRecv"`
 	RoamEvents          uint64       `json:"roamEvents,omitempty"`
 	TURNFallbacks       uint64       `json:"turnFallbacks,omitempty"`
+	LastError           string       `json:"lastError,omitempty"`
 	Peers               []PeerStatus `json:"peers,omitempty"`
 }
 
@@ -106,6 +110,7 @@ type Mesh struct {
 	dialAttempt  map[string]time.Time
 	iceWaiters   map[string]chan ICECard // sessionID -> answer card waiter
 	iceHandled   map[string]time.Time    // offer sessionID -> handled time
+	lastAuthErr  string
 	turnCacheMu  sync.Mutex
 	turnCache    []TURNServerSpec
 
@@ -396,6 +401,9 @@ func (m *Mesh) Status() MeshStatus {
 		RoamEvents:          m.roamEvents.Load(),
 		TURNFallbacks:       m.turnFallbacks.Load(),
 	}
+	m.mu.RLock()
+	st.LastError = m.lastAuthErr
+	m.mu.RUnlock()
 	if m.portMap != nil {
 		if ip, port, proto := m.portMap.ExternalAddr(); ip != nil && port > 0 {
 			st.ExternalAddr = net.JoinHostPort(ip.String(), fmt.Sprintf("%d", port))
@@ -459,6 +467,16 @@ func (m *Mesh) hasSession(pubHex string) bool {
 	return ok
 }
 
+func (m *Mesh) sessionPath(key string) (string, bool) {
+	m.mu.RLock()
+	ps, ok := m.sessions[strings.ToLower(strings.TrimSpace(key))]
+	m.mu.RUnlock()
+	if !ok || ps == nil {
+		return "", false
+	}
+	return ps.path, true
+}
+
 func (m *Mesh) removeSession(pubHex string, ps *peerSession) {
 	key := strings.ToLower(strings.TrimSpace(pubHex))
 	m.mu.Lock()
@@ -517,11 +535,14 @@ func (m *Mesh) attachQUICConn(ctx context.Context, qconn *quic.Conn, isInitiator
 		},
 	})
 	if err != nil {
+		m.mu.Lock()
+		m.lastAuthErr = fmt.Sprintf("%s: %v", path, err)
+		m.mu.Unlock()
 		_ = qconn.CloseWithError(2, "brc103 auth failed")
 		if cleanup != nil {
 			cleanup()
 		}
-		return err
+		return fmt.Errorf("%w: %w", errPeerAuthFailed, err)
 	}
 
 	sCtx, sCancel := context.WithTimeout(ctx, 8*time.Second)
@@ -545,6 +566,7 @@ func (m *Mesh) attachQUICConn(ctx context.Context, qconn *quic.Conn, isInitiator
 	m.mu.Lock()
 	old := m.sessions[key]
 	m.sessions[key] = ps
+	m.lastAuthErr = ""
 	m.mu.Unlock()
 	if old != nil && old != ps {
 		old.close()
@@ -568,15 +590,23 @@ func (m *Mesh) onLANDiscovered(ctx context.Context, p LANPeer) {
 		return
 	}
 	sessKey := peerSessionKey(p.DeviceID, remotePub)
-	if m.hasSession(sessKey) {
-		return
+	dialKey := sessKey
+	cooldown := dialCooldownPeriod
+	if curPath, ok := m.sessionPath(sessKey); ok {
+		if curPath != PathTURNRelay {
+			return
+		}
+		// Seamlessly upgrade an active TURN relay session back to 0-sat direct LAN QUIC
+		// once both devices are reachable on the same Wi-Fi/LAN subnet.
+		dialKey = sessKey + ":lan-upgrade"
+		cooldown = lanUpgradeCooldown
 	}
 	// Deterministic tie-breaking: lexicographically smaller (pubHex|deviceID) dials on LAN,
 	// while the larger peer accepts incoming QUIC on its already-open listener!
 	if peerTieBreakKey(localPub, localDev) > peerTieBreakKey(remotePub, p.DeviceID) {
 		return
 	}
-	if !m.allowDialAttempt(sessKey) {
+	if !m.allowDialAttemptWith(dialKey, cooldown) {
 		return
 	}
 	go func() {
@@ -585,11 +615,15 @@ func (m *Mesh) onLANDiscovered(ctx context.Context, p LANPeer) {
 }
 
 func (m *Mesh) allowDialAttempt(pubHex string) bool {
+	return m.allowDialAttemptWith(pubHex, dialCooldownPeriod)
+}
+
+func (m *Mesh) allowDialAttemptWith(pubHex string, cooldown time.Duration) bool {
 	key := strings.ToLower(strings.TrimSpace(pubHex))
 	now := time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if last, ok := m.dialAttempt[key]; ok && now.Sub(last) < dialCooldownPeriod {
+	if last, ok := m.dialAttempt[key]; ok && now.Sub(last) < cooldown {
 		return false
 	}
 	m.dialAttempt[key] = now
@@ -749,7 +783,13 @@ func (m *Mesh) claimOfferSession(sid string) bool {
 func (m *Mesh) connectViaAnnounce(ctx context.Context, cfg *bstack.SyncGroupConfig, localPub string, card ICECard) {
 	// Step 1: Try any directly advertised reachable addresses (LAN or UPnP/NAT-PMP mapped port) first!
 	for _, addr := range card.DirectAddrs {
-		if m.DialDirect(ctx, addr, "") == nil {
+		err := m.DialDirect(ctx, addr, "")
+		if err == nil {
+			return
+		}
+		// If direct QUIC connected and ONLY BRC-103 auth failed (e.g. awaiting desktop wallet approval
+		// or peer revoked), do not escalate to WAN ICE/TURN — wait for the next direct retry.
+		if errors.Is(err, errPeerAuthFailed) {
 			return
 		}
 	}
@@ -762,7 +802,8 @@ func (m *Mesh) connectViaAnnounce(ctx context.Context, cfg *bstack.SyncGroupConf
 
 func (m *Mesh) initiateICEOffer(ctx context.Context, cfg *bstack.SyncGroupConfig, localPub, targetPub, targetSessKey string) {
 	// Attempt 1: 0-sat direct/STUN ICE hole punching.
-	if m.runICEOfferAttempt(ctx, cfg, localPub, targetPub, nil, false) == nil {
+	err := m.runICEOfferAttempt(ctx, cfg, localPub, targetPub, nil, false)
+	if err == nil || errors.Is(err, errPeerAuthFailed) {
 		return
 	}
 	if ctx.Err() != nil || m.hasSession(targetSessKey) {
