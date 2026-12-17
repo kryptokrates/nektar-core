@@ -29,7 +29,24 @@ const (
 	defaultRoamInterval  = 5 * time.Second
 	sleepJumpThreshold   = 10 * time.Second
 	turnCacheSafetyLead  = 5 * time.Minute
+
+	// Deterministic default UDP listen ports so OS firewalls (Windows Defender / macOS ALF)
+	// approve the daemon once instead of prompting on every ephemeral port change.
+	DefaultMainP2PPort = 18429
+	DefaultTestP2PPort = 18439
 )
+
+// DefaultListenAddrForNetwork returns the deterministic UDP listen address for the given BSV network.
+func DefaultListenAddrForNetwork(network string) string {
+	switch strings.ToLower(strings.TrimSpace(network)) {
+	case "test", "testnet":
+		return fmt.Sprintf(":%d", DefaultTestP2PPort)
+	case "main", "mainnet", "":
+		return fmt.Sprintf(":%d", DefaultMainP2PPort)
+	default:
+		return ":0"
+	}
+}
 
 var errPeerAuthFailed = errors.New("p2pgasp: peer auth failed")
 
@@ -62,8 +79,9 @@ type HostAdapter interface {
 
 // MeshConfig configures the asynchronous Device-to-Device P2P GASP mesh.
 type MeshConfig struct {
-	ListenAddr       string        // UDP listen addr for direct QUIC (default ":0")
-	LANMulticast     string        // LAN multicast addr (default DefaultLANMulticastAddr)
+	ListenAddr        string        // UDP listen addr for direct QUIC (default ":0")
+	AllowFallbackPort bool          // if ListenAddr is busy, fall back cleanly to ephemeral ":0"
+	LANMulticast      string        // LAN multicast addr (default DefaultLANMulticastAddr)
 	LANUnicastDsts   []string      // optional direct UDP peers for deterministic tests
 	DisableLAN       bool          // disable LAN multicast beacons
 	DisablePortMap   bool          // disable UPnP/NAT-PMP port mapping (e.g. in tests)
@@ -152,6 +170,9 @@ func StartMesh(parent context.Context, host HostAdapter, cfg MeshConfig) (*Mesh,
 		listenAddr = ":0"
 	}
 	pc, err := net.ListenPacket("udp", listenAddr)
+	if err != nil && cfg.AllowFallbackPort && listenAddr != ":0" {
+		pc, err = net.ListenPacket("udp", ":0")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("p2pgasp: listen udp %s: %w", listenAddr, err)
 	}
