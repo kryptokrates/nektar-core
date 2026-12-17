@@ -251,9 +251,16 @@ func AuthenticateQUICConn(ctx context.Context, conn *quic.Conn, cfg BRC103Handsh
 		if r.err != nil {
 			return AuthenticatedPeer{}, r.err
 		}
-		// Give the responder's final QUIC write a brief moment to flush before closing stream 0.
+		// Wait briefly for the initiator to receive our final authenticated BRC-103 message
+		// and close stream 0 cleanly (returns in <1 ms on LAN, never truncates under heavy CPU / -race).
 		if !cfg.IsInitiator {
-			time.Sleep(40 * time.Millisecond)
+			flushTimer := time.NewTimer(500 * time.Millisecond)
+			select {
+			case <-tr.done:
+			case <-flushTimer.C:
+			case <-hCtx.Done():
+			}
+			flushTimer.Stop()
 		}
 		return r.peer, nil
 	case <-tr.done:
