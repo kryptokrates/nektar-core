@@ -57,7 +57,7 @@ type CapsuleImportOpts struct {
 	Resolutions   map[string]string // optional per-path conflict resolutions
 }
 
-// CapsuleImportResult summarizes a verified .nkt Memory Capsule import (or Market fork/merge).
+// CapsuleImportResult summarizes a verified Open Memory Archive (.zip) import (or Market fork/merge).
 type CapsuleImportResult struct {
 	Repo             string                       `json:"repo"`
 	Branch           string                       `json:"branch"`
@@ -115,7 +115,7 @@ func (s *Service) sliceCapsuleDeltaAnchors(sinceCommit string, allAnchors []stor
 		rBytes, _ := hex.DecodeString(allAnchors[i].RootHex)
 		allRoots = append(allRoots, rBytes)
 		switch {
-		case allAnchors[i].N == baseRow.AnchorN:
+		case allAnchors[i].N == baseRow.AnchorN && (baseRow.AnchorTxID == "" || allAnchors[i].TxID == baseRow.AnchorTxID):
 			cp := allAnchors[i]
 			baseAnc = &cp
 		case allAnchors[i].N > baseRow.AnchorN:
@@ -342,7 +342,7 @@ func (s *Service) capsuleEncodeOpts(ctx context.Context, opts *CapsuleExportOpts
 	return enc
 }
 
-// ExportCapsuleStream streams a self-verifying RFC 8742 CBOR Sequence + zstd .nkt Memory Capsule directly to w.
+// ExportCapsuleStream streams a self-verifying Open Memory Archive (.zip) directly to w.
 func (s *Service) ExportCapsuleStream(ctx context.Context, w io.Writer, repo, branch, sinceCommit string, opts *CapsuleExportOpts) (*CapsuleExportResult, error) {
 	principal := ownerPrincipal()
 	disallowBorg := false
@@ -969,7 +969,7 @@ func (s *Service) ImportCapsuleAuthorized(ctx context.Context, raw []byte, chirp
 	return s.ImportCapsuleWithOpts(ctx, raw, chirpURL, targetRepo, targetBranch, mergeIntoMain, &CapsuleImportOpts{Principal: principal})
 }
 
-// ImportCapsuleWithOpts verifies and imports a .nkt Memory Capsule with explicit 3-way merge strategy/resolutions.
+// ImportCapsuleWithOpts verifies and imports an Open Memory Archive (.zip) with explicit 3-way merge strategy/resolutions.
 //
 //nolint:revive // exported API
 func (s *Service) ImportCapsuleWithOpts(ctx context.Context, raw []byte, chirpURL, targetRepo, targetBranch string, mergeIntoMain bool, opts *CapsuleImportOpts) (*CapsuleImportResult, error) {
@@ -1143,6 +1143,7 @@ func (s *Service) prepareCapsuleMerge(
 	principal *policy.Principal,
 	strategy string,
 	resolutions map[string]string,
+	ownerSync bool,
 ) (*preparedCapsuleMerge, error) {
 	out := &preparedCapsuleMerge{}
 	var curCommit *memrepo.CommitObject
@@ -1167,12 +1168,15 @@ func (s *Service) prepareCapsuleMerge(
 	if sellerAnchorTx == "" && len(capObj.Anchors) > 0 {
 		sellerAnchorTx = capObj.Anchors[len(capObj.Anchors)-1].TxID
 	}
-	repoGen := strings.TrimSpace(capObj.GenesisShardID)
-	if repoGen == "" {
-		repoGen = strings.TrimSpace(capObj.OwnerPub)
-	}
-	if repoGen == "" {
-		repoGen = "external:" + strings.TrimSpace(capObj.Repo)
+	repoGen := ""
+	if !ownerSync {
+		repoGen = strings.TrimSpace(capObj.GenesisShardID)
+		if repoGen == "" {
+			repoGen = strings.TrimSpace(capObj.OwnerPub)
+		}
+		if repoGen == "" {
+			repoGen = "external:" + strings.TrimSpace(capObj.Repo)
+		}
 	}
 	out.parents = append(out.parents, memrepo.ParentRef{
 		CommitHash:  lastHead.CommitHash,
@@ -1295,7 +1299,7 @@ type persistedCapsuleFragStats struct {
 func persistCapsuleFragmentsAndCommitsTx(
 	rtx *store.RepoTx,
 	capObj *memrepo.MemoryCapsule,
-	targetRepo, importBranch string,
+	targetRepo, importBranch, branchGenPub, branchGenID string,
 	isForeignImport, ownerSync bool,
 	now int64,
 ) (persistedCapsuleFragStats, error) {
@@ -1380,12 +1384,18 @@ func persistCapsuleFragmentsAndCommitsTx(
 	if len(capObj.Commits) > 0 {
 		lastHead := capObj.Commits[len(capObj.Commits)-1]
 		if lastHead.CommitHash != "" {
+			genPub := capObj.GenesisPub
+			genID := capObj.GenesisShardID
+			if branchGenPub != "" && branchGenID != "" {
+				genPub = branchGenPub
+				genID = branchGenID
+			}
 			if err := rtx.UpsertMemBranch(store.MemBranchRow{
 				Repo:           targetRepo,
 				Branch:         importBranch,
 				HeadCommit:     lastHead.CommitHash,
-				GenesisPub:     capObj.GenesisPub,
-				GenesisShardID: capObj.GenesisShardID,
+				GenesisPub:     genPub,
+				GenesisShardID: genID,
 				UpdatedAt:      now,
 			}); err != nil {
 				return out, fmt.Errorf("memory: save imported branch %s/%s: %w", targetRepo, importBranch, err)
@@ -1609,16 +1619,65 @@ func (s *Service) importDecodedCapsule(ctx context.Context, req importCapsuleReq
 
 	now := time.Now().Unix()
 
+	// Personal multi-device ownerSync uses true Git DAG fast-forward and deterministic symmetric
+	// tie-breaking so paired devices converge onto the EXACT same HeadCommit with zero synthetic
+	// merge-of-merge ping-pong loops across devices with distinct wallet keys.
 	var (
 		mergePlan        *preparedCapsuleMerge
 		quarantineBranch string
 		mergeConflicts   []memrepo.MergeConflict
+		fastForwardMain  bool
+		keepLocalMain    bool
+		ffGenPub         string
+		ffGenID          string
+		dstHeadBefore    string
 	)
-	if req.mergeIntoMain && lastHead.CommitHash != "" {
+	if req.ownerSync && req.mergeIntoMain && lastHead.CommitHash != "" && normStrategy != "quarantine" {
+		dstBr, dstErr := s.db.GetMemBranch(targetRepo, dstBranch)
+		if dstErr == nil {
+			dstHeadBefore = dstBr.HeadCommit
+		}
+		if dstHeadBefore != "" && s.isCommitInAncestry(dstHeadBefore, lastHead.CommitHash, nil) {
+			s.recordMergedCapsuleCache(mergedCacheKey, dstHeadBefore)
+			return &CapsuleImportResult{
+				Repo:            targetRepo,
+				Branch:          dstBranch,
+				MergeCommitHash: dstHeadBefore,
+				Verification:    ver,
+			}, nil
+		}
+		capCommitMap := make(map[string]memrepo.CommitObject, len(cap.Commits))
+		for _, c := range cap.Commits {
+			capCommitMap[c.CommitHash] = c
+		}
+		if dstHeadBefore == "" || s.isCommitInAncestry(lastHead.CommitHash, dstHeadBefore, capCommitMap) {
+			fastForwardMain = true
+		} else if s.allCapsuleFragmentsPresent(targetRepo, cap.Fragments) && s.commitTreesContentEqual(dstHeadBefore, lastHead.TreeHash, cap.Trees) {
+			// Simultaneous symmetric merges with identical file trees and zero new fragments:
+			// canonically converge onto the lexicographically higher CommitHash with zero new merge commits.
+			if strings.Compare(lastHead.CommitHash, dstHeadBefore) > 0 {
+				fastForwardMain = true
+			} else {
+				keepLocalMain = true
+			}
+		}
+		if fastForwardMain {
+			importBranch = dstBranch
+			if dstErr == nil && dstBr.GenesisPub != "" && dstBr.GenesisShardID != "" {
+				ffGenPub = dstBr.GenesisPub
+				ffGenID = dstBr.GenesisShardID
+			} else {
+				localAnchors, _ := s.db.ListAnchors(targetRepo)
+				ffGenPub, ffGenID, _ = s.resolveRepoGenesis(ctx, targetRepo, localAnchors)
+			}
+		}
+	}
+
+	if req.mergeIntoMain && lastHead.CommitHash != "" && !fastForwardMain && !keepLocalMain {
 		if normStrategy == "quarantine" {
 			quarantineBranch = importBranch
 		} else {
-			mergePlan, err = s.prepareCapsuleMerge(ctx, targetRepo, dstBranch, cap, lastHead, req.principal, normStrategy, req.resolutions)
+			mergePlan, err = s.prepareCapsuleMerge(ctx, targetRepo, dstBranch, cap, lastHead, req.principal, normStrategy, req.resolutions, req.ownerSync)
 			if err != nil {
 				return nil, err
 			}
@@ -1633,6 +1692,7 @@ func (s *Service) importDecodedCapsule(ctx context.Context, req importCapsuleReq
 	var (
 		fragStats       persistedCapsuleFragStats
 		mergeCommitHash string
+		mainAdvanced    bool
 	)
 
 	if err := s.db.RunRepoTx(func(rtx *store.RepoTx) error {
@@ -1640,12 +1700,21 @@ func (s *Service) importDecodedCapsule(ctx context.Context, req importCapsuleReq
 			return err
 		}
 		var fErr error
-		fragStats, fErr = persistCapsuleFragmentsAndCommitsTx(rtx, cap, targetRepo, importBranch, isForeignImport, req.ownerSync, now)
+		fragStats, fErr = persistCapsuleFragmentsAndCommitsTx(rtx, cap, targetRepo, importBranch, ffGenPub, ffGenID, isForeignImport, req.ownerSync, now)
 		if fErr != nil {
 			return fErr
 		}
 		if err := persistCapsuleTransitionsAndAnchorsTx(rtx, cap, ver, targetRepo, anchorTargetShard, isForeignImport); err != nil {
 			return err
+		}
+		if fastForwardMain {
+			mergeCommitHash = lastHead.CommitHash
+			mainAdvanced = true
+			return nil
+		}
+		if keepLocalMain {
+			mergeCommitHash = dstHeadBefore
+			return nil
 		}
 		if mergePlan != nil && mergePlan.prep != nil {
 			mc, mErr := s.commitFileSnapshotTx(
@@ -1654,7 +1723,7 @@ func (s *Service) importDecodedCapsule(ctx context.Context, req importCapsuleReq
 				&commitSnapshotOpts{
 					ExpectedHead:          mergePlan.expHead,
 					HasExpectedHead:       true,
-					SkipSyntheticFragment: fragStats.importedFrags > 0,
+					SkipSyntheticFragment: fragStats.importedFrags > 0 || req.ownerSync,
 					ForceTainted:          isForeignImport && !req.ownerSync,
 				},
 			)
@@ -1662,6 +1731,7 @@ func (s *Service) importDecodedCapsule(ctx context.Context, req importCapsuleReq
 				return fmt.Errorf("memory: commit capsule merge: %w", mErr)
 			}
 			mergeCommitHash = mc.CommitHash
+			mainAdvanced = true
 		}
 		return nil
 	}); err != nil {
@@ -1672,7 +1742,7 @@ func (s *Service) importDecodedCapsule(ctx context.Context, req importCapsuleReq
 	if lastHead.CommitHash != "" && normStrategy != "quarantine" && quarantineBranch == "" {
 		s.recordMergedCapsuleCache(mergedCacheKey, mergeCommitHash)
 	}
-	if fragStats.importedFrags > 0 || mergeCommitHash != "" {
+	if fragStats.importedFrags > 0 || mainAdvanced {
 		s.notifyRemember(targetRepo)
 	}
 
@@ -1718,30 +1788,106 @@ func (s *Service) recordMergedCapsuleCache(key, mergeHash string) {
 }
 
 func (s *Service) isCommitAlreadyMerged(branchHead, targetCommit string) bool {
-	if branchHead == "" || targetCommit == "" {
+	return s.isCommitInAncestry(branchHead, targetCommit, nil)
+}
+
+func (s *Service) isCommitInAncestry(startHash, targetHash string, extra map[string]memrepo.CommitObject) bool {
+	startHash = strings.TrimSpace(startHash)
+	targetHash = strings.TrimSpace(targetHash)
+	if startHash == "" || targetHash == "" {
 		return false
 	}
-	if branchHead == targetCommit {
+	if startHash == targetHash {
 		return true
 	}
-	cur := branchHead
-	for range 32 {
-		row, err := s.db.GetMemCommit(cur)
-		if err != nil {
-			return false
+	visited := make(map[string]struct{}, 64)
+	queue := []string{startHash}
+	const maxAncestryWalk = 16384
+	for len(queue) > 0 && len(visited) < maxAncestryWalk {
+		cur := queue[0]
+		queue = queue[1:]
+		if _, seen := visited[cur]; seen {
+			continue
 		}
-		c := commitFromRow(row)
-		if len(c.Parents) == 0 {
-			return false
-		}
-		for _, p := range c.Parents {
-			if p.CommitHash == targetCommit {
-				return true
+		visited[cur] = struct{}{}
+		var parents []memrepo.ParentRef
+		if extra != nil {
+			if c, ok := extra[cur]; ok {
+				parents = c.Parents
 			}
 		}
-		cur = c.Parents[0].CommitHash
+		if parents == nil {
+			row, err := s.db.GetMemCommit(cur)
+			if err != nil {
+				continue
+			}
+			parents = commitFromRow(row).Parents
+		}
+		for _, p := range parents {
+			ph := strings.TrimSpace(p.CommitHash)
+			if ph == "" {
+				continue
+			}
+			if ph == targetHash {
+				return true
+			}
+			if _, seen := visited[ph]; !seen {
+				queue = append(queue, ph)
+			}
+		}
 	}
 	return false
+}
+
+func (s *Service) allCapsuleFragmentsPresent(targetRepo string, frags []store.FragmentRecord) bool {
+	for _, f := range frags {
+		if f.Forgotten {
+			continue
+		}
+		hdp := strings.TrimSpace(f.HDP)
+		if hdp == "" {
+			return false
+		}
+		if _, err := s.db.GetFragmentByHDP(targetRepo, hdp); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) commitTreesContentEqual(localCommitHash, remoteTreeHash string, capTrees map[string]memrepo.TreeObject) bool {
+	localRow, err := s.db.GetMemCommit(strings.TrimSpace(localCommitHash))
+	if err != nil {
+		return false
+	}
+	if localRow.TreeHash == "" && remoteTreeHash == "" {
+		return true
+	}
+	if localRow.TreeHash != "" && localRow.TreeHash == remoteTreeHash {
+		return true
+	}
+	localTr, err := s.loadTreeObject(localRow.TreeHash)
+	if err != nil || localTr == nil {
+		return false
+	}
+	remoteEntries, err := memrepo.FlattenTreeFromMap(remoteTreeHash, capTrees)
+	if err != nil {
+		return false
+	}
+	if len(localTr.Entries) != len(remoteEntries) {
+		return false
+	}
+	byPath := make(map[string]string, len(localTr.Entries))
+	for _, e := range localTr.Entries {
+		byPath[e.Path] = strings.ToLower(e.ContentSHA256)
+	}
+	for _, e := range remoteEntries {
+		want, ok := byPath[e.Path]
+		if !ok || want != strings.ToLower(e.ContentSHA256) {
+			return false
+		}
+	}
+	return true
 }
 
 type countingWriter struct {

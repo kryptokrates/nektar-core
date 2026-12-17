@@ -40,7 +40,7 @@ type commitSnapshotOpts struct {
 	// in the same RepoTx (creating only the signed 2-parent merge CommitObject + TransitionRecord + branch HEAD).
 	SkipSyntheticFragment bool
 	// ForceTainted marks any synthetic snapshot fragment as Tainted (preventing taint-washing on
-	// blob-only .nkt capsule imports or merges from quarantined fork/* branches).
+	// blob-only archive imports or merges from quarantined fork/* branches).
 	ForceTainted bool
 }
 
