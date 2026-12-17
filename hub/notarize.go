@@ -25,10 +25,13 @@ import (
 )
 
 const (
-	defaultNotarizeBatchWindow = 20 * time.Second
-	maxNotarizeBatchLeaves     = 512
-	maxNotarizeProofCache      = 4096
+	defaultNotarizeBatchWindow         = 20 * time.Second
+	maxNotarizeBatchLeaves             = 512
+	maxNotarizeProofCache              = 4096
+	minSponsoredNotarizeSpendableSats  = 280
 )
+
+var errNotarizerInsufficientFunds = errors.New("wallet: insufficient spendable funds")
 
 // NotarizeRootRequest is the strict zero-plaintext request accepted by `POST /v1/notarize/root`.
 // Any unknown JSON field is rejected fail-closed so user plaintext or Space metadata never enters the Hub.
@@ -143,8 +146,41 @@ func validateNotarizeRootRequest(body []byte) (NotarizeRootRequest, []byte, erro
 	return req, hubLeafBytes, nil
 }
 
+func (s *hubSponsoredNotarizer) checkSpendableFunds(ctx context.Context) error {
+	if s == nil || s.port == nil {
+		return errors.New("hub notarizer: chain port unavailable")
+	}
+	bCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	spendable, err := s.port.BalanceChecked(bCtx)
+	if err != nil {
+		// Transient balance probe error: let batch flush attempt and report the concrete wallet error.
+		return nil
+	}
+	if spendable < minSponsoredNotarizeSpendableSats {
+		return fmt.Errorf("%w: need at least %d sats, spendable %d sats",
+			errNotarizerInsufficientFunds, minSponsoredNotarizeSpendableSats, spendable)
+	}
+	return nil
+}
+
 func (s *hubSponsoredNotarizer) enqueue(ctx context.Context, hubLeafBytes []byte) (NotarizeRootResponse, error) {
 	hubLeafHex := core.ToHex(hubLeafBytes)
+	s.mu.Lock()
+	if s.proofCache != nil {
+		if cached, ok := s.proofCache.Get(hubLeafHex); ok {
+			s.mu.Unlock()
+			return cached, nil
+		}
+	}
+	s.mu.Unlock()
+
+	// Fast-fail before queueing into the 20s batch window when the sponsor wallet is below the
+	// minimum single-batch anchor cost so 0-sat clients fail over to secondary Hubs in <50ms.
+	if fErr := s.checkSpendableFunds(ctx); fErr != nil {
+		return NotarizeRootResponse{}, fErr
+	}
+
 	s.mu.Lock()
 	if s.proofCache != nil {
 		if cached, ok := s.proofCache.Get(hubLeafHex); ok {
@@ -431,6 +467,13 @@ func (n *Node) handleNotarizeRoot(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := notarizer.enqueue(r.Context(), hubLeafBytes)
 	if err != nil {
+		if errors.Is(err, errNotarizerInsufficientFunds) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+				"code":  "ERR_SPONSOR_INSUFFICIENT_FUNDS",
+				"error": err.Error(),
+			})
+			return
+		}
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
