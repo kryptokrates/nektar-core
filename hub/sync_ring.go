@@ -3,6 +3,7 @@ package hub
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -23,10 +24,12 @@ import (
 
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 	lru "github.com/hashicorp/golang-lru/v2"
 	"golang.org/x/time/rate"
 	_ "modernc.org/sqlite" // pure zero-CGO SQLite WAL ring store across Linux, macOS, and Windows
 
+	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
 )
 
@@ -40,6 +43,9 @@ const (
 	syncBurstPoWBits              = 14
 	syncPeerForwardQueueDepth     = 512
 	syncPeerForwardTimeout        = 8 * time.Second
+	defaultSyncFreeDailyPerPub    = 10
+	syncMaxIssuedPrefixes         = 4096
+	syncIssuedPrefixTTL           = 10 * time.Minute
 )
 
 var syncGroupTagRe = regexp.MustCompile(`^[0-9a-f]{32,64}$`)
@@ -91,9 +97,20 @@ type SyncRingPullResponse struct {
 type SyncRingStats struct {
 	Pushes     uint64
 	Pulls      uint64
+	PaidPushes uint64
+	Refused402 uint64
+	SatsEarned uint64
 	TotalRows  int64
 	TotalBytes int64
 }
+
+type syncIssuedPrefix struct {
+	owner        string
+	requiredSats uint64
+	expires      time.Time
+}
+
+type syncPaymentVerifier func(ctx context.Context, callerPubHex string, requiredSats uint64, paymentHeader string, consumePrefix func(string) (uint64, bool)) error
 
 type syncForwardJob struct {
 	req     SyncRingPushRequest
@@ -108,9 +125,19 @@ type hubSyncRing struct {
 	maxDeltasPerGrp  int
 	maxBytesPerGrp   int64
 	ttl              time.Duration
+	priceSats        uint64 // BRC-105 price per frame above freeDailyPerPub (0 = free self-hosted Hub)
+	freeDailyPerPub  int    // free onboarding frames/day per pubkey before BRC-105 HTTP 402 applies
 	callerLimiters   *lru.Cache[string, *rate.Limiter]
+	dailyFreeMu      sync.Mutex
+	dailyFreeUsed    *lru.Cache[string, int]
+	prefixMu         sync.Mutex
+	issuedPrefixes   map[string]syncIssuedPrefix
+	payVerifier      syncPaymentVerifier
 	pushes           atomic.Uint64
 	pulls            atomic.Uint64
+	paidPushes       atomic.Uint64
+	refused402       atomic.Uint64
+	satsEarned       atomic.Uint64
 	fwdCh            chan syncForwardJob
 	fwdStop          context.CancelFunc
 	fwdWG            sync.WaitGroup
@@ -166,7 +193,24 @@ CREATE INDEX IF NOT EXISTS idx_sync_frames_created ON sync_frames(created_at);
 	maxDeltas := parsePositiveEnvInt(getenv, "NEKTAR_SYNC_MAX_DELTAS_PER_GROUP", defaultSyncMaxDeltasPerGroup)
 	maxBytesMB := parsePositiveEnvInt(getenv, "NEKTAR_SYNC_MAX_BYTES_MB_PER_GROUP", int(defaultSyncMaxBytesPerGroup>>20))
 	ttlDays := parsePositiveEnvInt(getenv, "NEKTAR_SYNC_TTL_DAYS", defaultSyncTTLDays)
+	priceSats := uint64(0)
+	if getenv != nil {
+		if raw := strings.TrimSpace(getenv("NEKTAR_SYNC_RING_PRICE_SATS")); raw != "" {
+			if v, pErr := strconv.ParseUint(raw, 10, 64); pErr == nil {
+				priceSats = v
+			}
+		}
+	}
+	freeDaily := defaultSyncFreeDailyPerPub
+	if getenv != nil {
+		if raw := strings.TrimSpace(getenv("NEKTAR_SYNC_RING_FREE_DAILY_PER_PUB")); raw != "" {
+			if v, pErr := strconv.Atoi(raw); pErr == nil && v >= 0 {
+				freeDaily = v
+			}
+		}
+	}
 	cl, _ := lru.New[string, *rate.Limiter](4096)
+	df, _ := lru.New[string, int](8192)
 
 	return &hubSyncRing{
 		db:              db,
@@ -174,7 +218,11 @@ CREATE INDEX IF NOT EXISTS idx_sync_frames_created ON sync_frames(created_at);
 		maxDeltasPerGrp: maxDeltas,
 		maxBytesPerGrp:  int64(maxBytesMB) << 20,
 		ttl:             time.Duration(ttlDays) * 24 * time.Hour,
+		priceSats:       priceSats,
+		freeDailyPerPub: freeDaily,
 		callerLimiters:  cl,
+		dailyFreeUsed:   df,
+		issuedPrefixes:  make(map[string]syncIssuedPrefix),
 		fwdCh:           make(chan syncForwardJob, syncPeerForwardQueueDepth),
 	}, nil
 }
@@ -216,14 +264,89 @@ func (r *hubSyncRing) allowFreePush(callerPub string) bool {
 // ComputeSyncFrameHash returns the canonical deterministic 64-hex hash for an encrypted sync frame
 // so retries and Hub-to-Hub forwarding deduplicate cleanly regardless of local seq assignment.
 func ComputeSyncFrameHash(groupTag, writerPub string, ciphertext []byte) string {
-	h := sha256.New()
-	h.Write([]byte("nektar-sync-frame-v1:"))
-	h.Write([]byte(strings.ToLower(strings.TrimSpace(groupTag))))
-	h.Write([]byte{':'})
-	h.Write([]byte(strings.ToLower(strings.TrimSpace(writerPub))))
-	h.Write([]byte{':'})
-	h.Write(ciphertext)
-	return hex.EncodeToString(h.Sum(nil))
+	return bstack.ComputeSyncFrameHash(groupTag, writerPub, ciphertext)
+}
+
+func (r *hubSyncRing) isDuplicateFrame(ctx context.Context, groupTag, frameHash string) bool {
+	if r == nil || r.db == nil {
+		return false
+	}
+	var seq uint64
+	return r.db.QueryRowContext(ctx, `SELECT seq FROM sync_frames WHERE group_tag = ? AND frame_hash = ?`, groupTag, frameHash).Scan(&seq) == nil
+}
+
+func (r *hubSyncRing) hasFreeDailyQuota(writerPub string, now time.Time) bool {
+	if r == nil || r.priceSats == 0 {
+		return true
+	}
+	if r.freeDailyPerPub <= 0 {
+		return false
+	}
+	key := strings.ToLower(strings.TrimSpace(writerPub)) + "|" + now.UTC().Format("2006-01-02")
+	r.dailyFreeMu.Lock()
+	defer r.dailyFreeMu.Unlock()
+	used, _ := r.dailyFreeUsed.Get(key)
+	return used < r.freeDailyPerPub
+}
+
+func (r *hubSyncRing) consumeFreeDailyQuota(writerPub string, now time.Time) {
+	if r == nil || r.priceSats == 0 || r.freeDailyPerPub <= 0 {
+		return
+	}
+	key := strings.ToLower(strings.TrimSpace(writerPub)) + "|" + now.UTC().Format("2006-01-02")
+	r.dailyFreeMu.Lock()
+	used, _ := r.dailyFreeUsed.Get(key)
+	r.dailyFreeUsed.Add(key, used+1)
+	r.dailyFreeMu.Unlock()
+}
+
+func (r *hubSyncRing) issueBRC105Prefix(ownerLower string, requiredSats uint64, now time.Time) string {
+	var raw [16]byte
+	_, _ = rand.Read(raw[:])
+	prefix := base64.StdEncoding.EncodeToString(raw[:])
+	r.prefixMu.Lock()
+	if len(r.issuedPrefixes) >= syncMaxIssuedPrefixes {
+		for k, v := range r.issuedPrefixes {
+			if now.After(v.expires) {
+				delete(r.issuedPrefixes, k)
+			}
+		}
+		if len(r.issuedPrefixes) >= syncMaxIssuedPrefixes {
+			for k := range r.issuedPrefixes {
+				delete(r.issuedPrefixes, k)
+				break
+			}
+		}
+	}
+	r.issuedPrefixes[prefix] = syncIssuedPrefix{
+		owner:        ownerLower,
+		requiredSats: requiredSats,
+		expires:      now.Add(syncIssuedPrefixTTL),
+	}
+	r.prefixMu.Unlock()
+	r.refused402.Add(1)
+	return prefix
+}
+
+func (r *hubSyncRing) consumeBRC105PrefixFor(ownerLower string) func(prefix string) (uint64, bool) {
+	return func(prefix string) (uint64, bool) {
+		key := strings.TrimSpace(prefix)
+		if key == "" {
+			return 0, false
+		}
+		now := time.Now()
+		r.prefixMu.Lock()
+		defer r.prefixMu.Unlock()
+		rec, ok := r.issuedPrefixes[key]
+		if !ok {
+			return 0, false
+		}
+		delete(r.issuedPrefixes, key)
+		if now.After(rec.expires) || rec.owner != ownerLower {
+			return 0, false
+		}
+		return rec.requiredSats, true
+	}
 }
 
 func (r *hubSyncRing) push(ctx context.Context, groupTag, writerPub, prevHash string, ciphertext []byte, now time.Time) (SyncRingPushResponse, error) {
@@ -446,6 +569,9 @@ func (r *hubSyncRing) stats(ctx context.Context) SyncRingStats {
 	}
 	st.Pushes = r.pushes.Load()
 	st.Pulls = r.pulls.Load()
+	st.PaidPushes = r.paidPushes.Load()
+	st.Refused402 = r.refused402.Load()
+	st.SatsEarned = r.satsEarned.Load()
 	var cnt, sumBytes sql.NullInt64
 	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(LENGTH(ciphertext)), 0) FROM sync_frames`).Scan(&cnt, &sumBytes); err == nil {
 		st.TotalRows = cnt.Int64
@@ -593,7 +719,22 @@ func (n *Node) handleSyncRingPush(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
-	if !isTrustedPeerRelay && !n.syncRing.allowFreePush(writerPub) {
+	frameHash := ComputeSyncFrameHash(req.GroupTag, writerPub, ciphertext)
+	paidSats := uint64(0)
+	usedFreeQuota := false
+	if !isTrustedPeerRelay && n.syncRing.priceSats > 0 && !n.syncRing.isDuplicateFrame(r.Context(), strings.ToLower(strings.TrimSpace(req.GroupTag)), frameHash) {
+		if n.syncRing.hasFreeDailyQuota(writerPub, now) {
+			usedFreeQuota = true
+		} else {
+			var ok bool
+			paidSats, ok = n.enforceSyncRingBRC105(w, r, writerPub, now)
+			if !ok {
+				return
+			}
+		}
+	}
+
+	if !isTrustedPeerRelay && paidSats == 0 && !n.syncRing.allowFreePush(writerPub) {
 		powSol := strings.TrimSpace(r.Header.Get("X-Nektar-PoW"))
 		if powSol == "" {
 			powSol = strings.TrimSpace(req.PoW)
@@ -613,6 +754,15 @@ func (n *Node) handleSyncRingPush(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
+	}
+	if !res.Duplicate {
+		if paidSats > 0 {
+			n.syncRing.paidPushes.Add(1)
+			n.syncRing.satsEarned.Add(paidSats)
+			w.Header().Set("X-BSV-Payment-Satoshis-Paid", strconv.FormatUint(paidSats, 10))
+		} else if usedFreeQuota {
+			n.syncRing.consumeFreeDailyQuota(writerPub, now)
+		}
 	}
 
 	if !res.Duplicate {
@@ -648,6 +798,63 @@ func (n *Node) handleSyncRingPush(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusOK
 	}
 	writeJSON(w, status, res)
+}
+
+func (n *Node) hostIdentityPubHex(ctx context.Context) string {
+	if n == nil || n.hostWallet == nil {
+		return ""
+	}
+	res, err := n.hostWallet.GetPublicKey(ctx, sdkwallet.GetPublicKeyArgs{IdentityKey: true}, "nektar-hub")
+	if err != nil || res == nil || res.PublicKey == nil {
+		return ""
+	}
+	return strings.ToLower(hex.EncodeToString(res.PublicKey.Compressed()))
+}
+
+// SetSyncRingPaymentVerifier overrides the BRC-105 payment verifier for /v1/sync/push (primarily for tests).
+func (n *Node) SetSyncRingPaymentVerifier(fn func(ctx context.Context, callerPubHex string, requiredSats uint64, paymentHeader string, consumePrefix func(string) (uint64, bool)) error) {
+	if n == nil || n.syncRing == nil {
+		return
+	}
+	n.syncRing.payVerifier = fn
+}
+
+func (n *Node) enforceSyncRingBRC105(w http.ResponseWriter, r *http.Request, writerPub string, now time.Time) (uint64, bool) {
+	reqSats := n.syncRing.priceSats
+	payHdr := strings.TrimSpace(r.Header.Get("X-BSV-Payment"))
+	if payHdr == "" {
+		prefix := n.syncRing.issueBRC105Prefix(writerPub, reqSats, now)
+		payee := n.hostIdentityPubHex(r.Context())
+		w.Header().Set("X-BSV-Payment-Version", "1.0")
+		w.Header().Set("X-BSV-Payment-Protocol", "BRC-105")
+		w.Header().Set("X-BSV-Payment-Satoshis-Required", strconv.FormatUint(reqSats, 10))
+		w.Header().Set("X-BSV-Payment-Derivation-Prefix", prefix)
+		if payee != "" {
+			w.Header().Set("X-BSV-Payment-Payee", payee)
+		}
+		writeJSON(w, http.StatusPaymentRequired, map[string]any{
+			"code":             "ERR_PAYMENT_REQUIRED",
+			"error":            fmt.Sprintf("daily free Hub mailbox quota (%d frames/day) exceeded; direct P2P GASP is always 0 sats, or pay %d sats via BRC-105 X-BSV-Payment", n.syncRing.freeDailyPerPub, reqSats),
+			"satoshisRequired": reqSats,
+			"freeDailyLimit":   n.syncRing.freeDailyPerPub,
+			"derivationPrefix": prefix,
+			"payee":            payee,
+		})
+		return 0, false
+	}
+	verifier := n.syncRing.payVerifier
+	if verifier == nil {
+		verifier = n.verifyBstoreBRC105Payment
+	}
+	if err := verifier(r.Context(), writerPub, reqSats, payHdr, n.syncRing.consumeBRC105PrefixFor(writerPub)); err != nil {
+		n.syncRing.refused402.Add(1)
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"code":  "ERR_PAYMENT_INVALID",
+			"error": "BRC-105 payment verification failed: " + err.Error(),
+		})
+		return 0, false
+	}
+	return reqSats, true
 }
 
 func (n *Node) handleSyncRingPull(w http.ResponseWriter, r *http.Request) {

@@ -83,6 +83,10 @@ func (n *Node) Handler() http.Handler {
 		mux.Handle("GET /v1/sync/pull", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRingPull)))
 		mux.Handle("GET /v1/sync/head", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRingHead)))
 	}
+	if n.syncRendezvous != nil {
+		mux.Handle("POST /v1/sync/rendezvous", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRendezvousPost)))
+		mux.Handle("GET /v1/sync/rendezvous", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRendezvousGet)))
+	}
 	mux.Handle("POST /v1/notarize/root", n.withBRC104Optional(http.HandlerFunc(n.handleNotarizeRoot)))
 	mux.HandleFunc("GET /v1/notarize/proof/{hubLeaf}", n.handleGetNotarizeProof)
 	mux.HandleFunc("GET /v1/packs", n.handleListPacks)
@@ -358,10 +362,19 @@ func (n *Node) buildHubMetricsPayload() []byte {
 		sCtx, sCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		srs := n.syncRing.stats(sCtx)
 		sCancel()
-		writeHubPromCounter(&b, "nektar_hub_sync_pushes_total", "Total durable 0-sat encrypted sync frames pushed.", netLbl, float64(srs.Pushes))
-		writeHubPromCounter(&b, "nektar_hub_sync_pulls_total", "Total durable 0-sat encrypted sync pull requests.", netLbl, float64(srs.Pulls))
+		writeHubPromCounter(&b, "nektar_hub_sync_pushes_total", "Total durable encrypted sync frames pushed.", netLbl, float64(srs.Pushes))
+		writeHubPromCounter(&b, "nektar_hub_sync_pulls_total", "Total durable encrypted sync pull requests.", netLbl, float64(srs.Pulls))
+		writeHubPromCounter(&b, "nektar_hub_sync_ring_paid_total", "Total BRC-105 paid Hub mailbox sync frames pushed.", netLbl, float64(srs.PaidPushes))
+		writeHubPromCounter(&b, "nektar_hub_sync_ring_refused_402_total", "Total unpaid Hub mailbox sync pushes refused with HTTP 402.", netLbl, float64(srs.Refused402))
+		writeHubPromCounter(&b, "nektar_hub_sync_ring_sats_earned_total", "Total satoshis earned via BRC-105 Hub mailbox sync metering.", netLbl, float64(srs.SatsEarned))
 		writeHubPromGauge(&b, "nektar_hub_sync_ring_frames", "Stored encrypted delta frames in the Hub sync ring.", netLbl, float64(srs.TotalRows))
 		writeHubPromGauge(&b, "nektar_hub_sync_ring_bytes", "Stored encrypted delta bytes in the Hub sync ring.", netLbl, float64(srs.TotalBytes))
+	}
+	if n.syncRendezvous != nil {
+		writeHubPromCounter(&b, "nektar_hub_sync_rendezvous_knocks_total", "Total ephemeral RAM-only ICE signaling knocks posted.", netLbl, float64(n.syncRendezvous.knocks.Load()))
+	}
+	if n.stunSrv != nil {
+		writeHubPromCounter(&b, "nektar_hub_stun_requests_total", "Total RFC 5389 STUN Binding responses served by this Hub.", netLbl, float64(n.stunSrv.Requests()))
 	}
 	ps := n.PeerPushStats()
 	writeHubPromCounter(&b, "nektar_hub_push_sent_total", "Total admitted carriers pushed asynchronously to sibling Hubs.", netLbl, float64(ps.Sent))
@@ -1063,6 +1076,15 @@ func (n *Node) handleManifestJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	if n.syncRing != nil && metanet != nil {
 		metanet["sync"] = bareOrigin + "/v1/sync"
+		syncP2P := map[string]any{
+			"rendezvousUrl":    bareOrigin + "/v1/sync/rendezvous",
+			"mailboxPriceSats": n.syncRing.priceSats,
+			"freeDailyFrames":  n.syncRing.freeDailyPerPub,
+		}
+		if n.stunSrv != nil {
+			syncP2P["stunAddr"] = n.stunSrv.Addr()
+		}
+		metanet["syncP2P"] = syncP2P
 	}
 	writeJSONWithETag(w, r, doc)
 }

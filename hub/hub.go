@@ -54,8 +54,9 @@ import (
 	"github.com/kryptokrates/nektar-core/eventbus"
 	"github.com/kryptokrates/nektar-core/fabric"
 	policy "github.com/kryptokrates/nektar-core/guard"
-	"github.com/kryptokrates/nektar-core/telemetry"
 	nektarmod "github.com/kryptokrates/nektar-core/module"
+	"github.com/kryptokrates/nektar-core/p2pgasp"
+	"github.com/kryptokrates/nektar-core/telemetry"
 )
 
 func init() {
@@ -245,6 +246,8 @@ type Node struct {
 	relayMgr            *hubRelayManager
 	bboxFastlane        *hubBboxFastlane
 	syncRing            *hubSyncRing
+	syncRendezvous      *hubSyncRendezvous
+	stunSrv             *p2pgasp.STUNServer
 	notarizer           *hubSponsoredNotarizer
 	httpClient          *http.Client
 	metricsToken        string
@@ -500,6 +503,18 @@ func NewNode(cfg Config) (*Node, error) {
 	} else {
 		n.syncRing = sr
 	}
+	n.syncRendezvous = newHubSyncRendezvous()
+	stunListen := strings.TrimSpace(cfg.STUNListenAddr)
+	if stunListen == "" {
+		stunListen = strings.TrimSpace(getenv("NEKTAR_HUB_STUN_LISTEN"))
+	}
+	if stunListen != "" {
+		if ss, stErr := p2pgasp.StartSTUNServer(stunListen); stErr != nil {
+			log.Printf("hub: optional STUN server %s skipped: %v", stunListen, stErr)
+		} else {
+			n.stunSrv = ss
+		}
+	}
 	n.startSyncRingForwarder()
 	n.ready.Store(true)
 
@@ -524,6 +539,9 @@ func (n *Node) blobGCLoop() {
 				pCtx, pCancel := context.WithTimeout(n.modCtx, 10*time.Second)
 				n.syncRing.pruneExpired(pCtx, time.Now())
 				pCancel()
+			}
+			if n.syncRendezvous != nil {
+				n.syncRendezvous.prune(time.Now())
 			}
 			if n.oeStore != nil {
 				gcCtx, cancel := context.WithTimeout(n.modCtx, 30*time.Second)
@@ -2011,6 +2029,9 @@ func (n *Node) Close() error {
 		close(n.stopCh)
 	})
 	n.wg.Wait()
+	if n.stunSrv != nil {
+		_ = n.stunSrv.Close()
+	}
 	if n.syncRing != nil {
 		_ = n.syncRing.close()
 	}

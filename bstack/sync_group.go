@@ -32,13 +32,15 @@ const (
 )
 
 // SyncTransportMode selects the underlying delta delivery plane for personal multi-device sync.
-//   - "ring"  : 0-sat BRC-104 durable Hub sync ring + scoped O(1) SSE wakeups (default)
+//   - "auto"  : Direct LAN/WAN P2P GASP (0 sats, 0 Hub bytes) with automatic Hub mailbox fallback for sleeping peers (default)
+//   - "p2p"   : Strictly zero-Hub direct LAN/WAN P2P GASP only (never pushes deltas to Hub mailbox)
+//   - "ring"  : Durable Hub sync ring + scoped O(1) SSE wakeups (also accepts direct P2P if discovered)
 //   - "blogs" : Funded on-chain LightBSV `blogs` (`blb\x01` + `bla\x01` + GASP) + scoped SSE wakeups
-//   - "auto"  : Uses "blogs" when wallet is funded and blogs stream is configured, else "ring"
 const (
+	SyncTransportAuto  = "auto"
+	SyncTransportP2P   = "p2p"
 	SyncTransportRing  = "ring"
 	SyncTransportBlogs = "blogs"
-	SyncTransportAuto  = "auto"
 )
 
 // SyncDevice represents one paired laptop/agent daemon inside a user's personal sync group.
@@ -131,15 +133,32 @@ func DeriveSyncGroupTag(groupID string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// NormalizeSyncTransport normalizes transport mode, defaulting to 0-sat "ring".
+// ComputeSyncFrameHash returns the canonical deterministic 64-hex hash for an encrypted sync frame
+// so direct P2P GASP and Hub sync ring deduplicate identically regardless of transport path.
+func ComputeSyncFrameHash(groupTag, writerPub string, ciphertext []byte) string {
+	h := sha256.New()
+	h.Write([]byte("nektar-sync-frame-v1:"))
+	h.Write([]byte(strings.ToLower(strings.TrimSpace(groupTag))))
+	h.Write([]byte{':'})
+	h.Write([]byte(strings.ToLower(strings.TrimSpace(writerPub))))
+	h.Write([]byte{':'})
+	h.Write(ciphertext)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// NormalizeSyncTransport normalizes transport mode, defaulting to "auto" (direct P2P first, Hub fallback).
 func NormalizeSyncTransport(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case SyncTransportP2P:
+		return SyncTransportP2P
+	case SyncTransportRing:
+		return SyncTransportRing
 	case SyncTransportBlogs:
 		return SyncTransportBlogs
-	case SyncTransportAuto:
+	case SyncTransportAuto, "":
 		return SyncTransportAuto
 	default:
-		return SyncTransportRing
+		return SyncTransportAuto
 	}
 }
 
@@ -470,6 +489,92 @@ func decodeEpochKey(b64 string) ([]byte, error) {
 		return nil, errors.New("sync crypto: invalid 32-byte epoch key")
 	}
 	return raw, nil
+}
+
+func syncOpaqueAAD(domain, groupTag string, epoch uint64, writerPub string) []byte {
+	return []byte(fmt.Sprintf("%s:%s:%d:%s",
+		strings.TrimSpace(domain),
+		strings.ToLower(strings.TrimSpace(groupTag)),
+		epoch,
+		strings.ToLower(strings.TrimSpace(writerPub)),
+	))
+}
+
+// SealSyncOpaque encrypts an arbitrary domain-separated payload (e.g. LAN beacon or ICE signaling card)
+// end-to-end with AES-256-GCM bound to (domain, groupTag, epoch, writerPub).
+func (g *SyncGroupConfig) SealSyncOpaque(domain, writerPub string, plain []byte) ([]byte, error) {
+	if g == nil {
+		return nil, errors.New("sync crypto: nil group config")
+	}
+	key, err := decodeEpochKey(g.EpochKeyB64)
+	if err != nil {
+		return nil, err
+	}
+	blk, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(blk)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	aad := syncOpaqueAAD(domain, g.GroupTag, g.Epoch, writerPub)
+	ct := gcm.Seal(nil, nonce, plain, aad)
+	out := make([]byte, 0, syncEnvelopeHeaderLen+len(ct))
+	out = append(out, syncEnvelopeMagic...)
+	var epBuf [8]byte
+	binary.BigEndian.PutUint64(epBuf[:], g.Epoch)
+	out = append(out, epBuf[:]...)
+	out = append(out, nonce...)
+	out = append(out, ct...)
+	return out, nil
+}
+
+// OpenSyncOpaque authenticates and decrypts an opaque NKSY payload sealed with SealSyncOpaque.
+// Rejects payloads from revoked devices or with mismatched domain/group/writer AAD.
+func (g *SyncGroupConfig) OpenSyncOpaque(domain, writerPub string, wire []byte) ([]byte, error) {
+	if g == nil {
+		return nil, errors.New("sync crypto: nil group config")
+	}
+	wPub := strings.ToLower(strings.TrimSpace(writerPub))
+	if wPub != "" && g.IsDeviceRevoked(wPub) {
+		return nil, fmt.Errorf("sync crypto: rejected payload from revoked device %s", wPub)
+	}
+	if len(wire) <= syncEnvelopeHeaderLen || string(wire[:4]) != syncEnvelopeMagic {
+		return nil, errors.New("sync crypto: invalid NKSY payload header")
+	}
+	epoch := binary.BigEndian.Uint64(wire[4:12])
+	keyB64 := ""
+	if epoch == g.Epoch {
+		keyB64 = g.EpochKeyB64
+	} else if g.PrevEpochKeys != nil {
+		keyB64 = g.PrevEpochKeys[epoch]
+	}
+	if keyB64 == "" {
+		return nil, fmt.Errorf("sync crypto: no key for epoch %d (local epoch=%d)", epoch, g.Epoch)
+	}
+	key, err := decodeEpochKey(keyB64)
+	if err != nil {
+		return nil, err
+	}
+	blk, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(blk)
+	if err != nil {
+		return nil, err
+	}
+	aad := syncOpaqueAAD(domain, g.GroupTag, epoch, wPub)
+	plain, err := gcm.Open(nil, wire[12:24], wire[24:], aad)
+	if err != nil {
+		return nil, fmt.Errorf("sync crypto: decrypt failed: %w", err)
+	}
+	return plain, nil
 }
 
 // SealSyncEnvelope encrypts env end-to-end with AES-256-GCM bound to (groupTag, epoch, writerPub).

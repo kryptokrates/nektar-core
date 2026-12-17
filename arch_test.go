@@ -33,12 +33,13 @@ var packageLayer = map[string]int{
 	"receipt":     1,
 	"wallet":      1,
 
-	// Layer 2: chain port, Git-DAG memrepo, archive/SPV verification, backup, overlay module, testkit.
+	// Layer 2: chain port, Git-DAG memrepo, archive/SPV verification, backup, overlay module, p2p GASP, testkit.
 	"archive": 2,
 	"backup":  2,
 	"chain":   2,
 	"memrepo": 2,
 	"module":  2,
+	"p2pgasp": 2,
 	"testkit": 2,
 
 	// Layer 3: shared verifiable memory engine, discovery, and LightBSV hub host.
