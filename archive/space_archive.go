@@ -213,8 +213,13 @@ func IsNektarArchiveZIP(raw []byte) bool {
 }
 
 func validateArchiveEntryPath(name string) error {
-	if name == "" || strings.HasPrefix(name, "/") || strings.HasPrefix(name, "\\") || strings.Contains(name, "\\") {
+	if name == "" || strings.HasPrefix(name, "/") || strings.HasPrefix(name, "\\") || strings.Contains(name, "\\") || strings.ContainsRune(name, '\x00') {
 		return fmt.Errorf("invalid archive entry path %q", name)
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("control character in archive entry path %q", name)
+		}
 	}
 	clean := path.Clean(name)
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || clean != strings.TrimSuffix(name, "/") {
