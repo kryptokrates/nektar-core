@@ -195,9 +195,9 @@ func loadPublicChirpAllowlist(db *store.DB) map[[32]byte]struct{} {
 	return pubChirps
 }
 
-// DefaultUniversalVerifyBaseURL is the fragment-preserving public verification portal URL.
-// Using `#` ensures `nektarr1.*` receipt tokens remain in the browser URL fragment (never leaked in server logs/Referers).
-const DefaultUniversalVerifyBaseURL = "https://nektar.run/verify#"
+// DefaultUniversalVerifyBaseURL is the local node verification route for `nektarr1.*` receipt tokens
+// (zero dependency on any hosted verifier portal).
+const DefaultUniversalVerifyBaseURL = "/v1/verify/"
 
 // New constructs a core verifiable memory Service.
 func New(db *store.DB, port *chain.Port, groups *bstack.GroupRegistry, objects bstack.ObjectStore, cfg Config) (*Service, error) {
@@ -232,7 +232,7 @@ func New(db *store.DB, port *chain.Port, groups *bstack.GroupRegistry, objects b
 	baseURL := strings.TrimSpace(cfg.VerifyBaseURL)
 	if baseURL == "" {
 		baseURL = DefaultUniversalVerifyBaseURL
-	} else if !strings.HasSuffix(baseURL, "#") {
+	} else if !strings.HasSuffix(baseURL, "#") && !strings.HasSuffix(baseURL, "/") {
 		baseURL = strings.TrimRight(baseURL, "/")
 	}
 	mid := cfg.ModelID

@@ -205,8 +205,8 @@ func buildArchiveReadme(cap *MemoryCapsule, noteCount, traceCount int) []byte {
 	}
 	b.WriteString("\n## Open & Verify\n\n")
 	b.WriteString("- **Read anywhere:** Unzip and open `MEMORY.md` or `notes/` in Obsidian, VS Code, Cursor, Claude, or any editor.\n")
-	b.WriteString("- **Verify offline (CLI):** `nektar verify <this-file.zip>`\n")
-	b.WriteString("- **Verify offline (Browser):** Drop this `.zip` on https://nektar.run/verify\n")
+	b.WriteString("- **Verify offline (CLI):** `nektar verify <this-file.zip>` or `nektar-memory verify <this-file.zip>`\n")
+	b.WriteString("- **Adopt into your agent memory:** `nektar-memory adopt <this-file.zip>` (verified offline & quarantined)\n")
 	b.WriteString("- **Import into Nektar:** `nektar import <this-file.zip>` (preserves full Git history & BSV proofs)\n\n")
 	fmt.Fprintf(&b, "> **Honesty Notice:** %s\n", archiveTruthNote)
 	return []byte(b.String())

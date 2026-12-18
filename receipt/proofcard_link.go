@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	// DefaultVerifyPortalURL is the public, zero-upload browser Proof Card verifier.
-	// URL `#` fragments never leave the reader's browser over HTTP.
-	DefaultVerifyPortalURL = "https://nektar.run/verify"
+	// DefaultVerifyPortalURL is empty by default so proof links remain self-contained offline
+	// `#archive=` / `#bundle=` fragments (paired with standalone `.proof.html` cards) rather than
+	// depending on any hosted verifier website.
+	DefaultVerifyPortalURL = ""
 
 	// MaxShareableURLPayloadBytes caps raw `.zip` / deflated `.receipt.json` payloads embedded in `#` URLs
 	// so generated links stay comfortably within modern browser URL limits (~64 KiB encoded).

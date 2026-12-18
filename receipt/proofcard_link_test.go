@@ -26,11 +26,11 @@ func TestProofCardBundleURLRoundTrip(t *testing.T) {
 
 func TestProofCardArchiveURLRoundTripAndSizeGuard(t *testing.T) {
 	fakeZip := append([]byte("PK\x03\x04"), bytes.Repeat([]byte("nektar-work-capsule"), 20)...)
-	link, err := EncodeProofCardArchiveURL("https://nektar.run/verify/", fakeZip)
+	link, err := EncodeProofCardArchiveURL("https://example.local/proof/", fakeZip)
 	if err != nil {
 		t.Fatalf("EncodeProofCardArchiveURL: %v", err)
 	}
-	if !strings.HasPrefix(link, "https://nektar.run/verify#archive=") {
+	if !strings.HasPrefix(link, "https://example.local/proof#archive=") {
 		t.Fatalf("unexpected archive link: %s", link)
 	}
 	got, err := DecodeProofCardArchiveFragment(link)
