@@ -12,6 +12,7 @@ import (
 	"github.com/kryptokrates/nektar-core/core"
 	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/lattice"
+	"github.com/kryptokrates/nektar-core/memrepo"
 	reasoning "github.com/kryptokrates/nektar-core/receipt"
 	"github.com/kryptokrates/nektar-core/store"
 )
@@ -82,6 +83,18 @@ type OpenPlaintextOpts struct {
 // OpenFragmentPlaintext decrypts/opens a stored fragment record under opts.
 func (s *Service) OpenFragmentPlaintext(ctx context.Context, r store.FragmentRecord, opts OpenPlaintextOpts) ([]byte, bool) {
 	return s.openFragmentPlaintext(ctx, r, openPlaintextOpts{
+		principal:       opts.Principal,
+		callerPub:       opts.CallerPub,
+		clearance:       opts.Clearance,
+		keyRing:         opts.KeyRing,
+		disallowBorg:    opts.DisallowBorg,
+		disallowPrivate: opts.DisallowPrivate,
+	})
+}
+
+// OpenBlobPlaintext decrypts/opens a Git BlobObject under opts (respecting CLKA/Borg clearance).
+func (s *Service) OpenBlobPlaintext(ctx context.Context, b memrepo.BlobObject, opts OpenPlaintextOpts) ([]byte, bool) {
+	return s.openBlobPlaintext(ctx, b, openPlaintextOpts{
 		principal:       opts.Principal,
 		callerPub:       opts.CallerPub,
 		clearance:       opts.Clearance,

@@ -496,14 +496,83 @@ func (s *Service) recallUnscoped(ctx context.Context, in RecallInput) ([]Recalle
 	if err != nil {
 		return nil, err
 	}
+	allowedBlobs, allowedPathSHA, ancestrySeqs, hasMainTree, _ := s.ActiveBranchFilter(ctx, in.Shard, memrepo.DefaultBranch)
 	records := make([]store.FragmentRecord, 0, len(rawRecords))
-	for _, r := range rawRecords {
-		if core.NormalizeRecordClass(r.RecordClass) == core.RecordClassTrace {
-			continue
+	if hasMainTree {
+		if in.IncludeSuperseded {
+			for _, r := range rawRecords {
+				if core.NormalizeRecordClass(r.RecordClass) == core.RecordClassTrace {
+					continue
+				}
+				if len(ancestrySeqs) > 0 && !ancestrySeqs[r.Seq] {
+					continue
+				}
+				records = append(records, r)
+			}
+		} else {
+			// Match each active TreeEntry on main to its latest corresponding fragment (preferring ancestry seqs),
+			// preventing unmerged side-branch fragments from leaking into main recall.
+			bestByBlob := make(map[string]store.FragmentRecord, len(allowedBlobs))
+			bestByPathSHA := make(map[string]store.FragmentRecord, len(allowedPathSHA))
+			for _, r := range rawRecords {
+				if core.NormalizeRecordClass(r.RecordClass) == core.RecordClassTrace || r.Forgotten {
+					continue
+				}
+				if r.BlobHash != "" && allowedBlobs[r.BlobHash] {
+					prev, ok := bestByBlob[r.BlobHash]
+					if !ok || (ancestrySeqs[r.Seq] && !ancestrySeqs[prev.Seq]) || (ancestrySeqs[r.Seq] == ancestrySeqs[prev.Seq] && r.Seq > prev.Seq) {
+						bestByBlob[r.BlobHash] = r
+					}
+				}
+				if r.Path != "" && r.ContentSHA256 != "" {
+					k := r.Path + "\x00" + strings.ToLower(r.ContentSHA256)
+					if allowedPathSHA[k] {
+						prev, ok := bestByPathSHA[k]
+						if !ok || (ancestrySeqs[r.Seq] && !ancestrySeqs[prev.Seq]) || (ancestrySeqs[r.Seq] == ancestrySeqs[prev.Seq] && r.Seq > prev.Seq) {
+							bestByPathSHA[k] = r
+						}
+					}
+				}
+			}
+			seenSeq := make(map[int64]bool, len(bestByBlob))
+			for _, r := range bestByBlob {
+				if !seenSeq[r.Seq] {
+					seenSeq[r.Seq] = true
+					records = append(records, r)
+				}
+			}
+			for _, r := range bestByPathSHA {
+				if !seenSeq[r.Seq] {
+					seenSeq[r.Seq] = true
+					records = append(records, r)
+				}
+			}
+			// Preserve deterministic ascending Seq order (same as ListFragments).
+			for i := 1; i < len(records); i++ {
+				for j := i; j > 0 && records[j].Seq < records[j-1].Seq; j-- {
+					records[j], records[j-1] = records[j-1], records[j]
+				}
+			}
 		}
-		records = append(records, r)
+	} else {
+		for _, r := range rawRecords {
+			if core.NormalizeRecordClass(r.RecordClass) == core.RecordClassTrace {
+				continue
+			}
+			records = append(records, r)
+		}
 	}
 	superseded := s.CollectSupersededSeqs(in.Shard)
+	if hasMainTree && len(ancestrySeqs) > 0 && len(superseded) > 0 {
+		// Ignore supersedes edges authored on unmerged side branches so they never hide active main fragments.
+		filteredSup := make(map[int64]int64, len(superseded))
+		for targetSeq, supSeq := range superseded {
+			if ancestrySeqs[supSeq] {
+				filteredSup[targetSeq] = supSeq
+			}
+		}
+		superseded = filteredSup
+	}
 
 	s.mu.RLock()
 	polText := s.policyText

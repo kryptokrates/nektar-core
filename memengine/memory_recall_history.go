@@ -101,6 +101,7 @@ func (s *Service) recallAtCommit(ctx context.Context, in RecallInput) ([]Recalle
 		}
 	}
 
+	ancestrySeqs := s.commitAncestrySeqs(in.Shard, c.CommitHash)
 	out := make([]RecalledFragment, 0, len(tr.Entries))
 	for idx, e := range tr.Entries {
 		b, ok := blobs[e.BlobHash]
@@ -111,6 +112,9 @@ func (s *Service) recallAtCommit(ctx context.Context, in RecallInput) ([]Recalle
 		var val FragmentValidity
 		if hasFrag {
 			val = s.EvaluateFragmentValidityUpTo(in.Shard, matched.Seq, commitMaxSeq, c.Timestamp)
+			if val.FragmentSupersededBy != "" && isSameShardRefOutsideAncestry(val.FragmentSupersededBy, in.Shard, ancestrySeqs) {
+				val.FragmentSupersededBy = ""
+			}
 			if !in.IncludeSuperseded && val.FragmentInvalid() {
 				continue
 			}
@@ -281,4 +285,107 @@ func (s *Service) verifyAnchoredCommitSPV(ctx context.Context, shard string, c m
 		}
 	}
 	return false
+}
+
+// ActiveBranchFilter returns the active TreeObject blob hashes, path->blobHash map,
+// and ancestor commit seqs/hashes reachable from `branch`'s current head commit in `shard`.
+// When `hasTree` is false (e.g. a legacy/unbranched shard without a mem_branches row, or a
+// single-branch `main` shard with no side branches), callers fall back cleanly with O(1) cost.
+func (s *Service) ActiveBranchFilter(
+	ctx context.Context,
+	shard, branch string,
+) (blobs map[string]bool, pathSHA map[string]bool, ancestrySeqs map[int64]bool, hasTree bool, err error) {
+	if s == nil || s.db == nil {
+		return nil, nil, nil, false, nil
+	}
+	brName := strings.TrimSpace(branch)
+	if brName == "" {
+		brName = memrepo.DefaultBranch
+	}
+	if brName == memrepo.DefaultBranch {
+		branches, lErr := s.db.ListMemBranches(shard)
+		if lErr != nil || len(branches) <= 1 {
+			// Fast path: single-branch (or unbranched) shard has zero side branches to isolate from.
+			return nil, nil, nil, false, nil
+		}
+	}
+	br, bErr := s.db.GetMemBranch(shard, brName)
+	if bErr != nil || strings.TrimSpace(br.HeadCommit) == "" {
+		return nil, nil, nil, false, nil
+	}
+	row, cErr := s.db.GetMemCommit(br.HeadCommit)
+	if cErr != nil {
+		return nil, nil, nil, false, cErr
+	}
+	c := commitFromRow(row)
+	tr, tErr := s.loadTreeObjectForRepo(shard, c.Seq, c.TreeHash)
+	if tErr != nil || tr == nil {
+		return nil, nil, nil, false, tErr
+	}
+	blobs = make(map[string]bool, len(tr.Entries))
+	pathSHA = make(map[string]bool, len(tr.Entries))
+	for _, e := range tr.Entries {
+		if e.BlobHash != "" {
+			blobs[e.BlobHash] = true
+		}
+		if e.Path != "" && e.ContentSHA256 != "" {
+			pathSHA[e.Path+"\x00"+strings.ToLower(e.ContentSHA256)] = true
+		}
+	}
+	ancestrySeqs = s.commitAncestrySeqs(shard, c.CommitHash)
+	return blobs, pathSHA, ancestrySeqs, true, nil
+}
+
+// commitAncestrySeqs walks the Git parent DAG starting from headCommitHash and returns
+// every non-zero fragment Seq reachable along all ancestor commits (including merge parents).
+func (s *Service) commitAncestrySeqs(shard, headCommitHash string) map[int64]bool {
+	out := make(map[int64]bool)
+	if s == nil || s.db == nil || strings.TrimSpace(headCommitHash) == "" {
+		return out
+	}
+	visited := make(map[string]bool, 32)
+	queue := []string{strings.TrimSpace(headCommitHash)}
+	for len(queue) > 0 && len(visited) < 4096 {
+		cur := queue[0]
+		queue = queue[1:]
+		if cur == "" || visited[cur] {
+			continue
+		}
+		visited[cur] = true
+		row, err := s.db.GetMemCommit(cur)
+		if err != nil {
+			continue
+		}
+		c := commitFromRow(row)
+		if c.Repo != "" && shard != "" && c.Repo != shard {
+			continue
+		}
+		if c.Seq > 0 {
+			out[c.Seq] = true
+		}
+		for _, p := range c.Parents {
+			if p.CommitHash != "" && !visited[p.CommitHash] {
+				queue = append(queue, p.CommitHash)
+			}
+		}
+	}
+	return out
+}
+
+func isSameShardRefOutsideAncestry(ref, shard string, ancestry map[int64]bool) bool {
+	if len(ancestry) == 0 {
+		return false
+	}
+	sh, rest, ok := strings.Cut(strings.TrimSpace(ref), "#")
+	if !ok || sh != shard {
+		return false
+	}
+	if seqStr, _, hasClaim := strings.Cut(rest, "#"); hasClaim {
+		rest = seqStr
+	}
+	var seq int64
+	if _, err := fmt.Sscanf(rest, "%d", &seq); err != nil || seq <= 0 {
+		return false
+	}
+	return !ancestry[seq]
 }
