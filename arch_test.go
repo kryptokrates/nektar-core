@@ -1,10 +1,12 @@
 package nektarcore_test
 
 import (
+	"bytes"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -202,4 +204,79 @@ func TestArchGuardedBEEFParsing(t *testing.T) {
 			return true
 		})
 	})
+}
+
+// TestArchFileSizeRatchet prevents production Go files from regrowing into unmaintainable mega-files.
+// Hard ceiling: zero production .go files >= 1200 LOC.
+// New-file ceiling: <= 750 LOC unless pinned in legacyFileLineCeilings (ratchet only tightens over time).
+func TestArchFileSizeRatchet(t *testing.T) {
+	const (
+		hardMaxProdLines    = 1200
+		defaultMaxProdLines = 750
+	)
+	legacyFileLineCeilings := map[string]int{
+		"archive/space_archive.go":                901,
+		"bstack/bfinger_record.go":                941,
+		"bstack/blogs_stream.go":                  1091,
+		"bstack/blogs_sync_stream.go":             1030,
+		"bstack/bsecret_vault.go":                 841,
+		"bstack/carrier_trees.go":                 1161,
+		"bstack/module.go":                        959,
+		"bstack/wire_cbor.go":                     881,
+		"chain/broadcaster.go":                    965,
+		"chain/port.go":                           803,
+		"core/abox_index.go":                      1099,
+		"core/schema.go":                          914,
+		"core/spendguard.go":                      1182,
+		"discovery/directory_peers.go":            981,
+		"fabric/fabric.go":                        931,
+		"hub/gasp_sync.go":                        814,
+		"hub/http.go":                             1134,
+		"hub/overlay_store_windows.go":            858,
+		"hub/sync_ring.go":                        1151,
+		"memengine/memory_anchor.go":              1114,
+		"memengine/memory_grounding_verify.go":    944,
+		"memengine/memory_repo_capsule_import.go": 852,
+		"memrepo/archive_zip.go":                  972,
+		"memrepo/capsule_verify.go":               836,
+		"p2pgasp/mesh.go":                         1116,
+		"testkit/overlay.go":                      802,
+		"wallet/engine_brc100_actions.go":         895,
+		"wallet/engine_storage.go":                930,
+	}
+
+	seen := make(map[string]bool, len(legacyFileLineCeilings))
+	walkProdGoFiles(t, func(relPath string, _ *ast.File) {
+		raw, err := os.ReadFile(relPath)
+		if err != nil {
+			t.Errorf("read %s: %v", relPath, err)
+			return
+		}
+		lines := bytes.Count(raw, []byte("\n"))
+		if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+			lines++
+		}
+		if lines >= hardMaxProdLines {
+			t.Errorf("%s: %d lines hits hard mega-file ceiling (>= %d LOC); split by domain responsibility", relPath, lines, hardMaxProdLines)
+			return
+		}
+		if ceiling, pinned := legacyFileLineCeilings[relPath]; pinned {
+			seen[relPath] = true
+			if lines > ceiling {
+				t.Errorf("%s: %d lines exceeds ratcheted ceiling %d LOC; extract cohesive helper file instead of growing legacy file", relPath, lines, ceiling)
+			}
+			if lines <= defaultMaxProdLines {
+				t.Errorf("%s: shrunk to %d lines (<= %d); remove from legacyFileLineCeilings to tighten ratchet", relPath, lines, defaultMaxProdLines)
+			}
+			return
+		}
+		if lines > defaultMaxProdLines {
+			t.Errorf("%s: %d lines exceeds default new-file cap (%d LOC); split into focused files", relPath, lines, defaultMaxProdLines)
+		}
+	})
+	for relPath := range legacyFileLineCeilings {
+		if !seen[relPath] {
+			t.Errorf("%s: stale entry in legacyFileLineCeilings (file removed/renamed); delete it to tighten ratchet", relPath)
+		}
+	}
 }
