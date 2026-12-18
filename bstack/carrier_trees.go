@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -291,8 +292,8 @@ func (p *CarrierPostage) loadTreeTxLocked(txid string) (*transaction.Transaction
 	if p.state.cur != nil && p.state.cur.Txid == txid {
 		return funding.Rebuild(p.state.cur.RawHex, p.state.cur.BumpHex, p.state.cur.BeefHex)
 	}
-	for i := len(p.state.history) - 1; i >= 0; i-- {
-		h := p.state.history[i]
+	for _, h := range slices.Backward(p.state.history) {
+
 		if h.Txid == txid {
 			return funding.Rebuild(h.RawHex, h.BumpHex, h.BeefHex)
 		}

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -249,7 +250,7 @@ func verifyZoneChainFromHost(
 ) (*VerifiedZoneState, error) {
 	var allOutputs []bclookup.Output
 	fromSeq := uint64(0)
-	for page := 0; page < 16; page++ {
+	for range 16 {
 		q := bclookup.Question{
 			Service: zonerec.LookupService,
 			Query: map[string]any{
@@ -426,12 +427,7 @@ func originAcceptedByRecordSet(orig *zonerec.Origin, set *zonerec.RecordSet) boo
 	h.Write(orig.ID[:])
 	h.Write(orig.Secret[:])
 	want := [32]byte(h.Sum(nil))
-	for _, acc := range set.Accepts {
-		if acc == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(set.Accepts, want)
 }
 
 func (s *Service) fetchAndVerifyStateProof(

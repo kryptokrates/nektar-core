@@ -78,7 +78,7 @@ func TestZeroFloat64InProductionFiles(t *testing.T) {
 
 func TestEvalFV5Fixed10000VectorParity(t *testing.T) {
 	rng := rand.New(rand.NewSource(250613246))
-	for iter := 0; iter < 10000; iter++ {
+	for iter := range 10000 {
 		floatVec := make(map[string]float64, len(Dims))
 		bpsMap := make(map[string]int64, len(Dims))
 		for _, d := range Dims {

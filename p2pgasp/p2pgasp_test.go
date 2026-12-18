@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net"
 	"strings"
 	"sync"
@@ -98,9 +99,7 @@ func (f *fakeGASPHost) LocalDigest(context.Context) (DigestState, error) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	cp := make(map[string]string, len(f.shards))
-	for k, v := range f.shards {
-		cp[k] = v
-	}
+	maps.Copy(cp, f.shards)
 	return DigestState{
 		Epoch:      f.cfg.Epoch,
 		PolicyHash: f.policyHash,

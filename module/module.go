@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -235,12 +236,7 @@ func isUnconfiguredHallTopic(topic string, configuredHalls []string) bool {
 	if !ok || bstack.CheckMarketHall(hall) != nil {
 		return false
 	}
-	for _, h := range configuredHalls {
-		if h == hall {
-			return false
-		}
-	}
-	return true
+	return !slices.Contains(configuredHalls, hall)
 }
 
 func presetMetrics(host bmodule.Host, _ *Config) {

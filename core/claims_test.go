@@ -116,9 +116,9 @@ func TestRefinementEdgeClaimCBORBackwardCompat(t *testing.T) {
 		TargetLeaf:      leaf,
 		Kind:            RefinementDerivedFrom,
 		Reason:          "derived_from_receipt",
-		TargetClaim:     IntPtr(0),
+		TargetClaim:     new(0),
 		TargetClaimHash: claimHash,
-		SourceClaim:     IntPtr(0),
+		SourceClaim:     new(0),
 	}
 	if err := edge.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)

@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -116,7 +117,7 @@ func IsStrictDirectLoopback(r *http.Request) bool {
 // ParseTrustedProxies parses comma-separated CIDRs or single IPs (e.g. "127.0.0.0/8,::1/128,172.18.0.0/16").
 func ParseTrustedProxies(spec string) []netip.Prefix {
 	var out []netip.Prefix
-	for _, part := range strings.Split(spec, ",") {
+	for part := range strings.SplitSeq(spec, ",") {
 		p := strings.TrimSpace(part)
 		if p == "" {
 			continue
@@ -192,8 +193,8 @@ func ExtractTrustedClientAddr(r *http.Request, trustedProxies []netip.Prefix) (n
 	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
 		parts := strings.Split(xff, ",")
 		var lastValid netip.Addr
-		for i := len(parts) - 1; i >= 0; i-- {
-			cand, err := netip.ParseAddr(strings.Trim(strings.TrimSpace(parts[i]), "[]"))
+		for _, part := range slices.Backward(parts) {
+			cand, err := netip.ParseAddr(strings.Trim(strings.TrimSpace(part), "[]"))
 			if err != nil {
 				continue
 			}

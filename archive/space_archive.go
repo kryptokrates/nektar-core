@@ -500,7 +500,7 @@ func verifySingleArchiveAnchor(ctx context.Context, idx int, a ArchiveAnchorProo
 			failArchive(cur.rep, fmt.Sprintf("anchor n=%d legacy anchor invalid R/Rp hex", a.N))
 			return false
 		}
-		if !(idx == 0 && cur.isInc) {
+		if idx != 0 || !cur.isInc {
 			wantRp := core.ChainRp(cur.prevRp, rBytes, uint64(a.Size)) //nolint:gosec // a.Size >= 0 checked above
 			if !core.EqualBytes(wantRp, rpBytes) {
 				failArchive(cur.rep, fmt.Sprintf("anchor n=%d legacy R' chain link broken", a.N))

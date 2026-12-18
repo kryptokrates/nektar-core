@@ -120,7 +120,7 @@ func hasLeadingZeroBits(digest []byte, need int) bool {
 	if fullBytes > len(digest) {
 		return false
 	}
-	for i := 0; i < fullBytes; i++ {
+	for i := range fullBytes {
 		if digest[i] != 0 {
 			return false
 		}

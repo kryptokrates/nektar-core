@@ -22,12 +22,11 @@ import (
 
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	sighash "github.com/bsv-blockchain/go-sdk/transaction/sighash"
-	"github.com/bsv-blockchain/go-sdk/util"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
-	oespv "github.com/lightwebinc/overlay-bridge/pkg/spv"
 	"github.com/lightwebinc/bbox/boxrec"
 	"github.com/lightwebinc/bcommon/carrier"
 	"github.com/lightwebinc/bcommon/guard"
+	oespv "github.com/lightwebinc/overlay-bridge/pkg/spv"
 
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/contracts"
@@ -118,12 +117,10 @@ func DeriveWalletRelayKey(ctx context.Context, w sdkwallet.Interface) (pubHex st
 	}
 	selfCP := sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeSelf}
 	pubRes, err := w.GetPublicKey(ctx, sdkwallet.GetPublicKeyArgs{
-		EncryptionArgs: sdkwallet.EncryptionArgs{
-			ProtocolID:   RelayBountyProtocol,
-			KeyID:        relayBountyKeyID,
-			Counterparty: selfCP,
-		},
-		ForSelf: util.BoolPtr(true),
+		ProtocolID:   RelayBountyProtocol,
+		KeyID:        relayBountyKeyID,
+		Counterparty: selfCP,
+		ForSelf:      new(true),
 	}, bstack.Originator)
 	if err != nil || pubRes == nil || pubRes.PublicKey == nil {
 		return "", nil, nil, fmt.Errorf("hub: derive BRC-42 relay claim pubkey: %w", err)
@@ -136,11 +133,9 @@ func DeriveWalletRelayKey(ctx context.Context, w sdkwallet.Interface) (pubHex st
 			return nil, nil, errors.New("hub: signer PKH mismatch")
 		}
 		sigRes, sErr := w.CreateSignature(sCtx, sdkwallet.CreateSignatureArgs{
-			EncryptionArgs: sdkwallet.EncryptionArgs{
-				ProtocolID:   RelayBountyProtocol,
-				KeyID:        relayBountyKeyID,
-				Counterparty: selfCP,
-			},
+			ProtocolID:         RelayBountyProtocol,
+			KeyID:              relayBountyKeyID,
+			Counterparty:       selfCP,
 			HashToDirectlySign: sighash32,
 		}, bstack.Originator)
 		if sErr != nil || sigRes == nil || sigRes.Signature == nil {
@@ -175,22 +170,22 @@ type pendingRelayBountyRecord struct {
 }
 
 type hubRelayManager struct {
-	mu               sync.Mutex
-	storePath        string
-	hubPubHex        string
-	hubPKH           []byte
-	payoutPKH        []byte
-	minFeeSats       uint64
-	freePeers        map[string]bool
-	signer           contracts.CovenantSighashSigner
-	broadcaster      func(ctx context.Context, claimTx *transaction.Transaction, claimedSats uint64) error
-	recordsByOP      map[string]*pendingRelayBountyRecord
-	outpointsByEnv   map[[32]byte][]string
-	accepted         atomic.Uint64
-	claimed          atomic.Uint64
-	satsClaimed      atomic.Uint64
-	refused402       atomic.Uint64
-	claimErrors      atomic.Uint64
+	mu             sync.Mutex
+	storePath      string
+	hubPubHex      string
+	hubPKH         []byte
+	payoutPKH      []byte
+	minFeeSats     uint64
+	freePeers      map[string]bool
+	signer         contracts.CovenantSighashSigner
+	broadcaster    func(ctx context.Context, claimTx *transaction.Transaction, claimedSats uint64) error
+	recordsByOP    map[string]*pendingRelayBountyRecord
+	outpointsByEnv map[[32]byte][]string
+	accepted       atomic.Uint64
+	claimed        atomic.Uint64
+	satsClaimed    atomic.Uint64
+	refused402     atomic.Uint64
+	claimErrors    atomic.Uint64
 }
 
 func parseMinRelayFeeSats(explicit uint64, rawEnv string) uint64 {

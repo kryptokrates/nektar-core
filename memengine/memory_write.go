@@ -13,9 +13,9 @@ import (
 
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
+	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/lattice"
 	"github.com/kryptokrates/nektar-core/memrepo"
-	policy "github.com/kryptokrates/nektar-core/guard"
 	reasoning "github.com/kryptokrates/nektar-core/receipt"
 	"github.com/kryptokrates/nektar-core/store"
 )
@@ -24,76 +24,76 @@ import (
 // Private-by-default: every non-system fragment is CLKA-encrypted at rest unless Public: true is explicitly set
 // (or BorgGroup is set for multi-party group epoch encryption).
 type RememberInput struct {
-	Shard         string                `json:"shard"`
-	Branch        string                `json:"branch,omitempty"`
-	Path          string                `json:"path,omitempty"`
-	MediaType     string                `json:"mediaType,omitempty"`
-	Text          string                `json:"text"`
-	Blob          []byte                `json:"blob,omitempty"`
-	ChirpURL      string                `json:"chirpUrl,omitempty"`
-	CommitMessage string                `json:"commitMessage,omitempty"`
-	ExtraParents  []memrepo.ParentRef   `json:"extraParents,omitempty"`
-	Source        string                `json:"source,omitempty"`
-	Level         int                   `json:"level,omitempty"`
-	Class         string                `json:"class,omitempty"`
-	Domain        string                `json:"domain,omitempty"`    // CLKA domain scope (defaults to "default" when UseGGM is set)
-	UseGGM        bool                  `json:"useGgm,omitempty"`    // when true, seals under SchemeV4GGM binary-HKDF interval-tree keys
-	Public        bool                  `json:"public,omitempty"`    // explicit opt-out of CLKA encryption-at-rest
-	BorgGroup     string                `json:"borgGroup,omitempty"` // if set, seals via BRC-369 keyed under group epoch
-	Modality      *core.Modality          `json:"modality,omitempty"`
-	Refines       []core.RefinementEdge   `json:"refines,omitempty"`
-	Claims        []ClaimSpec             `json:"claims,omitempty"`          // optional explicit atomic claims (default: SegmentAtomicClaims)
-	FromReceipt     string                  `json:"fromReceipt,omitempty"`     // optional nektarr1.* receipt token creating a 'derived' AORG vertex
-	DerivedQuestion string                  `json:"derivedQuestion,omitempty"` // optional originating question when saving a derived synthesis
-	TargetClaim     *int                    `json:"targetClaim,omitempty"`     // optional 0-based claim index when Supersedes > 0 targets a single sub-claim
-	PremiseRefs   []reasoning.FragmentRef `json:"premiseRefs,omitempty"` // explicit premises elevating output classification floor (App E)
-	CodePins      []core.CodePinRef       `json:"codePins,omitempty"`
-	Triples       []reasoning.Triple    `json:"triples,omitempty"`
-	CallerPub     string                `json:"callerPub,omitempty"`
-	Principal     *policy.Principal     `json:"principal,omitempty"`
-	Supersedes        int64                    `json:"supersedes,omitempty"`
-	Tainted           bool                     `json:"tainted,omitempty"`
-	Distilled         bool                     `json:"distilled,omitempty"` // true iff passed fail-closed PII/secret distillation gate
-	AutoAnchor        bool                    `json:"autoAnchor,omitempty"`
-	Extra             map[string]string       `json:"extra,omitempty"`
-	QuarantineEdges   bool                    `json:"quarantineEdges,omitempty"`   // when true, skip indexing untrusted edges into knowledge_edges
-	PreserveTree      bool                    `json:"preserveTree,omitempty"`      // when true, append searchable fragment/commit without altering Git TreeObject
-	TreeFileBytes     []byte                  `json:"-"`                           // optional full-file bytes for 1:1 Git TreeObject on multi-chunk files
-	TreeFileMediaType string                  `json:"-"`                           // optional mediaType override for TreeFileBytes
-	ModelIDOverride         string            `json:"modelIdOverride,omitempty"` // optional declared extractor modelId (Honesty Rule)
-	SessionID               string            `json:"sessionId,omitempty"`       // optional active agent session ID
-	DerivedFromIDs          []string          `json:"derivedFromIds,omitempty"`  // optional upstream "<space>#<seq>" or Trace UUIDv7 IDs
-	AllowOperatorReclassify bool              `json:"-"` // operator-only reclassification
+	Shard                   string                  `json:"shard"`
+	Branch                  string                  `json:"branch,omitempty"`
+	Path                    string                  `json:"path,omitempty"`
+	MediaType               string                  `json:"mediaType,omitempty"`
+	Text                    string                  `json:"text"`
+	Blob                    []byte                  `json:"blob,omitempty"`
+	ChirpURL                string                  `json:"chirpUrl,omitempty"`
+	CommitMessage           string                  `json:"commitMessage,omitempty"`
+	ExtraParents            []memrepo.ParentRef     `json:"extraParents,omitempty"`
+	Source                  string                  `json:"source,omitempty"`
+	Level                   int                     `json:"level,omitempty"`
+	Class                   string                  `json:"class,omitempty"`
+	Domain                  string                  `json:"domain,omitempty"`    // CLKA domain scope (defaults to "default" when UseGGM is set)
+	UseGGM                  bool                    `json:"useGgm,omitempty"`    // when true, seals under SchemeV4GGM binary-HKDF interval-tree keys
+	Public                  bool                    `json:"public,omitempty"`    // explicit opt-out of CLKA encryption-at-rest
+	BorgGroup               string                  `json:"borgGroup,omitempty"` // if set, seals via BRC-369 keyed under group epoch
+	Modality                *core.Modality          `json:"modality,omitempty"`
+	Refines                 []core.RefinementEdge   `json:"refines,omitempty"`
+	Claims                  []ClaimSpec             `json:"claims,omitempty"`          // optional explicit atomic claims (default: SegmentAtomicClaims)
+	FromReceipt             string                  `json:"fromReceipt,omitempty"`     // optional nektarr1.* receipt token creating a 'derived' AORG vertex
+	DerivedQuestion         string                  `json:"derivedQuestion,omitempty"` // optional originating question when saving a derived synthesis
+	TargetClaim             *int                    `json:"targetClaim,omitempty"`     // optional 0-based claim index when Supersedes > 0 targets a single sub-claim
+	PremiseRefs             []reasoning.FragmentRef `json:"premiseRefs,omitempty"`     // explicit premises elevating output classification floor (App E)
+	CodePins                []core.CodePinRef       `json:"codePins,omitempty"`
+	Triples                 []reasoning.Triple      `json:"triples,omitempty"`
+	CallerPub               string                  `json:"callerPub,omitempty"`
+	Principal               *policy.Principal       `json:"principal,omitempty"`
+	Supersedes              int64                   `json:"supersedes,omitempty"`
+	Tainted                 bool                    `json:"tainted,omitempty"`
+	Distilled               bool                    `json:"distilled,omitempty"` // true iff passed fail-closed PII/secret distillation gate
+	AutoAnchor              bool                    `json:"autoAnchor,omitempty"`
+	Extra                   map[string]string       `json:"extra,omitempty"`
+	QuarantineEdges         bool                    `json:"quarantineEdges,omitempty"` // when true, skip indexing untrusted edges into knowledge_edges
+	PreserveTree            bool                    `json:"preserveTree,omitempty"`    // when true, append searchable fragment/commit without altering Git TreeObject
+	TreeFileBytes           []byte                  `json:"-"`                         // optional full-file bytes for 1:1 Git TreeObject on multi-chunk files
+	TreeFileMediaType       string                  `json:"-"`                         // optional mediaType override for TreeFileBytes
+	ModelIDOverride         string                  `json:"modelIdOverride,omitempty"` // optional declared extractor modelId (Honesty Rule)
+	SessionID               string                  `json:"sessionId,omitempty"`       // optional active agent session ID
+	DerivedFromIDs          []string                `json:"derivedFromIds,omitempty"`  // optional upstream "<space>#<seq>" or Trace UUIDv7 IDs
+	AllowOperatorReclassify bool                    `json:"-"`                         // operator-only reclassification
 }
 
 // RememberResult summarizes a persisted, Git-committed, automaton-transitioned fragment.
 type RememberResult struct {
-	Shard               string                `json:"shard"`
-	Branch              string                `json:"branch,omitempty"`
-	Path                string                `json:"path,omitempty"`
-	Seq                 int64                 `json:"seq"`
-	AORGKind            core.AORGKind         `json:"aorgKind"`
-	Claims              []core.AtomicClaim    `json:"claims,omitempty"`
-	HDP                 string                `json:"hdp"`
-	Leaf                string                `json:"leaf"`
-	MPERoot             string                `json:"mpeRoot,omitempty"`
-	CommitHash          string                `json:"commitHash,omitempty"`
-	TreeHash            string                `json:"treeHash,omitempty"`
-	TransitionHash      string                `json:"transitionHash,omitempty"`
-	DeltaPatchHash      string                `json:"deltaPatchHash,omitempty"`
-	StateQ              string                `json:"stateQ,omitempty"`
-	ChirpURL            string                `json:"chirpUrl,omitempty"`
-	Encrypted           bool                  `json:"encrypted"`
-	Public              bool                  `json:"public,omitempty"`
-	Distilled           bool                  `json:"distilled,omitempty"`
-	LatticeEpoch        uint64                `json:"latticeEpoch,omitempty"`
-	BorgGroup           string                `json:"borgGroup,omitempty"`
-	BorgEpoch           int64                 `json:"borgEpoch,omitempty"`
-	Refines             []core.RefinementEdge `json:"refines,omitempty"`
-	PremiseStoreRoot string `json:"premiseStoreRoot,omitempty"`
-	Dedup            bool   `json:"dedup"`
-	AnchorTxID          string                `json:"anchorTxid,omitempty"`
-	ImpactedReceipts    []string              `json:"impactedReceipts,omitempty"`
+	Shard            string                `json:"shard"`
+	Branch           string                `json:"branch,omitempty"`
+	Path             string                `json:"path,omitempty"`
+	Seq              int64                 `json:"seq"`
+	AORGKind         core.AORGKind         `json:"aorgKind"`
+	Claims           []core.AtomicClaim    `json:"claims,omitempty"`
+	HDP              string                `json:"hdp"`
+	Leaf             string                `json:"leaf"`
+	MPERoot          string                `json:"mpeRoot,omitempty"`
+	CommitHash       string                `json:"commitHash,omitempty"`
+	TreeHash         string                `json:"treeHash,omitempty"`
+	TransitionHash   string                `json:"transitionHash,omitempty"`
+	DeltaPatchHash   string                `json:"deltaPatchHash,omitempty"`
+	StateQ           string                `json:"stateQ,omitempty"`
+	ChirpURL         string                `json:"chirpUrl,omitempty"`
+	Encrypted        bool                  `json:"encrypted"`
+	Public           bool                  `json:"public,omitempty"`
+	Distilled        bool                  `json:"distilled,omitempty"`
+	LatticeEpoch     uint64                `json:"latticeEpoch,omitempty"`
+	BorgGroup        string                `json:"borgGroup,omitempty"`
+	BorgEpoch        int64                 `json:"borgEpoch,omitempty"`
+	Refines          []core.RefinementEdge `json:"refines,omitempty"`
+	PremiseStoreRoot string                `json:"premiseStoreRoot,omitempty"`
+	Dedup            bool                  `json:"dedup"`
+	AnchorTxID       string                `json:"anchorTxid,omitempty"`
+	ImpactedReceipts []string              `json:"impactedReceipts,omitempty"`
 }
 
 func appendRememberTriples(in *RememberInput) error {
@@ -227,7 +227,7 @@ func expandRememberClaimSpecs(in *RememberInput) {
 				prem.Kind = core.RefinementDerivedFrom
 			}
 			if prem.SourceClaim == nil {
-				prem.SourceClaim = core.IntPtr(idx)
+				prem.SourceClaim = new(idx)
 			}
 			if len(in.Refines) < 32 {
 				in.Refines = append(in.Refines, prem)
@@ -258,7 +258,7 @@ func (s *Service) expandRememberAORGInputs(ctx context.Context, in *RememberInpu
 			return sErr
 		}
 		if supEdge != nil {
-			supEdge.TargetClaim = core.IntPtr(*in.TargetClaim)
+			supEdge.TargetClaim = new(*in.TargetClaim)
 			in.Refines = append(in.Refines, *supEdge)
 		}
 		in.Supersedes = 0

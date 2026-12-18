@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -825,8 +826,8 @@ func (h *ChirpHost) handleGetObject(w http.ResponseWriter, r *http.Request) {
 	h.mu.RUnlock()
 	if dl != nil {
 		rest := strings.TrimPrefix(r.URL.Path, "/chirp/v1/")
-		parts := strings.Split(rest, "/")
-		for _, seg := range parts {
+		parts := strings.SplitSeq(rest, "/")
+		for seg := range parts {
 			if seg == "" || seg == "objects" {
 				continue
 			}
@@ -1173,9 +1174,7 @@ func UploadChirpClosure(
 			firstErr error
 		)
 		for range workers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				for h := range jobs {
 					if uCtx.Err() != nil {
 						return
@@ -1188,7 +1187,7 @@ func UploadChirpClosure(
 						return
 					}
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		if firstErr != nil {
@@ -1372,10 +1371,10 @@ func waitChirpRetry(ctx context.Context, d time.Duration) error {
 }
 
 func detectChirpRootFromHashes(objStore ObjectStore, hashes [][32]byte) [32]byte {
-	for i := len(hashes) - 1; i >= 0; i-- {
-		if raw, err := objStore.GetObject(hashes[i]); err == nil {
+	for _, hashe := range slices.Backward(hashes) {
+		if raw, err := objStore.GetObject(hashe); err == nil {
 			if _, dErr := chirp.DecodeRoot(raw); dErr == nil {
-				return hashes[i]
+				return hashe
 			}
 		}
 	}

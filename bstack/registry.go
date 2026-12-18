@@ -259,7 +259,7 @@ func NewBlogsStream(prefix string) string {
 func deterministicLetters10(seed string) string {
 	sum := sha256.Sum256([]byte("nektar:brc87:suffix10:" + seed))
 	var out [SuffixLen]byte
-	for i := 0; i < SuffixLen; i++ {
+	for i := range SuffixLen {
 		out[i] = 'a' + (sum[i] % 26)
 	}
 	return string(out[:])

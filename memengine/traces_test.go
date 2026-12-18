@@ -24,7 +24,7 @@ func TestParallel20GoroutineTraceBurstZeroPrevHashForks(t *testing.T) {
 
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)
-	for i := 0; i < workers; i++ {
+	for i := range workers {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
@@ -85,13 +85,13 @@ func TestParallel20GoroutineTraceBurstZeroPrevHashForks(t *testing.T) {
 	// Save a Note inside the active session (automatically stamps tip TraceID in DerivedFromIDs)
 	// and also chain trace step N -> step N-1 so WITH RECURSIVE walks multi-hop lineage.
 	t1, err := svc.AppendTrace(ctx, AppendTraceInput{
-		Space:          space,
-		SessionID:      "sess-lineage",
-		Client:         "dock:cursor",
-		EventKind:      core.TraceEventSessionStart,
-		Summary:        "Started session",
-		InputBytes:     []byte("start"),
-		OutputBytes:    []byte("ok"),
+		Space:       space,
+		SessionID:   "sess-lineage",
+		Client:      "dock:cursor",
+		EventKind:   core.TraceEventSessionStart,
+		Summary:     "Started session",
+		InputBytes:  []byte("start"),
+		OutputBytes: []byte("ok"),
 	})
 	if err != nil {
 		t.Fatal(err)

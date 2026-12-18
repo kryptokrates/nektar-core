@@ -136,10 +136,7 @@ func EncodeSyncShardChunks(
 	if err != nil {
 		return nil, "", 0, err
 	}
-	total := (len(payload) + SyncChunkSize - 1) / SyncChunkSize
-	if total < 1 {
-		total = 1
-	}
+	total := max((len(payload)+SyncChunkSize-1)/SyncChunkSize, 1)
 	if total > MaxSyncTransferChunks {
 		return nil, "", 0, fmt.Errorf("sync chunk: chunk count %d exceeds max %d", total, MaxSyncTransferChunks)
 	}
@@ -316,7 +313,10 @@ func (a *SyncChunkAssembler) acceptDiskLocked(tid string, idx, total, totalBytes
 	// Verify whether all chunks 0..total-1 exist on disk.
 	for i := range total {
 		if _, sErr := os.Stat(filepath.Join(tDir, chunkFileName(i))); sErr != nil {
-			return nil, false, nil
+			if os.IsNotExist(sErr) {
+				return nil, false, nil
+			}
+			return nil, false, fmt.Errorf("sync chunk: stat staging chunk %d: %w", i, sErr)
 		}
 	}
 	out := make([]byte, 0, totalBytes)

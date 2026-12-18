@@ -322,17 +322,16 @@ func (rt *RepoTx) rebindUntargetedEdgesAtomic(
 	if err != nil {
 		return err
 	}
+	defer func() { _ = rows.Close() }()
 	var existingTargets []int64
 	for rows.Next() {
 		var ts int64
 		if sErr := rows.Scan(&ts); sErr != nil {
-			_ = rows.Close()
 			return sErr
 		}
 		existingTargets = append(existingTargets, ts)
 	}
 	if rErr := rows.Err(); rErr != nil {
-		_ = rows.Close()
 		return rErr
 	}
 	_ = rows.Close()

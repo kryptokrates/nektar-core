@@ -109,9 +109,7 @@ func (u *CompiledUnit) CanonicalMangleBytecode() string {
 	for _, a := range u.AllGroundAtoms() {
 		lines = append(lines, a+".")
 	}
-	for _, r := range u.AllLawBookRules() {
-		lines = append(lines, r)
-	}
+	lines = append(lines, u.AllLawBookRules()...)
 	pol := append([]string(nil), u.PolicyDAGRules...)
 	sort.Strings(pol)
 	lines = append(lines, pol...)
@@ -148,7 +146,7 @@ var (
 // or [VERB:...] => [...] operation chains.
 func LooksLikeILangSource(src string) bool {
 	norm := strings.ReplaceAll(strings.TrimSpace(src), "\r\n", "\n")
-	for _, rawLine := range strings.Split(norm, "\n") {
+	for rawLine := range strings.SplitSeq(norm, "\n") {
 		ln := strings.TrimSpace(rawLine)
 		if ln == "" || strings.HasPrefix(ln, "#") || strings.HasPrefix(ln, "//") {
 			continue
@@ -631,7 +629,7 @@ func compileBoundaryBlock(lineNum int, blk *core.CanonicalProvenanceBlock, kv ma
 		if err != nil || minEp < 1 || minEp > 32 {
 			return fmt.Errorf("ilangcore: line %d: invalid min_epoch %q (expected integer 1..32)", lineNum, minEpStr)
 		}
-		for ep := 0; ep < minEp; ep++ {
+		for ep := range minEp {
 			conds := append([]string(nil), baseConds...)
 			conds = append(conds, fmt.Sprintf(`context_attr("keyring_epoch", %s)`, strconv.Quote(strconv.Itoa(ep))))
 			conds = append(conds, targetConds...)
@@ -967,8 +965,11 @@ func compileClosedRuleBlock(lineNum int, blk *core.CanonicalProvenanceBlock, kv 
 		}
 		if strings.HasPrefix(t, "!") && strings.Contains(t, "(") {
 			ca, pred, vs, aErr := validateClosedAtom(strings.TrimSpace(t[1:]), false, true)
-			if aErr != nil || strings.HasPrefix(pred, ":") {
-				return fmt.Errorf("ilangcore: line %d: invalid negated premise %q: %v", lineNum, t, aErr)
+			if aErr != nil {
+				return fmt.Errorf("ilangcore: line %d: invalid negated premise %q: %w", lineNum, t, aErr)
+			}
+			if strings.HasPrefix(pred, ":") {
+				return fmt.Errorf("ilangcore: line %d: invalid negated builtin premise %q", lineNum, t)
 			}
 			canonPremises = append(canonPremises, "!"+ca)
 			neededVars = append(neededVars, vs...)
@@ -995,8 +996,11 @@ func compileClosedRuleBlock(lineNum int, blk *core.CanonicalProvenanceBlock, kv 
 		}
 		lhs, lhsVar, lhsConst, err1 := validateClosedTerm(m[1], false)
 		rhs, rhsVar, rhsConst, err2 := validateClosedTerm(m[3], false)
-		if err1 != nil || err2 != nil {
-			return fmt.Errorf("ilangcore: line %d: invalid comparison %q (%v %v)", lineNum, t, err1, err2)
+		if err1 != nil {
+			return fmt.Errorf("ilangcore: line %d: invalid comparison lhs %q: %w", lineNum, t, err1)
+		}
+		if err2 != nil {
+			return fmt.Errorf("ilangcore: line %d: invalid comparison rhs %q: %w", lineNum, t, err2)
 		}
 		op := m[2]
 		switch op {
@@ -1233,7 +1237,7 @@ func parseFlexibleProvenanceBlock(rawLine string) (*core.CanonicalProvenanceBloc
 	}
 
 	if sc := kv["scope"]; strings.Contains(sc, ":") {
-		for _, part := range strings.Split(sc, "|") {
+		for part := range strings.SplitSeq(sc, "|") {
 			sk, sv, ok := strings.Cut(strings.TrimSpace(part), ":")
 			if !ok {
 				continue

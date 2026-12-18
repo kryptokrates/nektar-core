@@ -319,10 +319,7 @@ func (e *Engine) reserveMemoryUTXOsWithWait(
 		if inFlight == 0 && e.reservedSpendingPoolSats(ctx) == 0 {
 			return nil, 0, err
 		}
-		rem := time.Until(deadline)
-		if rem > 150*time.Millisecond {
-			rem = 150 * time.Millisecond
-		}
+		rem := min(time.Until(deadline), 150*time.Millisecond)
 		timer := time.NewTimer(rem)
 		select {
 		case <-ctx.Done():
@@ -478,18 +475,16 @@ func (e *Engine) commitSinglePassActionTx(
 				needInvalidate = true
 			} else if outID, idErr := oRes.LastInsertId(); idErr == nil && outID > 0 {
 				addedCoins = append(addedCoins, memPoolCoin{
-					reservedUTXO: reservedUTXO{
-						ID:            outID,
-						TxID:          txid,
-						Vout:          uint32(vout),
-						Satoshis:      po.Satoshis,
-						LockingScript: append([]byte(nil), po.LockingScript...),
-						Basket:        po.Basket,
-						KeyKind:       po.KeyKind,
-						UnprovenDepth: maxInDepth,
-						UTXOStatus:    utxoSt,
-					},
-					blockHeight: height,
+					ID:            outID,
+					TxID:          txid,
+					Vout:          uint32(vout),
+					Satoshis:      po.Satoshis,
+					LockingScript: append([]byte(nil), po.LockingScript...),
+					Basket:        po.Basket,
+					KeyKind:       po.KeyKind,
+					UnprovenDepth: maxInDepth,
+					UTXOStatus:    utxoSt,
+					blockHeight:   height,
 				})
 			} else {
 				needInvalidate = true

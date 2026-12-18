@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -57,8 +58,8 @@ func gf256Inv(a byte) byte {
 
 func evalGF256Poly(coeffs []byte, x byte) byte {
 	var y byte
-	for i := len(coeffs) - 1; i >= 0; i-- {
-		y = gf256Add(gf256Mul(y, x), coeffs[i])
+	for _, coeff := range slices.Backward(coeffs) {
+		y = gf256Add(gf256Mul(y, x), coeff)
 	}
 	return y
 }

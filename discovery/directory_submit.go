@@ -132,10 +132,7 @@ func chunkTopics(topics []string, limit int) [][]string {
 	}
 	chunks := make([][]string, 0, (len(topics)+limit-1)/limit)
 	for i := 0; i < len(topics); i += limit {
-		end := i + limit
-		if end > len(topics) {
-			end = len(topics)
-		}
+		end := min(i+limit, len(topics))
 		chunks = append(chunks, topics[i:end])
 	}
 	return chunks

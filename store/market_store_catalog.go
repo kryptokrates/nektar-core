@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -261,10 +262,8 @@ func (d *DB) MuteSeller(sellerPub string) ([]string, error) {
 		return nil, errors.New("store: seller pub is required")
 	}
 	cur := d.MutedSellers()
-	for _, existing := range cur {
-		if existing == norm {
-			return cur, nil
-		}
+	if slices.Contains(cur, norm) {
+		return cur, nil
 	}
 	cur = append(cur, norm)
 	if err := d.SetJSON(mutedSellersKVKey, cur); err != nil {

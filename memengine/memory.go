@@ -137,7 +137,6 @@ type OntologyCommitResult struct {
 type Service struct {
 	mu                 sync.RWMutex
 	keyMu              sync.Mutex
-	decisionMu         sync.Mutex
 	hookWG             sync.WaitGroup
 	shardLocks         [64]sync.Mutex
 	anchorLocks        [64]sync.Mutex

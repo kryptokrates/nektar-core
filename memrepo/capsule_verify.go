@@ -466,14 +466,14 @@ func verifyCapsuleAnchors(
 			if err1 != nil || err2 != nil || len(rBytes) != 32 || len(rpBytes) != 32 {
 				rep.OK = false
 				rep.Reason = fmt.Sprintf("anchor n=%d sponsored anchor invalid R/Rp hex", a.N)
-				return nil
+				return nil //nolint:nilerr // verification failure is communicated via rep.OK=false
 			}
 			if idx == 0 && cur.isIncremental && cur.prevAnchorTx == nil {
 				mmrBytes, err3 := hex.DecodeString(strings.TrimSpace(a.MmrRoot))
 				if err3 != nil || len(mmrBytes) != 32 || cap.AnchorConsistency == nil || len(cap.BaseMmrRoot) != 32 {
 					rep.OK = false
 					rep.Reason = fmt.Sprintf("incremental sponsored capsule at anchor n=%d missing MMR consistency proof", a.N)
-					return nil
+					return nil //nolint:nilerr // verification failure is communicated via rep.OK=false
 				}
 				if cErr := core.VerifyMMRConsistency(cap.BaseMmrRoot, mmrBytes, cap.AnchorConsistency); cErr != nil {
 					rep.OK = false

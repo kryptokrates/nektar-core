@@ -77,7 +77,7 @@ func (s *Service) planAnchorDeployment(ctx context.Context, anchors []store.Batc
 	}
 	prevSt, dErr := contracts.DecodeNektarAnchor(*prevTx.Outputs[0].LockingScript)
 	if dErr != nil || prevSt.Shard != shardID || prevSt.N != uint64(max(last.N, 0)) {
-		return anchorDeployPlan{
+		return anchorDeployPlan{ //nolint:nilerr // undecodable legacy anchor script intentionally triggers fresh covenant deploy
 			useFreshDeploy:   true,
 			reanchorReason:   core.ReanchorLegacyScriptUpgrade,
 			reanchorFromTxID: last.TxID,

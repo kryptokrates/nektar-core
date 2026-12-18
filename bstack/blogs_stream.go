@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,22 +36,22 @@ const (
 	BlogsTopicPrefix   = "tm_log_"
 	BlogsLookupService = "ls_log"
 
-	blogsSuffixLen           = 10
-	blogsMaxStream           = 50 - len(BlogsTopicPrefix) // 43
-	blogsMaxStreamName       = blogsMaxStream - 1 - blogsSuffixLen
-	blogsMinStream           = 1 + 1 + blogsSuffixLen
-	blogsMaxSafe             = 1<<53 - 1
-	blogsMaxContent          = 256 << 10
-	blogsMaxBatchRecord      = blogsMaxContent + 4096
-	blogsMaxAnchorRecord     = 1024
-	blogsMaxIntervalBatches  = 1 << 16
-	BlogsEncodingLines       = uint64(1)
-	BlogsProfileFull         = uint64(1)
+	blogsSuffixLen          = 10
+	blogsMaxStream          = 50 - len(BlogsTopicPrefix) // 43
+	blogsMaxStreamName      = blogsMaxStream - 1 - blogsSuffixLen
+	blogsMinStream          = 1 + 1 + blogsSuffixLen
+	blogsMaxSafe            = 1<<53 - 1
+	blogsMaxContent         = 256 << 10
+	blogsMaxBatchRecord     = blogsMaxContent + 4096
+	blogsMaxAnchorRecord    = 1024
+	blogsMaxIntervalBatches = 1 << 16
+	BlogsEncodingLines      = uint64(1)
+	BlogsProfileFull        = uint64(1)
 	// LightBSV blogs@v0.7.1 logrec.Admit Rule 7 requires interval anchor tokens (bla\x01)
 	// to spend a producer bl\x02 funding slot. 4 × 50 = 200 sats total (4x cheaper than 800 sats)
 	// satisfies Rule 7 and covers anchor fees cleanly.
-	DefaultBlogsFundingSats  = uint64(50)
-	DefaultBlogsTreeWidth    = 4
+	DefaultBlogsFundingSats = uint64(50)
+	DefaultBlogsTreeWidth   = 4
 )
 
 var (
@@ -402,7 +404,7 @@ func VerifyBlogsBatch(a *BlogsAnchor, c [32]byte, seq uint64, path commit.Path) 
 
 func blogsPathIndex(path commit.Path, n uint64) (uint64, bool) {
 	lo, size := uint64(0), n
-	for i := len(path) - 1; i >= 0; i-- {
+	for _, p := range slices.Backward(path) {
 		if size < 2 {
 			return 0, false
 		}
@@ -410,7 +412,7 @@ func blogsPathIndex(path commit.Path, n uint64) (uint64, bool) {
 		for k*2 < size {
 			k *= 2
 		}
-		if path[i].Left {
+		if p.Left {
 			lo, size = lo+k, size-k
 		} else {
 			size = k
@@ -437,36 +439,36 @@ type PersistedBlogsStreamState struct {
 
 // BlogsBatchResult summarizes one emitted `blb\x01` carrier batch.
 type BlogsBatchResult struct {
-	Stream      string       `json:"stream"`
-	Topic       string       `json:"topic"`
-	Seq         uint64       `json:"seq"`
-	CarrierTxID string       `json:"carrierTxid"`
-	Commitment  [32]byte     `json:"-"`
-	CarrierBEEF []byte       `json:"-"`
-	Batch       *BlogsBatch  `json:"-"`
+	Stream      string      `json:"stream"`
+	Topic       string      `json:"topic"`
+	Seq         uint64      `json:"seq"`
+	CarrierTxID string      `json:"carrierTxid"`
+	Commitment  [32]byte    `json:"-"`
+	CarrierBEEF []byte      `json:"-"`
+	Batch       *BlogsBatch `json:"-"`
 }
 
 // BlogsAnchorResult summarizes one mined `bla\x01` interval anchor token.
 type BlogsAnchorResult struct {
-	Stream         string        `json:"stream"`
-	Topic          string        `json:"topic"`
-	Interval       uint64        `json:"interval"`
-	First          uint64        `json:"first"`
-	Count          uint64        `json:"count"`
-	RootHex        string        `json:"rootHex"`
-	AnchorTxID     string        `json:"anchorTxid"`
-	AnchorBEEF     []byte        `json:"-"`
-	Anchor         *BlogsAnchor  `json:"-"`
-	Commitments    [][32]byte    `json:"-"`
+	Stream      string       `json:"stream"`
+	Topic       string       `json:"topic"`
+	Interval    uint64       `json:"interval"`
+	First       uint64       `json:"first"`
+	Count       uint64       `json:"count"`
+	RootHex     string       `json:"rootHex"`
+	AnchorTxID  string       `json:"anchorTxid"`
+	AnchorBEEF  []byte       `json:"-"`
+	Anchor      *BlogsAnchor `json:"-"`
+	Commitments [][32]byte   `json:"-"`
 }
 
 // BlogsStreamConfig configures a stateful LightBSV `blogs` stream producer.
 type BlogsStreamConfig struct {
-	Stream              string
-	IdentityPubHex      string
-	Wallet              sdkwallet.Interface
-	FundTree            CarrierFundFunc
-	SettleAnchor        func(ctx context.Context, tx *transaction.Transaction) (*transaction.MerklePath, uint32, error)
+	Stream               string
+	IdentityPubHex       string
+	Wallet               sdkwallet.Interface
+	FundTree             CarrierFundFunc
+	SettleAnchor         func(ctx context.Context, tx *transaction.Transaction) (*transaction.MerklePath, uint32, error)
 	FundAndSettleAnchor  func(ctx context.Context, prevTx *transaction.Transaction, prevVout uint32, anchorLock *script.Script, unlocker transaction.UnlockingScriptTemplate) (*transaction.Transaction, *transaction.MerklePath, uint32, error)
 	VerifyRoot           func(ctx context.Context, root *chainhash.Hash, height uint32) bool
 	LookupProof          func(ctx context.Context, txid string) (*transaction.MerklePath, uint32, bool)
@@ -579,8 +581,8 @@ func NewBlogsStreamProducer(cfg BlogsStreamConfig) (*BlogsStreamProducer, error)
 	return p, nil
 }
 
-func (p *BlogsStreamProducer) Stream() string         { return p.stream }
-func (p *BlogsStreamProducer) Topic() string          { return p.topic }
+func (p *BlogsStreamProducer) Stream() string           { return p.stream }
+func (p *BlogsStreamProducer) Topic() string            { return p.topic }
 func (p *BlogsStreamProducer) Postage() *CarrierPostage { return p.postage }
 
 // AdoptRemoteHead advances the producer's sequence & prev-batch hash when another device sharing the
@@ -1023,9 +1025,7 @@ func (w *SessionAuditWriter) AppendEvent(kind string, fields map[string]any) ([3
 		"kind": kind,
 		"ts":   time.Now().UTC().UnixMilli(),
 	}
-	for k, v := range fields {
-		doc[k] = v
-	}
+	maps.Copy(doc, fields)
 	line, err := core.CanonicalJSON(doc)
 	if err != nil {
 		return [32]byte{}, err

@@ -69,8 +69,7 @@ func TestHubSyncRendezvousSSEAndBuiltInSTUN(t *testing.T) {
 	afB, pubB := newTestSyncBRC104Client(t, ts.Client())
 
 	// Subscribe Device B to scoped SSE before Device A posts an encrypted ICE knock!
-	sseCtx, sseCancel := context.WithCancel(context.Background())
-	defer sseCancel()
+	sseCtx := t.Context()
 	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, ts.URL+"/v1/events/topics?keys=sync:"+tag, nil)
 	sseResp, err := ts.Client().Do(sseReq)
 	if err != nil {

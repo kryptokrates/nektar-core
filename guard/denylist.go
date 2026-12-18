@@ -354,8 +354,8 @@ func (d *DenyList) AddRule(rawEntry, reason string, blind bool) (string, error) 
 		cleanReason = "unavailable for legal or operator policy reasons"
 	}
 	d.mu.Lock()
-	if strings.HasPrefix(stored, "h:") {
-		d.blind[strings.TrimPrefix(stored, "h:")] = cleanReason
+	if after, ok := strings.CutPrefix(stored, "h:"); ok {
+		d.blind[after] = cleanReason
 	} else {
 		d.exact[stored] = cleanReason
 	}

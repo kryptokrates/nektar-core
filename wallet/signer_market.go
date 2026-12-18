@@ -232,12 +232,10 @@ func LoadOrCreateSealedSubWallet(
 	if encB64 := strings.TrimSpace(existingSealedB64); encB64 != "" {
 		if ct, dErr := base64.StdEncoding.DecodeString(encB64); dErr == nil {
 			dec, uErr := mainWal.Decrypt(ctx, sdkwallet.DecryptArgs{
-				EncryptionArgs: sdkwallet.EncryptionArgs{
-					ProtocolID:   protocol,
-					KeyID:        keyID,
-					Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeSelf},
-				},
-				Ciphertext: ct,
+				ProtocolID:   protocol,
+				KeyID:        keyID,
+				Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeSelf},
+				Ciphertext:   ct,
 			}, originator)
 			if uErr == nil && dec != nil && len(dec.Plaintext) == 32 {
 				priv, _ = ec.PrivateKeyFromBytes(dec.Plaintext)
@@ -252,12 +250,10 @@ func LoadOrCreateSealedSubWallet(
 		}
 		raw := priv.Serialize()
 		enc, eErr := mainWal.Encrypt(ctx, sdkwallet.EncryptArgs{
-			EncryptionArgs: sdkwallet.EncryptionArgs{
-				ProtocolID:   protocol,
-				KeyID:        keyID,
-				Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeSelf},
-			},
-			Plaintext: raw,
+			ProtocolID:   protocol,
+			KeyID:        keyID,
+			Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeSelf},
+			Plaintext:    raw,
 		}, originator)
 		core.ZeroBytes(raw)
 		if eErr != nil {

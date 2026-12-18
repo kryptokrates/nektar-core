@@ -2,7 +2,6 @@ package hub
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -65,8 +64,7 @@ func TestSSETopicHubScopedWakeupIsolation(t *testing.T) {
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	// Subscribe User A to sync:group_a and User B to sync:group_b.
 	reqA, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/events/topics?keys=sync:group_a", nil)

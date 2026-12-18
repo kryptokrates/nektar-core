@@ -58,7 +58,7 @@ func (d *DB) ReadConn() (*sql.DB, func()) {
 }
 
 // WriteTx runs fn inside a serialized write transaction on the WAL writer connection.
-func (d *DB) WriteTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
+func (d *DB) WriteTx(ctx context.Context, fn func(tx *sql.Tx) error) error { //nolint:contextcheck // defensive fallback when caller passes nil context
 	if err := d.CheckOpen(); err != nil {
 		return err
 	}

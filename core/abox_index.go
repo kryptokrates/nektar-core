@@ -183,12 +183,12 @@ func ExtractABoxOrderKeyArg0(orderKey []byte) (string, string, bool) {
 	}
 	pred := string(orderKey[:sep0])
 	rest := orderKey[sep0+1:]
-	sep1 := bytes.IndexByte(rest, 0x00)
+	before, _, ok := bytes.Cut(rest, []byte{0x00})
 	var arg0 string
-	if sep1 < 0 {
+	if !ok {
 		arg0 = string(rest)
 	} else {
-		arg0 = string(rest[:sep1])
+		arg0 = string(before)
 	}
 	if arg0 == "" {
 		return "", "", false
@@ -216,10 +216,10 @@ func padRoot32(b []byte) []byte {
 
 // ABoxLeafOpening is one Merkle-proven leaf inside a per-tier ordered ABox tree.
 type ABoxLeafOpening struct {
-	Index    int          `json:"index"`
-	Entry    ABoxEntry    `json:"entry"`
-	LeafHex  string       `json:"leafHex"`
-	Proof    *MerkleProof `json:"proof"`
+	Index   int          `json:"index"`
+	Entry   ABoxEntry    `json:"entry"`
+	LeafHex string       `json:"leafHex"`
+	Proof   *MerkleProof `json:"proof"`
 }
 
 // ABoxTierCommitment commits the three per-tier Merkle roots (ordered ABox, predicate map, and hashed entity map) into TierRoot.

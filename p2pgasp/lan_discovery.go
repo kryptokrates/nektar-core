@@ -134,9 +134,11 @@ func (d *LANDiscovery) bindSockets() error {
 	}
 	d.port = udpAddr.Port
 
+	var lc net.ListenConfig
+	bgCtx := context.Background()
 	if udpAddr.IP.IsMulticast() {
 		// 1. Bind direct UDP broadcast receiver on :port (handles directed subnet broadcasts 192.168.x.255 reliably on Windows/Linux!).
-		if bc, bErr := net.ListenPacket("udp4", fmt.Sprintf(":%d", udpAddr.Port)); bErr == nil {
+		if bc, bErr := lc.ListenPacket(bgCtx, "udp4", fmt.Sprintf(":%d", udpAddr.Port)); bErr == nil {
 			d.listenConns = append(d.listenConns, bc)
 		}
 		// 2. Also join multicast group on the default interface as a secondary receiver.
@@ -145,14 +147,14 @@ func (d *LANDiscovery) bindSockets() error {
 			d.listenConns = append(d.listenConns, mc)
 		}
 		if len(d.listenConns) == 0 {
-			fb, fErr := net.ListenPacket("udp4", ":0")
+			fb, fErr := lc.ListenPacket(bgCtx, "udp4", ":0")
 			if fErr != nil {
 				return fErr
 			}
 			d.listenConns = append(d.listenConns, fb)
 		}
 	} else {
-		pc, lErr := net.ListenPacket("udp4", d.mcastAddr)
+		pc, lErr := lc.ListenPacket(bgCtx, "udp4", d.mcastAddr)
 		if lErr != nil {
 			return lErr
 		}

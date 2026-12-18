@@ -165,7 +165,7 @@ func topoSortGASPBatch(entries []gaspBatchEntry, adj [][]int, indeg []int) []gas
 		sort.Slice(ids, func(i, j int) bool { return gaspEntryLess(entries, ids[i], ids[j]) })
 	}
 	ready := make([]int, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if indeg[i] == 0 {
 			ready = append(ready, i)
 		}
@@ -189,7 +189,7 @@ func topoSortGASPBatch(entries []gaspBatchEntry, adj [][]int, indeg []int) []gas
 	}
 	if len(out) < n {
 		var rem []int
-		for i := 0; i < n; i++ {
+		for i := range n {
 			if !emitted[i] {
 				rem = append(rem, i)
 			}

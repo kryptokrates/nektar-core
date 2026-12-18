@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -107,10 +108,5 @@ func (s *Service) UserShardExists(name string) bool {
 	if err != nil {
 		return false
 	}
-	for _, sh := range shards {
-		if sh == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(shards, name)
 }

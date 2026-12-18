@@ -730,9 +730,6 @@ func (t *WitnessedTracker) LatestHeaderAge() (age time.Duration, height uint32, 
 	if !exists || e.hdr.Time == 0 {
 		return 0, 0, false
 	}
-	d := time.Since(time.Unix(int64(e.hdr.Time), 0))
-	if d < 0 {
-		d = 0
-	}
+	d := max(time.Since(time.Unix(int64(e.hdr.Time), 0)), 0)
 	return d, t.cachedTip, true
 }

@@ -7,7 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -177,7 +177,7 @@ func (t *WitnessedTracker) PersistDeepHeaders() error {
 	for h := range merged {
 		heights = append(heights, h)
 	}
-	sort.Slice(heights, func(i, j int) bool { return heights[i] < heights[j] })
+	slices.Sort(heights)
 	if len(heights) > maxDiskHeaderCacheRecs {
 		heights = heights[len(heights)-maxDiskHeaderCacheRecs:]
 	}

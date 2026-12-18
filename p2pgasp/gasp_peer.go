@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	maxGASPFrameBytes     = 32 << 20 // 32 MiB direct P2P capsule limit (no CHIRP or Hub ceiling!)
+	maxGASPFrameBytes     = 32 << 20  // 32 MiB direct P2P capsule limit (no CHIRP or Hub ceiling!)
 	bulkStreamThreshold   = 256 << 10 // >256 KiB capsules use dedicated QUIC uni-streams (zero head-of-line blocking!)
 	gaspAntiEntropyPeriod = 30 * time.Second
 	gaspPingWatchPeriod   = 10 * time.Second
@@ -344,10 +344,7 @@ func (ps *peerSession) sendChunksAndWaitAck(ctx context.Context, chunks []sealed
 
 	ackWait := gaspBroadcastAckWait
 	if isBulk {
-		ackWait = max(gaspBulkAckWait, time.Duration(len(chunks))*250*time.Millisecond)
-		if ackWait > gaspMaxBulkAckWait {
-			ackWait = gaspMaxBulkAckWait
-		}
+		ackWait = min(max(gaspBulkAckWait, time.Duration(len(chunks))*250*time.Millisecond), gaspMaxBulkAckWait)
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, ackWait)
 	defer cancel()
@@ -539,10 +536,7 @@ func (ps *peerSession) handlePong(nonce int64) {
 	delete(ps.pingSent, nonce)
 	ps.pingMu.Unlock()
 	if ok {
-		ms := time.Since(sentAt).Milliseconds()
-		if ms < 1 {
-			ms = 1
-		}
+		ms := max(time.Since(sentAt).Milliseconds(), 1)
 		ps.latencyMs.Store(ms)
 	}
 }

@@ -57,12 +57,6 @@ type DisclosedAssertionOpening struct {
 	BlindingTokenHex string                  `json:"blindingTokenHex,omitempty"`
 }
 
-// verifiedFactInfo carries the offline-verified text and HDP of a cited fact.
-type verifiedFactInfo struct {
-	text string
-	hdp  string
-}
-
 // RevocationKeyDigest maps a signing key ID to its 256-bit Sparse Merkle revocation key.
 func RevocationKeyDigest(keyID string) [32]byte {
 	clean := strings.ToLower(strings.TrimSpace(keyID))

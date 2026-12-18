@@ -14,10 +14,10 @@ import (
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	"github.com/lightwebinc/bcommon/guard"
 
+	verifycore "github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/store"
-	verifycore "github.com/kryptokrates/nektar-core/archive"
 )
 
 // SponsoredBatchEnvelope is persisted inside BatchAnchorMeta.SponsoredEnvelope whenever a 0-sat Space batch
@@ -52,7 +52,7 @@ func normalizeSponsorRelayList(raw []string) []string {
 	seen := make(map[string]struct{}, len(raw))
 	out := make([]string, 0, len(raw))
 	for _, entry := range raw {
-		for _, part := range strings.Split(entry, ",") {
+		for part := range strings.SplitSeq(entry, ",") {
 			u := strings.TrimRight(strings.TrimSpace(part), "/")
 			if u == "" || strings.EqualFold(u, "off") || strings.EqualFold(u, "none") {
 				continue

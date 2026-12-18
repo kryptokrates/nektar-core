@@ -306,12 +306,12 @@ func (s *Service) ActiveBranchFilter(
 		branches, lErr := s.db.ListMemBranches(shard)
 		if lErr != nil || len(branches) <= 1 {
 			// Fast path: single-branch (or unbranched) shard has zero side branches to isolate from.
-			return nil, nil, nil, false, nil
+			return nil, nil, nil, false, nil //nolint:nilerr // fallback to unfiltered fast path when branch table has no side branches
 		}
 	}
 	br, bErr := s.db.GetMemBranch(shard, brName)
 	if bErr != nil || strings.TrimSpace(br.HeadCommit) == "" {
-		return nil, nil, nil, false, nil
+		return nil, nil, nil, false, nil //nolint:nilerr // missing/empty branch simply returns inactive filter
 	}
 	row, cErr := s.db.GetMemCommit(br.HeadCommit)
 	if cErr != nil {

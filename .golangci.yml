@@ -1,0 +1,127 @@
+# golangci-lint v2 config — bloat, complexity, leak, dead-code, and boundary detector.
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: standard
+  enable:
+    - unused
+    - unparam
+    - dupl
+    - unconvert
+    - ineffassign
+    - misspell
+    - gocognit
+    - funlen
+    - nestif
+    - maintidx
+    - errcheck
+    - errorlint
+    - nilerr
+    - bodyclose
+    - sqlclosecheck
+    - rowserrcheck
+    - noctx
+    - contextcheck
+    - govet
+    - staticcheck
+    - gosec
+    - gocritic
+    - revive
+    - depguard
+    - forbidigo
+
+  settings:
+    dupl:
+      threshold: 150
+    gocognit:
+      min-complexity: 30
+    funlen:
+      lines: 120
+      statements: 60
+      ignore-comments: true
+    nestif:
+      min-complexity: 5
+    maintidx:
+      under: 20
+    errcheck:
+      exclude-functions:
+        - (*os.File).Close
+        - os.Setenv
+        - os.WriteFile
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - (hash.Hash).Write
+        - (*crypto/hmac.digest).Write
+        - binary.Write
+        - (net/http.ResponseWriter).Write
+    unparam:
+      check-exported: false
+    revive:
+      rules:
+        - name: early-return
+        - name: superfluous-else
+        - name: indent-error-flow
+        - name: empty-block
+        - name: unreachable-code
+        - name: context-as-argument
+        - name: error-return
+        - name: unused-parameter
+        - name: argument-limit
+          arguments: [6]
+        - name: function-result-limit
+          arguments: [4]
+    depguard:
+      rules:
+        no-sidecar-workflows:
+          list-mode: lax
+          files:
+            - "$all"
+          deny:
+            - pkg: github.com/restatedev/sdk-go
+              desc: "Nektar uses pure-Go single-SQLite execution (no Restate sidecar)."
+            - pkg: github.com/cschleiden/go-workflows
+              desc: "Nektar uses pure-Go single-SQLite execution (no go-workflows coroutine SDK)."
+        core-leaf:
+          list-mode: lax
+          files:
+            - "**/core/*.go"
+            - "!$test"
+          deny:
+            - pkg: github.com/kryptokrates/nektar-core/wallet
+              desc: "core is a foundational leaf package and must not import wallet."
+            - pkg: github.com/kryptokrates/nektar-core/memengine
+              desc: "core is a foundational leaf package and must not import memengine."
+            - pkg: github.com/kryptokrates/nektar-core/hub
+              desc: "core is a foundational leaf package and must not import hub."
+    forbidigo:
+      forbid:
+        - pattern: '^http\.DefaultClient$'
+          msg: "Use core.SafeHTTPClientForNetwork (or a client with explicit timeouts) instead of http.DefaultClient."
+
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - std-error-handling
+      - common-false-positives
+    rules:
+      - linters:
+          - contextcheck
+        text: "should pass the context parameter"
+      - path: _test\.go$
+        linters:
+          - dupl
+          - funlen
+          - gocognit
+          - nestif
+          - maintidx
+          - noctx
+          - forbidigo
+          - bodyclose
+          - revive
+          - gosec

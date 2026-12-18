@@ -669,32 +669,32 @@ func (s *Subscriber) Close() error {
 // LanRelayConfig configures an embedded Lightweb `interest-relay/relay` + `interest-relay/publish`
 // server for RFC-004 `lan-relay` mode (Paper 010 §5/§8.2 — one tunnel, zero self-echo, union interest).
 type LanRelayConfig struct {
-	Label           string
-	DownUDPListen   string           // downstream BRC-223 UDP listen address (default "127.0.0.1:0")
-	Upstreams       []netip.AddrPort // upstream BRC-223 interest receivers (at least 1)
-	AllowPrefixes   []netip.Prefix   // allowed downstream sender prefixes (defaults to loopback 127.0.0.0/8 + ::1/128)
-	DistributeAddr  string           // TCP address where the relay receives the upstream lane (default "127.0.0.1:0")
-	AdvertiseAddr   netip.Addr       // optional advertise IP for downstream lane delivery
-	PublishListen   string           // optional TCP address for local publish point (`interest-relay/publish`)
-	PublishIngress  []string         // upstream edge ingress addresses when PublishListen != ""
-	PublishSource   netip.Addr       // consumer inner tunnel IP excluded from lane when PublishListen != ""
-	WithdrawOnExit  bool
-	Logger          *slog.Logger
+	Label          string
+	DownUDPListen  string           // downstream BRC-223 UDP listen address (default "127.0.0.1:0")
+	Upstreams      []netip.AddrPort // upstream BRC-223 interest receivers (at least 1)
+	AllowPrefixes  []netip.Prefix   // allowed downstream sender prefixes (defaults to loopback 127.0.0.0/8 + ::1/128)
+	DistributeAddr string           // TCP address where the relay receives the upstream lane (default "127.0.0.1:0")
+	AdvertiseAddr  netip.Addr       // optional advertise IP for downstream lane delivery
+	PublishListen  string           // optional TCP address for local publish point (`interest-relay/publish`)
+	PublishIngress []string         // upstream edge ingress addresses when PublishListen != ""
+	PublishSource  netip.Addr       // consumer inner tunnel IP excluded from lane when PublishListen != ""
+	WithdrawOnExit bool
+	Logger         *slog.Logger
 }
 
 // LanRelayServer embeds stock `interest-relay/relay.Relay` (with distributor enabled) and
 // optionally `interest-relay/publish.Server` for zero-echo sibling fanout in a LAN/cluster.
 type LanRelayServer struct {
-	rel         *relay.Relay
-	pub         *publish.Server
-	downUDP     *net.UDPConn
-	upUDP       *net.UDPConn
-	downAddr    netip.AddrPort
-	pubLn       net.Listener
-	pubAddr     netip.AddrPort
-	cancel      context.CancelFunc
-	wg          sync.WaitGroup
-	stopOnce    sync.Once
+	rel      *relay.Relay
+	pub      *publish.Server
+	downUDP  *net.UDPConn
+	upUDP    *net.UDPConn
+	downAddr netip.AddrPort
+	pubLn    net.Listener
+	pubAddr  netip.AddrPort
+	cancel   context.CancelFunc
+	wg       sync.WaitGroup
+	stopOnce sync.Once
 }
 
 // StartLanRelayServer starts an embedded Lightweb distributing topic interest relay.
@@ -830,17 +830,13 @@ func StartLanRelayServer(parentCtx context.Context, cfg LanRelayConfig) (*LanRel
 		pubAddr:  pubAP,
 		cancel:   cancel,
 	}
-	srv.wg.Add(1)
-	go func() {
-		defer srv.wg.Done()
+	srv.wg.Go(func() {
 		_ = rel.Serve(ctx, downUDP, upUDP)
-	}()
+	})
 	if pubSrv != nil && pubLn != nil {
-		srv.wg.Add(1)
-		go func() {
-			defer srv.wg.Done()
+		srv.wg.Go(func() {
 			_ = pubSrv.ServeListener(ctx, pubLn)
-		}()
+		})
 	}
 	return srv, nil
 }
@@ -918,5 +914,3 @@ func PublishRecordToAddr(ctx context.Context, addr string, topics []string, beef
 	}
 	return nil
 }
-
-

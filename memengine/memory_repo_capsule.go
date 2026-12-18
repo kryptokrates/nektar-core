@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,20 +16,20 @@ import (
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/chain"
 	"github.com/kryptokrates/nektar-core/core"
-	"github.com/kryptokrates/nektar-core/memrepo"
 	policy "github.com/kryptokrates/nektar-core/guard"
+	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/store"
 )
 
 // CapsuleExportOpts controls streaming .nkt Memory Capsule generation.
 type CapsuleExportOpts struct {
-	SelfContained   bool                                                                // default true: inline volumetric CHIRP blobs as <=1 MiB chunks
+	SelfContained   bool                                                                 // default true: inline volumetric CHIRP blobs as <=1 MiB chunks
 	WrapDEK         func(dek []byte) (wrappedDEK []byte, recipientPub string, err error) // optional mode 0x01 outer AEAD key wrapper
-	RecipientPubHex string                                                              // optional recipient pubkey recorded in outer AEAD envelope header
-	SignExport      bool                                                                // default true: sign CapsuleTrailer digest with node signing key
-	Principal       *policy.Principal                                                   // optional Cedar principal (defaults to owner)
-	DisallowBorg    bool                                                                // when true, redact Borg-encrypted blobs as stubs
-	StoreInChirp    bool                                                                // when true (default for ExportCapsule), also store bytes in CHIRP
+	RecipientPubHex string                                                               // optional recipient pubkey recorded in outer AEAD envelope header
+	SignExport      bool                                                                 // default true: sign CapsuleTrailer digest with node signing key
+	Principal       *policy.Principal                                                    // optional Cedar principal (defaults to owner)
+	DisallowBorg    bool                                                                 // when true, redact Borg-encrypted blobs as stubs
+	StoreInChirp    bool                                                                 // when true (default for ExportCapsule), also store bytes in CHIRP
 }
 
 // CapsuleExportResult summarizes an exported self-verifying .nkt Memory Capsule.
@@ -438,8 +439,8 @@ func (s *Service) buildSingleFragmentCapsule(ctx context.Context, shard string, 
 	treeEntries := make([]memrepo.TreeEntry, 0, len(frags))
 	usedPaths := make(map[string]bool, len(frags))
 	// Process newest-first for path assignment so head frag claims its primary relPath cleanly.
-	for i := len(frags) - 1; i >= 0; i-- {
-		cur := frags[i]
+	for _, cur := range slices.Backward(frags) {
+
 		relPath := cur.Path
 		if relPath == "" || usedPaths[relPath] {
 			relPath = fmt.Sprintf("facts/%04d.md", cur.Seq)

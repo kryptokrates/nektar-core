@@ -602,12 +602,10 @@ func SignArtifactRawWithWallet(ctx context.Context, w BRC100SignatureCreator, ta
 	}
 	digest := core.DSHA256(core.Concat(tag, canonCBOR))
 	res, err := w.CreateSignature(ctx, sdkwallet.CreateSignatureArgs{
-		EncryptionArgs: sdkwallet.EncryptionArgs{
-			ProtocolID:   Protocol,
-			KeyID:        ArtifactKeyID,
-			Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeAnyone},
-		},
-		Data: digest,
+		ProtocolID:   Protocol,
+		KeyID:        ArtifactKeyID,
+		Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeAnyone},
+		Data:         digest,
 	}, Originator)
 	if err != nil || res == nil || res.Signature == nil {
 		if err != nil {

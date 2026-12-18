@@ -275,12 +275,10 @@ func (p *Port) SignBRC29PayeeDigest(ctx context.Context, senderPubHex, prefix, s
 	}
 	forSelf := true
 	pubRes, err := w.GetPublicKey(ctx, sdkwallet.GetPublicKeyArgs{
-		EncryptionArgs: sdkwallet.EncryptionArgs{
-			ProtocolID:   proto,
-			KeyID:        keyID,
-			Counterparty: cp,
-		},
-		ForSelf: &forSelf,
+		ProtocolID:   proto,
+		KeyID:        keyID,
+		Counterparty: cp,
+		ForSelf:      &forSelf,
 	}, Originator)
 	if err != nil || pubRes == nil || pubRes.PublicKey == nil {
 		if err == nil {
@@ -289,11 +287,9 @@ func (p *Port) SignBRC29PayeeDigest(ctx context.Context, senderPubHex, prefix, s
 		return "", "", fmt.Errorf("chain: BRC-29 payee GetPublicKey: %w", err)
 	}
 	sigRes, err := w.CreateSignature(ctx, sdkwallet.CreateSignatureArgs{
-		EncryptionArgs: sdkwallet.EncryptionArgs{
-			ProtocolID:   proto,
-			KeyID:        keyID,
-			Counterparty: cp,
-		},
+		ProtocolID:         proto,
+		KeyID:              keyID,
+		Counterparty:       cp,
 		HashToDirectlySign: digest32,
 	}, Originator)
 	if err != nil || sigRes == nil || sigRes.Signature == nil {

@@ -224,10 +224,7 @@ func (s *OverlayStore) nextScore() uint64 {
 	now := uint64(time.Now().UnixMicro())
 	for {
 		cur := s.scoreSeq.Load()
-		next := cur + 1
-		if now > next {
-			next = now
-		}
+		next := max(now, cur+1)
 		if s.scoreSeq.CompareAndSwap(cur, next) {
 			return next
 		}

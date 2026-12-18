@@ -15,9 +15,9 @@ import (
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
+	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/lattice"
 	"github.com/kryptokrates/nektar-core/memrepo"
-	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/store"
 )
 
@@ -25,64 +25,63 @@ import (
 // Optionally pass Branch or AtCommit (commit hash/prefix or tag name) for epistemic time-travel recall,
 // or Clearance for strict offline CLKA cryptographic lattice decryption.
 type RecallInput struct {
-	Memory              string             `json:"memory,omitempty"`   // canonical memory name
-	Shard               string             `json:"shard,omitempty"`    // backward-compatible alias for Memory
-	Repo                string             `json:"repo,omitempty"`     // backward-compatible alias for Memory
-	Branch              string             `json:"branch,omitempty"`   // optional branch (defaults to main)
-	AtCommit            string             `json:"atCommit,omitempty"` // optional historical commit SHA/prefix or tag for time-travel recall
-	Query               string             `json:"query,omitempty"`
-	Principal           policy.Principal   `json:"principal,omitempty"`
-	Clearance           *lattice.Clearance `json:"clearance,omitempty"`
-	CallerPub           string             `json:"callerPub,omitempty"`
-	Action               string             `json:"-"` // internal Cedar action ("read" default, or "disclose")
-	DisallowBorg         bool               `json:"-"` // internal: when true, Borg-encrypted fragments are skipped
-	DisallowPrivate      bool               `json:"-"` // internal: when true, CLKA-encrypted fragments are skipped
-	ExcludeShardPrefixes []string           `json:"-"` // internal: skip matching shard prefixes before scanning in RecallAllShards
-	AllowShard           func(string) bool  `json:"-"` // internal: per-caller Space filter (DockGrant); nil allows all
-	HidePaused           bool               `json:"-"` // internal: hide paused/archived Spaces and paused notes (AI-app callers)
-	excludeExact         map[string]bool    // internal: exact Space names removed by recallAllShardsFiltered
-	IncludeCode          bool               `json:"includeCode,omitempty"`
-	IncludeSuperseded    bool               `json:"includeSuperseded,omitempty"`
+	Memory                   string             `json:"memory,omitempty"`   // canonical memory name
+	Shard                    string             `json:"shard,omitempty"`    // backward-compatible alias for Memory
+	Repo                     string             `json:"repo,omitempty"`     // backward-compatible alias for Memory
+	Branch                   string             `json:"branch,omitempty"`   // optional branch (defaults to main)
+	AtCommit                 string             `json:"atCommit,omitempty"` // optional historical commit SHA/prefix or tag for time-travel recall
+	Query                    string             `json:"query,omitempty"`
+	Principal                policy.Principal   `json:"principal"`
+	Clearance                *lattice.Clearance `json:"clearance,omitempty"`
+	CallerPub                string             `json:"callerPub,omitempty"`
+	Action                   string             `json:"-"` // internal Cedar action ("read" default, or "disclose")
+	DisallowBorg             bool               `json:"-"` // internal: when true, Borg-encrypted fragments are skipped
+	DisallowPrivate          bool               `json:"-"` // internal: when true, CLKA-encrypted fragments are skipped
+	ExcludeShardPrefixes     []string           `json:"-"` // internal: skip matching shard prefixes before scanning in RecallAllShards
+	AllowShard               func(string) bool  `json:"-"` // internal: per-caller Space filter (DockGrant); nil allows all
+	HidePaused               bool               `json:"-"` // internal: hide paused/archived Spaces and paused notes (AI-app callers)
+	IncludeCode              bool               `json:"includeCode,omitempty"`
+	IncludeSuperseded        bool               `json:"includeSuperseded,omitempty"`
 	VerifySPV                bool               `json:"verifySpv,omitempty"`
 	AllowUnanchoredDraft     bool               `json:"allowUnanchoredDraft,omitempty"` // explicit opt-in to inspect unanchored BatchN<0 staging drafts
 	DeterministicLexicalOnly bool               `json:"deterministicLexicalOnly,omitempty"`
 	Limit                    int                `json:"limit,omitempty"`
-	AllowMarketFallback bool               `json:"allowMarketFallback,omitempty"` // opt-in per_query 402 fallback on local recall miss
-	MaxFallbackSats     uint64             `json:"maxFallbackSats,omitempty"`     // optional satoshi cap for per_query fallback
+	AllowMarketFallback      bool               `json:"allowMarketFallback,omitempty"` // opt-in per_query 402 fallback on local recall miss
+	MaxFallbackSats          uint64             `json:"maxFallbackSats,omitempty"`     // optional satoshi cap for per_query fallback
 }
 
 // RecalledFragment is one authorized, decrypted, optionally SPV-verified fragment.
 type RecalledFragment struct {
-	Shard            string                   `json:"shard"`
-	Seq              int64                    `json:"seq"`
-	AORGKind         core.AORGKind            `json:"aorgKind,omitempty"`
-	Claims           []RecalledClaim          `json:"claims,omitempty"`
-	Path             string                   `json:"path,omitempty"`
-	CommitHash       string                   `json:"commitHash,omitempty"`
-	TransitionHash   string                   `json:"transitionHash,omitempty"`
-	Text             string                   `json:"text"`
-	HDP              string                   `json:"hdp"`
-	Leaf             string                   `json:"leaf"`
-	Level            int                      `json:"level"`
-	Class            string                   `json:"class"`
-	Public           bool                     `json:"public,omitempty"`
-	LatticeEpoch     uint64                   `json:"latticeEpoch,omitempty"`
-	BorgGroup        string                   `json:"borgGroup,omitempty"`
-	BorgEpoch        int64                    `json:"borgEpoch,omitempty"`
-	Modality         *core.Modality           `json:"modality,omitempty"`
-	Refines          []core.RefinementEdge   `json:"refines,omitempty"`
-	CodePins         []core.CodePinRef       `json:"codePins,omitempty"`
-	AnchorTxID       string                  `json:"anchorTxid,omitempty"`
-	AnchorState      string                  `json:"anchorState,omitempty"`
-	Tainted          bool                    `json:"tainted,omitempty"`
-	OriginTier       string                  `json:"originTier,omitempty"` // self | purchased | imported_capsule | external
-	Distilled        bool                    `json:"distilled,omitempty"`
-	OntologyID       string                  `json:"ontologyId,omitempty"`
-	Score            float64                 `json:"score,omitempty"`
-	VectorScore      float64                  `json:"vectorScore,omitempty"`
-	MatchMode        string                   `json:"matchMode,omitempty"`
-	SPV              *contracts.VerifyResult  `json:"spv,omitempty"`
-	CreatedAt        int64                    `json:"createdAt"`
+	Shard          string                  `json:"shard"`
+	Seq            int64                   `json:"seq"`
+	AORGKind       core.AORGKind           `json:"aorgKind,omitempty"`
+	Claims         []RecalledClaim         `json:"claims,omitempty"`
+	Path           string                  `json:"path,omitempty"`
+	CommitHash     string                  `json:"commitHash,omitempty"`
+	TransitionHash string                  `json:"transitionHash,omitempty"`
+	Text           string                  `json:"text"`
+	HDP            string                  `json:"hdp"`
+	Leaf           string                  `json:"leaf"`
+	Level          int                     `json:"level"`
+	Class          string                  `json:"class"`
+	Public         bool                    `json:"public,omitempty"`
+	LatticeEpoch   uint64                  `json:"latticeEpoch,omitempty"`
+	BorgGroup      string                  `json:"borgGroup,omitempty"`
+	BorgEpoch      int64                   `json:"borgEpoch,omitempty"`
+	Modality       *core.Modality          `json:"modality,omitempty"`
+	Refines        []core.RefinementEdge   `json:"refines,omitempty"`
+	CodePins       []core.CodePinRef       `json:"codePins,omitempty"`
+	AnchorTxID     string                  `json:"anchorTxid,omitempty"`
+	AnchorState    string                  `json:"anchorState,omitempty"`
+	Tainted        bool                    `json:"tainted,omitempty"`
+	OriginTier     string                  `json:"originTier,omitempty"` // self | purchased | imported_capsule | external
+	Distilled      bool                    `json:"distilled,omitempty"`
+	OntologyID     string                  `json:"ontologyId,omitempty"`
+	Score          float64                 `json:"score,omitempty"`
+	VectorScore    float64                 `json:"vectorScore,omitempty"`
+	MatchMode      string                  `json:"matchMode,omitempty"`
+	SPV            *contracts.VerifyResult `json:"spv,omitempty"`
+	CreatedAt      int64                   `json:"createdAt"`
 }
 
 type openPlaintextOpts struct {
@@ -751,8 +750,8 @@ type cachedVerifiedRecallBatch struct {
 }
 
 const (
-	spvRecallBatchCacheTTL    = 15 * time.Second
-	spvRecallBatchRejectTTL   = 5 * time.Second
+	spvRecallBatchCacheTTL  = 15 * time.Second
+	spvRecallBatchRejectTTL = 5 * time.Second
 )
 
 func (s *Service) lookupSharedVerifiedBatch(cacheKey string) (*verifiedRecallBatch, bool) {
@@ -1168,10 +1167,10 @@ func (s *Service) recordConsumedDealFromFragment(rec store.FragmentRecord) {
 	if len(rec.Provenance) > 0 {
 		if prov, err := core.ParseProvenance(rec.Provenance); err == nil {
 			sellerPub = prov.SignerPub
-			if strings.HasPrefix(prov.Source, "market:") {
-				dealID = strings.TrimSpace(strings.TrimPrefix(prov.Source, "market:"))
-			} else if strings.HasPrefix(prov.Source, "deal:") {
-				dealID = strings.TrimSpace(strings.TrimPrefix(prov.Source, "deal:"))
+			if after, ok := strings.CutPrefix(prov.Source, "market:"); ok {
+				dealID = strings.TrimSpace(after)
+			} else if after, ok := strings.CutPrefix(prov.Source, "deal:"); ok {
+				dealID = strings.TrimSpace(after)
 			}
 		}
 	}

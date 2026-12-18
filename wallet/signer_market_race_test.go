@@ -27,12 +27,10 @@ func TestMarketSignerProtoWalletIsolatedFromEngineClose(t *testing.T) {
 		t.Fatalf("ProtoWallet: %v", err)
 	}
 	enc, err := pw0.Encrypt(ctx, sdkwallet.EncryptArgs{
-		EncryptionArgs: sdkwallet.EncryptionArgs{
-			ProtocolID:   proto,
-			KeyID:        "race-1",
-			Counterparty: cpSelf,
-		},
-		Plaintext: []byte("verifiable memory payload"),
+		ProtocolID:   proto,
+		KeyID:        "race-1",
+		Counterparty: cpSelf,
+		Plaintext:    []byte("verifiable memory payload"),
 	}, "nektar.run")
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
@@ -41,9 +39,7 @@ func TestMarketSignerProtoWalletIsolatedFromEngineClose(t *testing.T) {
 	var wg sync.WaitGroup
 	errCh := make(chan error, 32)
 	for range 16 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			pw, pErr := signer.ProtoWallet()
 			if pErr != nil {
 				errCh <- pErr
@@ -52,12 +48,10 @@ func TestMarketSignerProtoWalletIsolatedFromEngineClose(t *testing.T) {
 			for range 10 {
 				ctCopy := append([]byte(nil), enc.Ciphertext...)
 				dec, dErr := pw.Decrypt(ctx, sdkwallet.DecryptArgs{
-					EncryptionArgs: sdkwallet.EncryptionArgs{
-						ProtocolID:   proto,
-						KeyID:        "race-1",
-						Counterparty: cpSelf,
-					},
-					Ciphertext: ctCopy,
+					ProtocolID:   proto,
+					KeyID:        "race-1",
+					Counterparty: cpSelf,
+					Ciphertext:   ctCopy,
 				}, "nektar.run")
 				if dErr != nil {
 					errCh <- dErr
@@ -68,7 +62,7 @@ func TestMarketSignerProtoWalletIsolatedFromEngineClose(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
 
 	// Closing Engine concurrently zeroes e.rootKey; MarketSigner & ProtoWallet clones must not race or fail.

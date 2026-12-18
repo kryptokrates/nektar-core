@@ -156,7 +156,7 @@ func (d *DB) AppendTraceTransitionAtomic(
 	unlockSession := acquireTraceSessionMutex(d.path, shard, sessionID)
 	defer unlockSession()
 
-	for attempt := 0; attempt < 8; attempt++ {
+	for range 8 {
 		rdb, release := d.rdb()
 		prevTraceHash, prevTraceCount, rErr := readSessionTraceTipExec(ctx, rdb, shard, sessionID)
 		release()

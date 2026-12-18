@@ -1,6 +1,7 @@
 package p2pgasp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -27,7 +28,8 @@ func StartSTUNServer(listenAddr string) (*STUNServer, error) {
 	if listenAddr == "" {
 		return nil, errors.New("p2pgasp: stun listen address is empty")
 	}
-	pc, err := net.ListenPacket("udp", listenAddr)
+	var lc net.ListenConfig
+	pc, err := lc.ListenPacket(context.Background(), "udp", listenAddr)
 	if err != nil {
 		return nil, fmt.Errorf("p2pgasp: listen stun %s: %w", listenAddr, err)
 	}

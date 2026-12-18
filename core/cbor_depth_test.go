@@ -36,7 +36,7 @@ func TestEncodeCBORWithMaxDepthMatchesBcommonExactly(t *testing.T) {
 func TestEncodeCBORWithMaxDepthSupportsDeepProofsAndBoundsOverflow(t *testing.T) {
 	// Build a 30-level nested structure (exceeds bcommon's MaxDepth=16, well within MaxProofCBORDepth=256).
 	var deep cbor.Value = "leaf"
-	for i := 0; i < 30; i++ {
+	for range 30 {
 		deep = cbor.Map{{Key: uint64(1), Val: []cbor.Value{deep}}}
 	}
 	if _, err := EncodeCBOR(deep); !errors.Is(err, cbor.ErrDepth) {

@@ -12,9 +12,9 @@ import (
 
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
+	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/lattice"
 	"github.com/kryptokrates/nektar-core/memrepo"
-	policy "github.com/kryptokrates/nektar-core/guard"
 	reasoning "github.com/kryptokrates/nektar-core/receipt"
 	"github.com/kryptokrates/nektar-core/store"
 )
@@ -23,7 +23,7 @@ import (
 type GroundedAnswerInput struct {
 	Claims                []reasoning.Claim                                        `json:"claims"`
 	Mode                  string                                                   `json:"mode,omitempty"` // remove (default) | flag
-	Principal             policy.Principal                                         `json:"principal,omitempty"`
+	Principal             policy.Principal                                         `json:"principal"`
 	Clearance             *lattice.Clearance                                       `json:"clearance,omitempty"`
 	CallerPub             string                                                   `json:"callerPub,omitempty"`
 	DisallowBorg          bool                                                     `json:"-"`
@@ -1007,13 +1007,8 @@ type ReceiptVerification struct {
 	HistoricalMaxHeight   int64              `json:"historicalMaxHeight,omitempty"`
 	ZKVerified            bool               `json:"zkVerified,omitempty"`
 	ZKCircuitID           string             `json:"zkCircuitId,omitempty"`
-	ZKTier    string `json:"zkTier,omitempty"`
-	TruthNote string `json:"truthNote"`
-}
-
-type verifiedFactInfo struct {
-	text string
-	hdp  string
+	ZKTier                string             `json:"zkTier,omitempty"`
+	TruthNote             string             `json:"truthNote"`
 }
 
 func filterRulesForPrincipal(rules []reasoning.CommittedRule, principal policy.Principal) []reasoning.CommittedRule {
@@ -1257,7 +1252,7 @@ func (s *Service) verifyReceiptOntologyRules(
 			allRulesBroadcastOrMined = false
 		} else if !rvr.OK || !rvr.Settled {
 			allRulesMined = false
-			if !(rvr.AncestryVerified || rvr.AnchorState == "broadcast" || rvr.Reason == "Unsettled" || rvr.Reason == "InsufficientDepth") {
+			if !rvr.AncestryVerified && rvr.AnchorState != "broadcast" && rvr.Reason != "Unsettled" && rvr.Reason != "InsufficientDepth" {
 				allRulesBroadcastOrMined = false
 			}
 		}

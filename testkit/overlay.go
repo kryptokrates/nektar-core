@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,10 +21,10 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 	bboxmod "github.com/lightwebinc/bbox/module"
+	bmodule "github.com/lightwebinc/bcommon/module"
 	bdnsmod "github.com/lightwebinc/bdns/module"
 	"github.com/lightwebinc/bdns/zonerec"
 	bfingermod "github.com/lightwebinc/bfinger/module"
-	bmodule "github.com/lightwebinc/bcommon/module"
 	bstoremod "github.com/lightwebinc/bstore/module"
 	"github.com/lightwebinc/bstore/storerec"
 	bwebmod "github.com/lightwebinc/bweb/module"
@@ -35,17 +36,17 @@ import (
 
 type noopMetrics struct{}
 
-func (noopMetrics) Preset(string, map[string]string)        {}
-func (noopMetrics) Inc(string, map[string]string, float64)  {}
+func (noopMetrics) Preset(string, map[string]string)           {}
+func (noopMetrics) Inc(string, map[string]string, float64)     {}
 func (noopMetrics) Observe(string, map[string]string, float64) {}
-func (noopMetrics) Gauge(string, func() float64)            {}
+func (noopMetrics) Gauge(string, func() float64)               {}
 
 type memHost struct {
 	mu      sync.RWMutex
 	outputs map[transaction.Outpoint][]byte
 }
 
-func (h *memHost) Metrics() bmodule.Metrics { return noopMetrics{} }
+func (h *memHost) Metrics() bmodule.Metrics   { return noopMetrics{} }
 func (h *memHost) Log(string, map[string]any) {}
 func (h *memHost) OutputBytes(_ context.Context, op transaction.Outpoint) ([]byte, error) {
 	h.mu.RLock()
@@ -383,19 +384,10 @@ func (ov *LightBSVOverlay) ensureBstoreTopicLocked(ctx context.Context, topic st
 			servedEntry = tok.Bucket.Bucket + "|" + hex.EncodeToString(tok.Bucket.Owner) + "|" + hex.EncodeToString(tok.Bucket.ID[:])
 		}
 	}
-	hasBucket := false
-	for _, b := range ov.bstoreBuckets {
-		if b == bucket {
-			hasBucket = true
-			break
-		}
-	}
+	hasBucket := slices.Contains(ov.bstoreBuckets, bucket)
 	hasServed := servedEntry == ""
-	for _, s := range ov.bstoreServed {
-		if s == servedEntry {
-			hasServed = true
-			break
-		}
+	if slices.Contains(ov.bstoreServed, servedEntry) {
+		hasServed = true
 	}
 	if hasBucket && hasServed && ov.bstoreMod != nil {
 		return nil

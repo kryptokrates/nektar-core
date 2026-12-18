@@ -355,7 +355,7 @@ func (n *Node) handlePublishOffer(w http.ResponseWriter, r *http.Request) {
 	defer n.offersMu.Unlock()
 	if existing, exists := n.offers[offer.ID]; exists {
 		if !strings.EqualFold(existing.ProviderPubHex, offer.ProviderPubHex) &&
-			!(hasBRC104 && offerMatchesCallerPub(existing, callerPub)) && !isOp {
+			(!hasBRC104 || !offerMatchesCallerPub(existing, callerPub)) && !isOp {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "offer id is owned by a different providerPubHex"})
 			return
 		}

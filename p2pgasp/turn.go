@@ -1,6 +1,7 @@
 package p2pgasp
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -147,7 +148,8 @@ func StartSTUNTURNServer(cfg TURNConfig) (*STUNTURNServer, error) {
 		maxAllocs = defaultTURNMaxAllocs
 	}
 
-	pc, err := net.ListenPacket("udp", listenAddr)
+	var lc net.ListenConfig
+	pc, err := lc.ListenPacket(context.Background(), "udp", listenAddr)
 	if err != nil {
 		return nil, fmt.Errorf("p2pgasp: listen stun/turn %s: %w", listenAddr, err)
 	}

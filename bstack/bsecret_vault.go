@@ -678,12 +678,10 @@ func PutBsecretVaultSecret(
 	}
 	vaultID := sha256.Sum256([]byte(DomainBsecretVaultID + ":" + vClean))
 	hmacRes, err := ownerWallet.CreateHMAC(ctx, sdkwallet.CreateHMACArgs{
-		EncryptionArgs: sdkwallet.EncryptionArgs{
-			ProtocolID:   BsecretSelfProtocol,
-			KeyID:        "local-epoch:" + hex.EncodeToString(vaultID[:]),
-			Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeSelf},
-		},
-		Data: vaultID[:],
+		ProtocolID:   BsecretSelfProtocol,
+		KeyID:        "local-epoch:" + hex.EncodeToString(vaultID[:]),
+		Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeSelf},
+		Data:         vaultID[:],
 	}, Originator)
 	if err != nil {
 		return nil, fmt.Errorf("bsecret: derive owner-keyed local epoch secret: %w", err)

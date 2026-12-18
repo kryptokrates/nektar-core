@@ -261,10 +261,7 @@ func NewSpendGuard(opts SpendGuardOpts) *SpendGuard {
 		resTTL = DefaultReservationTTL
 	}
 	nowTime := nowFn()
-	initBurst := opts.Burst
-	if initBurst < 0 {
-		initBurst = 0
-	}
+	initBurst := max(opts.Burst, 0)
 	g := &SpendGuard{
 		maxFeePerTx:    maxFee,
 		maxSpendDay:    maxDay,

@@ -194,7 +194,7 @@ func (e *Engine) fanOutBasket(ctx context.Context, targetBasket string, count in
 		outs[i] = sdkwallet.CreateActionOutput{
 			LockingScript:     lockBytes,
 			Satoshis:          satsEach,
-			Basket:             targetBasket,
+			Basket:            targetBasket,
 			OutputDescription: fmt.Sprintf("fan-out %s slot", targetBasket),
 		}
 	}
@@ -409,7 +409,7 @@ func (e *Engine) buildExactSingleOutputSweep(
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	for pass := 0; pass < 6; pass++ {
+	for range 6 {
 		if inSum <= fee {
 			return nil, nil, 0, fmt.Errorf("%w: sweep inputs %d <= fee %d", ErrInsufficient, inSum, fee)
 		}

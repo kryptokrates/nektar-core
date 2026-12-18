@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"testing"
 
 	"pgregory.net/rapid"
@@ -279,12 +280,8 @@ func TestDiffTreesWithLoaderHandlesTagTreeV2(t *testing.T) {
 		t.Fatal(err)
 	}
 	storeMap := make(map[string]TreeObject)
-	for k, v := range b1 {
-		storeMap[k] = v
-	}
-	for k, v := range b2 {
-		storeMap[k] = v
-	}
+	maps.Copy(storeMap, b1)
+	maps.Copy(storeMap, b2)
 	diffs, err := DiffTreesWithLoader(t1, t2, func(h string) (*TreeObject, error) {
 		tr, ok := storeMap[h]
 		if !ok {

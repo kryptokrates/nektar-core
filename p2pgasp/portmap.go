@@ -136,7 +136,8 @@ func (pm *PortMapper) setMapping(ip net.IP, port int, proto string, rel func(con
 }
 
 func preferredOutboundIPv4() net.IP {
-	c, err := net.DialTimeout("udp4", "1.1.1.1:53", 500*time.Millisecond)
+	d := net.Dialer{Timeout: 500 * time.Millisecond}
+	c, err := d.DialContext(context.Background(), "udp4", "1.1.1.1:53")
 	if err != nil {
 		return nil
 	}

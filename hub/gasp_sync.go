@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -205,9 +206,7 @@ func (n *Node) loadReplayCursors(path string) {
 	var m map[string]any
 	if json.Unmarshal(raw, &m) == nil && len(m) > 0 {
 		n.replayWalkMu.Lock()
-		for k, v := range m {
-			n.replayCursors[k] = v
-		}
+		maps.Copy(n.replayCursors, m)
 		n.replayWalkMu.Unlock()
 	}
 }
@@ -218,9 +217,7 @@ func (n *Node) saveReplayCursors() {
 	}
 	n.replayWalkMu.Lock()
 	snap := make(map[string]any, len(n.replayCursors))
-	for k, v := range n.replayCursors {
-		snap[k] = v
-	}
+	maps.Copy(snap, n.replayCursors)
 	n.replayWalkMu.Unlock()
 	raw, err := json.Marshal(snap)
 	if err != nil {

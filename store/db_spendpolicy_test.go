@@ -53,13 +53,11 @@ func TestBRC181EscalationAtomicClaimScrubAndStartupRecovery(t *testing.T) {
 	var won atomic.Int32
 	var wg sync.WaitGroup
 	for range 16 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if rec, ok, cErr := db.ClaimBRC181EscalationForDecision("esc-race-1", now); cErr == nil && ok && rec != nil {
 				won.Add(1)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if won.Load() != 1 {

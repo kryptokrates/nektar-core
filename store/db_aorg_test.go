@@ -63,9 +63,9 @@ func TestAORGStoreEdgesAndClaimsPrivacyAndForget(t *testing.T) {
 		TargetHDP:       epHDP,
 		TargetLeaf:      epLeaf,
 		Kind:            core.RefinementDerivedFrom,
-		TargetClaim:     core.IntPtr(0),
+		TargetClaim:     new(0),
 		TargetClaimHash: epClaims[0].ClaimHash,
-		SourceClaim:     core.IntPtr(0),
+		SourceClaim:     new(0),
 		Reason:          "derived_from_receipt",
 	}
 	derProv := core.Provenance{

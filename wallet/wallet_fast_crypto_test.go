@@ -74,12 +74,10 @@ func TestEngineFastCrypto_BitForBitEquivalenceWithProtoWallet(t *testing.T) {
 			for _, forSelf := range []bool{false, true} {
 				fs := forSelf
 				args := sdkwallet.GetPublicKeyArgs{
-					EncryptionArgs: sdkwallet.EncryptionArgs{
-						ProtocolID:   tc.proto,
-						KeyID:        tc.keyID,
-						Counterparty: cp,
-					},
-					ForSelf: &fs,
+					ProtocolID:   tc.proto,
+					KeyID:        tc.keyID,
+					Counterparty: cp,
+					ForSelf:      &fs,
 				}
 				gotPub, err1 := eng.GetPublicKey(ctx, args, "test")
 				wantPub, err2 := eng.ProtoWallet.GetPublicKey(ctx, args, "test")
@@ -94,11 +92,9 @@ func TestEngineFastCrypto_BitForBitEquivalenceWithProtoWallet(t *testing.T) {
 
 			// Signature created by fast Engine must verify under stock ProtoWallet!
 			sigArgs := sdkwallet.CreateSignatureArgs{
-				EncryptionArgs: sdkwallet.EncryptionArgs{
-					ProtocolID:   tc.proto,
-					KeyID:        tc.keyID,
-					Counterparty: cp,
-				},
+				ProtocolID:         tc.proto,
+				KeyID:              tc.keyID,
+				Counterparty:       cp,
 				HashToDirectlySign: digest[:],
 			}
 			sigRes, err := eng.CreateSignature(ctx, sigArgs, "test")
@@ -111,11 +107,9 @@ func TestEngineFastCrypto_BitForBitEquivalenceWithProtoWallet(t *testing.T) {
 			}
 			forSelfTrue := true
 			vRes, err := eng.ProtoWallet.VerifySignature(ctx, sdkwallet.VerifySignatureArgs{ //nolint:staticcheck // intentionally cross-verify fast signature against embedded ProtoWallet
-				EncryptionArgs: sdkwallet.EncryptionArgs{
-					ProtocolID:   tc.proto,
-					KeyID:        tc.keyID,
-					Counterparty: verifyCP,
-				},
+				ProtocolID:           tc.proto,
+				KeyID:                tc.keyID,
+				Counterparty:         verifyCP,
 				ForSelf:              &forSelfTrue,
 				Signature:            sigRes.Signature,
 				HashToDirectlyVerify: digest[:],
@@ -126,46 +120,38 @@ func TestEngineFastCrypto_BitForBitEquivalenceWithProtoWallet(t *testing.T) {
 
 			// Cross-encrypt with fast Engine -> decrypt with stock ProtoWallet AND vice versa!
 			encFast, err := eng.Encrypt(ctx, sdkwallet.EncryptArgs{
-				EncryptionArgs: sdkwallet.EncryptionArgs{
-					ProtocolID:   tc.proto,
-					KeyID:        tc.keyID,
-					Counterparty: cp,
-				},
-				Plaintext: msg,
+				ProtocolID:   tc.proto,
+				KeyID:        tc.keyID,
+				Counterparty: cp,
+				Plaintext:    msg,
 			}, "test")
 			if err != nil {
 				t.Fatalf("Engine.Encrypt: %v", err)
 			}
 			decStock, err := eng.ProtoWallet.Decrypt(ctx, sdkwallet.DecryptArgs{
-				EncryptionArgs: sdkwallet.EncryptionArgs{
-					ProtocolID:   tc.proto,
-					KeyID:        tc.keyID,
-					Counterparty: cp,
-				},
-				Ciphertext: encFast.Ciphertext,
+				ProtocolID:   tc.proto,
+				KeyID:        tc.keyID,
+				Counterparty: cp,
+				Ciphertext:   encFast.Ciphertext,
 			}, "test")
 			if err != nil || !bytes.Equal(decStock.Plaintext, msg) {
 				t.Fatalf("ProtoWallet.Decrypt failed on Engine.Encrypt ciphertext: %v", err)
 			}
 
 			encStock, err := eng.ProtoWallet.Encrypt(ctx, sdkwallet.EncryptArgs{
-				EncryptionArgs: sdkwallet.EncryptionArgs{
-					ProtocolID:   tc.proto,
-					KeyID:        tc.keyID,
-					Counterparty: cp,
-				},
-				Plaintext: msg,
+				ProtocolID:   tc.proto,
+				KeyID:        tc.keyID,
+				Counterparty: cp,
+				Plaintext:    msg,
 			}, "test")
 			if err != nil {
 				t.Fatalf("ProtoWallet.Encrypt: %v", err)
 			}
 			decFast, err := eng.Decrypt(ctx, sdkwallet.DecryptArgs{
-				EncryptionArgs: sdkwallet.EncryptionArgs{
-					ProtocolID:   tc.proto,
-					KeyID:        tc.keyID,
-					Counterparty: cp,
-				},
-				Ciphertext: encStock.Ciphertext,
+				ProtocolID:   tc.proto,
+				KeyID:        tc.keyID,
+				Counterparty: cp,
+				Ciphertext:   encStock.Ciphertext,
 			}, "test")
 			if err != nil || !bytes.Equal(decFast.Plaintext, msg) {
 				t.Fatalf("Engine.Decrypt failed on ProtoWallet.Encrypt ciphertext: %v", err)

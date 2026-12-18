@@ -3,6 +3,7 @@ package ilangcore
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"sort"
 	"strconv"
@@ -179,7 +180,7 @@ func TightenClassForMode(mode string) string {
 // using pure int64 arithmetic: round_half_away_from_zero(sum(w_i * v_i) / 10000).
 func ActionScoreFixed(v FixedVector) int64 {
 	var sum int64
-	for i := 0; i < len(Dims); i++ {
+	for i := range len(Dims) {
 		w := FV5WeightsBPS[i]
 		if w == 0 {
 			continue
@@ -275,9 +276,7 @@ func EvalFV5BPSMap(m map[string]int64) FV5Verdict {
 // claim high reversibility, negligible consequence, or autonomous M1 EXEC_AUTO execution.
 func ClampActionDimensionsBPS(in map[string]int64, act ActionClampContext) (map[string]int64, []string) {
 	out := make(map[string]int64, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
+	maps.Copy(out, in)
 	var clamped []string
 	capDim := func(dim string, ceiling int64) {
 		if cur, ok := out[dim]; ok && cur > ceiling {
@@ -351,9 +350,7 @@ func ParseDecimalToBPS(raw string) (int64, error) {
 	if s == "" {
 		return 0, errors.New("ilangcore: empty decimal value")
 	}
-	if strings.HasPrefix(s, "+") {
-		s = s[1:]
-	}
+	s = strings.TrimPrefix(s, "+")
 	if s == "" || strings.HasPrefix(s, "-") {
 		return 0, fmt.Errorf("ilangcore: decimal %q out of [0, 1] range", raw)
 	}
@@ -394,7 +391,7 @@ func ParseDecimalToBPS(raw string) (int64, error) {
 
 	var fracBPS int64
 	mult := int64(1000)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		var digit int64
 		if i < len(fracPart) {
 			digit = int64(fracPart[i] - '0')
@@ -450,7 +447,7 @@ func ParseJudgeBlocksFixed(text string) ([]JudgeBlockFixed, error) {
 	norm := strings.ReplaceAll(text, "\r\n", "\n")
 	lines := strings.Split(norm, "\n")
 	var out []JudgeBlockFixed
-	for i := 0; i < len(lines); i++ {
+	for i := range lines {
 		trimmed := strings.TrimSpace(lines[i])
 		hdr := reJudgeHeaderFixed.FindStringSubmatch(trimmed)
 		if hdr == nil {
@@ -466,7 +463,7 @@ func ParseJudgeBlocksFixed(text string) ([]JudgeBlockFixed, error) {
 				break
 			}
 			if vm := reVectorLineFixed.FindStringSubmatch(ln); vm != nil {
-				for _, kv := range strings.Split(vm[1], ",") {
+				for kv := range strings.SplitSeq(vm[1], ",") {
 					k, valStr, ok := strings.Cut(strings.TrimSpace(kv), "=")
 					if !ok {
 						return nil, fmt.Errorf("ilangcore: malformed vector pair %q in ::JUDGE", kv)
@@ -583,9 +580,7 @@ func AttachZeroTrustJudgeAttrsWithAction(
 	var cleaned map[string]string
 	if len(baseAttrs) > 0 {
 		cleaned = make(map[string]string, len(baseAttrs)+6)
-		for k, v := range baseAttrs {
-			cleaned[k] = v
-		}
+		maps.Copy(cleaned, baseAttrs)
 		for _, badKey := range untrustedCallerILangKeys {
 			delete(cleaned, badKey)
 		}

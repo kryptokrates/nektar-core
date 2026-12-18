@@ -34,21 +34,21 @@ import (
 )
 
 const (
-	defaultSyncMaxFrameBytes      = 256 << 10 // 256 KiB max encrypted chunk frame (160 KiB raw chunk -> ~219 KiB b64)
-	defaultSyncMaxDeltasPerGroup  = 2048
-	defaultSyncMaxBytesPerGroup   = 64 << 20 // 64 MiB rolling quota per sync group
-	defaultSyncTTLDays            = 30
-	defaultSyncPullLimit          = 64
-	maxSyncPullLimit              = 256
-	syncBurstPoWBits              = 14
-	syncPeerForwardQueueDepth     = 1024
-	syncPeerForwardTimeout        = 8 * time.Second
-	defaultSyncFreeDailyPerPub    = 10
-	syncMaxIssuedPrefixes         = 4096
-	syncIssuedPrefixTTL           = 10 * time.Minute
-	syncTransferTicketTTL         = 10 * time.Minute
-	syncMaxTransferTickets        = 4096
-	syncFreeTransferMaxBytes      = 1 << 20 // <=1 MiB transfers can use free daily quota; >1 MiB priced per MiB
+	defaultSyncMaxFrameBytes     = 256 << 10 // 256 KiB max encrypted chunk frame (160 KiB raw chunk -> ~219 KiB b64)
+	defaultSyncMaxDeltasPerGroup = 2048
+	defaultSyncMaxBytesPerGroup  = 64 << 20 // 64 MiB rolling quota per sync group
+	defaultSyncTTLDays           = 30
+	defaultSyncPullLimit         = 64
+	maxSyncPullLimit             = 256
+	syncBurstPoWBits             = 14
+	syncPeerForwardQueueDepth    = 1024
+	syncPeerForwardTimeout       = 8 * time.Second
+	defaultSyncFreeDailyPerPub   = 10
+	syncMaxIssuedPrefixes        = 4096
+	syncIssuedPrefixTTL          = 10 * time.Minute
+	syncTransferTicketTTL        = 10 * time.Minute
+	syncMaxTransferTickets       = 4096
+	syncFreeTransferMaxBytes     = 1 << 20 // <=1 MiB transfers can use free daily quota; >1 MiB priced per MiB
 )
 
 var syncGroupTagRe = regexp.MustCompile(`^[0-9a-f]{32,64}$`)
@@ -155,30 +155,30 @@ type syncForwardJob struct {
 }
 
 type hubSyncRing struct {
-	db               *sql.DB
-	tagLocks         sync.Map // groupTag -> *sync.Mutex
-	maxFrameBytes    int
-	maxDeltasPerGrp  int
-	maxBytesPerGrp   int64
-	ttl              time.Duration
-	priceSats        uint64 // BRC-105 price per frame above freeDailyPerPub (0 = free self-hosted Hub)
-	freeDailyPerPub  int    // free onboarding frames/day per pubkey before BRC-105 HTTP 402 applies
-	callerLimiters   *lru.Cache[string, *rate.Limiter]
-	dailyFreeMu      sync.Mutex
-	dailyFreeUsed    *lru.Cache[string, int]
-	prefixMu         sync.Mutex
-	issuedPrefixes   map[string]syncIssuedPrefix
-	ticketMu         sync.Mutex
-	transferTickets  map[string]*syncTransferTicket
-	payVerifier      syncPaymentVerifier
-	pushes           atomic.Uint64
-	pulls            atomic.Uint64
-	paidPushes       atomic.Uint64
-	refused402       atomic.Uint64
-	satsEarned       atomic.Uint64
-	fwdCh            chan syncForwardJob
-	fwdStop          context.CancelFunc
-	fwdWG            sync.WaitGroup
+	db              *sql.DB
+	tagLocks        sync.Map // groupTag -> *sync.Mutex
+	maxFrameBytes   int
+	maxDeltasPerGrp int
+	maxBytesPerGrp  int64
+	ttl             time.Duration
+	priceSats       uint64 // BRC-105 price per frame above freeDailyPerPub (0 = free self-hosted Hub)
+	freeDailyPerPub int    // free onboarding frames/day per pubkey before BRC-105 HTTP 402 applies
+	callerLimiters  *lru.Cache[string, *rate.Limiter]
+	dailyFreeMu     sync.Mutex
+	dailyFreeUsed   *lru.Cache[string, int]
+	prefixMu        sync.Mutex
+	issuedPrefixes  map[string]syncIssuedPrefix
+	ticketMu        sync.Mutex
+	transferTickets map[string]*syncTransferTicket
+	payVerifier     syncPaymentVerifier
+	pushes          atomic.Uint64
+	pulls           atomic.Uint64
+	paidPushes      atomic.Uint64
+	refused402      atomic.Uint64
+	satsEarned      atomic.Uint64
+	fwdCh           chan syncForwardJob
+	fwdStop         context.CancelFunc
+	fwdWG           sync.WaitGroup
 }
 
 func parsePositiveEnvInt(getenv func(string) string, key string, fallback int) int {
@@ -224,12 +224,12 @@ CREATE TABLE IF NOT EXISTS sync_frames (
 );
 CREATE INDEX IF NOT EXISTS idx_sync_frames_created ON sync_frames(created_at);
 `
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.ExecContext(context.Background(), schema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("sync ring: init schema: %w", err)
 	}
 	// Idempotent live migration for existing Hub sync_ring.sqlite databases.
-	_, _ = db.Exec(`ALTER TABLE sync_frames ADD COLUMN transfer_id TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.ExecContext(context.Background(), `ALTER TABLE sync_frames ADD COLUMN transfer_id TEXT NOT NULL DEFAULT ''`)
 
 	maxDeltas := parsePositiveEnvInt(getenv, "NEKTAR_SYNC_MAX_DELTAS_PER_GROUP", defaultSyncMaxDeltasPerGroup)
 	maxBytesMB := parsePositiveEnvInt(getenv, "NEKTAR_SYNC_MAX_BYTES_MB_PER_GROUP", int(defaultSyncMaxBytesPerGroup>>20))
@@ -967,10 +967,7 @@ func (n *Node) handleSyncRingTransfer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
-	mib := uint64((req.TotalBytes + (1 << 20) - 1) / (1 << 20))
-	if mib < 1 {
-		mib = 1
-	}
+	mib := max(uint64((req.TotalBytes+(1<<20)-1)/(1<<20)), 1)
 	paidSats := uint64(0)
 	usedFreeQuota := false
 	if n.syncRing.priceSats > 0 {

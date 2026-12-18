@@ -118,7 +118,7 @@ func TestSybilHandleSpoofAndCollisionFailClosed(t *testing.T) {
 	if _, err := buyerDisc.DiscoverPeers(ctx, nil); err != nil {
 		t.Fatalf("post-spoof DiscoverPeers: %v", err)
 	}
-	for i := 0; i < 64; i++ {
+	for i := range 64 {
 		resolved, rOK := buyerDisc.ResolveHandle("alice@nektar.run")
 		if !rOK || resolved.Pub != aliceDisc.AnnouncePubHex() || resolved.PublicURL == "http://127.0.0.1:6666" {
 			t.Fatalf("iteration %d: handle hijack succeeded! got ok=%v peer=%+v", i, rOK, resolved)
@@ -249,11 +249,11 @@ func TestBdnsZoneVerifyProofHandleBwebAndGuard(t *testing.T) {
 	}
 	tokTx0 := transaction.NewTransaction()
 	tokTx0.Inputs = []*transaction.TransactionInput{{
-		SourceTXID:       &anchorTxid,
-		SourceTxOutIndex: 0,
+		SourceTXID:        &anchorTxid,
+		SourceTxOutIndex:  0,
 		SourceTransaction: anchorTx,
-		UnlockingScript:  &script.Script{0x51},
-		SequenceNumber:   0xffffffff,
+		UnlockingScript:   &script.Script{0x51},
+		SequenceNumber:    0xffffffff,
 	}}
 	tokTx0.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: tokLock0})
 	beef0, err := tokTx0.AtomicBEEF(false)

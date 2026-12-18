@@ -169,9 +169,10 @@ func StartMesh(parent context.Context, host HostAdapter, cfg MeshConfig) (*Mesh,
 	if listenAddr == "" {
 		listenAddr = ":0"
 	}
-	pc, err := net.ListenPacket("udp", listenAddr)
+	var lc net.ListenConfig
+	pc, err := lc.ListenPacket(parent, "udp", listenAddr)
 	if err != nil && cfg.AllowFallbackPort && listenAddr != ":0" {
-		pc, err = net.ListenPacket("udp", ":0")
+		pc, err = lc.ListenPacket(parent, "udp", ":0")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("p2pgasp: listen udp %s: %w", listenAddr, err)

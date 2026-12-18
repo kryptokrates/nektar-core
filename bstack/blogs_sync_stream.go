@@ -211,12 +211,10 @@ func SealSyncStreamSelfLine(
 	}
 	nonceHex := hex.EncodeToString(nonce[:])
 	encRes, err := w.Encrypt(ctx, sdkwallet.EncryptArgs{
-		EncryptionArgs: sdkwallet.EncryptionArgs{
-			ProtocolID:   BsecretSelfProtocol,
-			KeyID:        "nektar-sync:" + nonceHex,
-			Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeSelf},
-		},
-		Plaintext: frame,
+		ProtocolID:   BsecretSelfProtocol,
+		KeyID:        "nektar-sync:" + nonceHex,
+		Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeSelf},
+		Plaintext:    frame,
 	}, Originator)
 	if err != nil {
 		return nil, fmt.Errorf("blogs sync: BRC-42 self encrypt: %w", err)
@@ -246,12 +244,10 @@ func OpenSyncStreamSelfLine(
 		return nil, nil, fmt.Errorf("blogs sync: decode self ciphertext: %w", err)
 	}
 	decRes, err := w.Decrypt(ctx, sdkwallet.DecryptArgs{
-		EncryptionArgs: sdkwallet.EncryptionArgs{
-			ProtocolID:   BsecretSelfProtocol,
-			KeyID:        "nektar-sync:" + strings.TrimSpace(line.Nonce),
-			Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeSelf},
-		},
-		Ciphertext: ct,
+		ProtocolID:   BsecretSelfProtocol,
+		KeyID:        "nektar-sync:" + strings.TrimSpace(line.Nonce),
+		Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeSelf},
+		Ciphertext:   ct,
 	}, Originator)
 	if err != nil {
 		return nil, nil, fmt.Errorf("blogs sync: BRC-42 self decrypt: %w", err)

@@ -310,8 +310,7 @@ func (b *BSVBroadcaster) Broadcast(ctx context.Context, tx *transaction.Transact
 			return fatalErr
 		}
 		if retryErr != nil {
-			var oe *orphanMempoolError
-			if !errors.As(retryErr, &oe) {
+			if _, ok := errors.AsType[*orphanMempoolError](retryErr); !ok {
 				b.markEndpointTransientFail(idx)
 			}
 			lastTransportErr = retryErr

@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,8 +40,8 @@ import (
 	borgmod "github.com/lightwebinc/borg/module"
 	bsecretmod "github.com/lightwebinc/bsecret/module"
 	"github.com/lightwebinc/bstore/auth104"
-	"github.com/lightwebinc/bstore/storerec"
 	bstoremod "github.com/lightwebinc/bstore/module"
+	"github.com/lightwebinc/bstore/storerec"
 	bwebmod "github.com/lightwebinc/bweb/module"
 	"github.com/lightwebinc/bweb/siterec"
 	"github.com/lightwebinc/overlay-bridge/pkg/secpverify"
@@ -723,9 +724,9 @@ func withModuleDefaults(base func(string) string, defaults map[string]string) fu
 }
 
 // resolveModuleHeadersURL selects the headers URL passed to mounted LightBSV modules (DEV-09, Paper 008 §4):
-//   1. Explicit NEKTAR_LOCAL_HEADERS_URL (sovereign local header bridge / lane server)
-//   2. First `lane:<url>` or `anchor:<url>` entry in NEKTAR_HEADERS_SOURCE
-//   3. Fallback per network (loopback on local/regtest, Arcade only when no sovereign source is configured)
+//  1. Explicit NEKTAR_LOCAL_HEADERS_URL (sovereign local header bridge / lane server)
+//  2. First `lane:<url>` or `anchor:<url>` entry in NEKTAR_HEADERS_SOURCE
+//  3. Fallback per network (loopback on local/regtest, Arcade only when no sovereign source is configured)
 func resolveModuleHeadersURL(network string, getenv func(string) string) string {
 	if u := lookupEnvModuleHeadersURL(getenv); u != "" {
 		return u
@@ -1292,8 +1293,8 @@ func (n *Node) lockTopics(topics []string) func() {
 		held = append(held, mu)
 	}
 	return func() {
-		for i := len(held) - 1; i >= 0; i-- {
-			held[i].Unlock()
+		for _, h := range slices.Backward(held) {
+			h.Unlock()
 		}
 	}
 }
@@ -1744,20 +1745,8 @@ func (n *Node) RegisterBstoreBucket(ctx context.Context, bucket string, ownerPub
 	servedKey := bucket + "|" + hex.EncodeToString(ownerPub) + "|" + hex.EncodeToString(bucketID[:])
 
 	n.mu.Lock()
-	hasBucket := false
-	for _, b := range n.bstoreBuckets {
-		if b == bucket {
-			hasBucket = true
-			break
-		}
-	}
-	hasServed := false
-	for _, s := range n.bstoreServed {
-		if s == servedKey {
-			hasServed = true
-			break
-		}
-	}
+	hasBucket := slices.Contains(n.bstoreBuckets, bucket)
+	hasServed := slices.Contains(n.bstoreServed, servedKey)
 	if hasBucket && hasServed {
 		n.mu.Unlock()
 		return nil
@@ -1982,19 +1971,19 @@ func (n *Node) Lookups() []string {
 	return out
 }
 
-func (n *Node) OverlayEngine() *engine.Engine               { return n.oeEngine }
-func (n *Node) Store() *OverlayStore                        { return n.oeStore }
-func (n *Node) DataDir() string                             { return n.dataDir }
-func (n *Node) MarketLookup() *bstack.MarketLookupService   { return n.marketLS }
-func (n *Node) FabricServer() *fabric.HubInterestServer     { return n.fabricSrv }
-func (n *Node) LanRelayServer() *fabric.LanRelayServer      { return n.lanRelay }
-func (n *Node) PoisonFramesSkipped() uint64                 { return n.poisonSkipped.Load() }
-func (n *Node) Ready() bool                                 { return n != nil && n.ready.Load() }
-func (n *Node) DefaultBboxOffice() string                   { return n.defaultBboxOffice }
-func (n *Node) DefaultBstoreBucket() string                 { return n.defaultBstoreBucket }
-func (n *Node) DefaultBorgHall() string                     { return n.defaultBorgHall }
-func (n *Node) DefaultBsecretCrypt() string                 { return n.defaultBsecretCrypt }
-func (n *Node) DefaultBlogsStream() string                  { return n.defaultBlogsStream }
+func (n *Node) OverlayEngine() *engine.Engine             { return n.oeEngine }
+func (n *Node) Store() *OverlayStore                      { return n.oeStore }
+func (n *Node) DataDir() string                           { return n.dataDir }
+func (n *Node) MarketLookup() *bstack.MarketLookupService { return n.marketLS }
+func (n *Node) FabricServer() *fabric.HubInterestServer   { return n.fabricSrv }
+func (n *Node) LanRelayServer() *fabric.LanRelayServer    { return n.lanRelay }
+func (n *Node) PoisonFramesSkipped() uint64               { return n.poisonSkipped.Load() }
+func (n *Node) Ready() bool                               { return n != nil && n.ready.Load() }
+func (n *Node) DefaultBboxOffice() string                 { return n.defaultBboxOffice }
+func (n *Node) DefaultBstoreBucket() string               { return n.defaultBstoreBucket }
+func (n *Node) DefaultBorgHall() string                   { return n.defaultBorgHall }
+func (n *Node) DefaultBsecretCrypt() string               { return n.defaultBsecretCrypt }
+func (n *Node) DefaultBlogsStream() string                { return n.defaultBlogsStream }
 func (n *Node) PeerPushStats() PeerPushStats {
 	if n == nil || n.peerPusher == nil {
 		return PeerPushStats{}

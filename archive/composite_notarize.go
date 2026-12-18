@@ -229,7 +229,7 @@ func VerifySponsoredBatchAnchor(
 	}
 	var meta sponsoredBatchMetaWire
 	if jErr := json.Unmarshal(batchMetaJSON, &meta); jErr != nil || len(meta.SponsoredEnvelope) == 0 || string(meta.SponsoredEnvelope) == "null" {
-		return false, "", 0, nil
+		return false, "", 0, nil //nolint:nilerr // non-sponsored legacy metadata JSON simply means not a sponsored batch
 	}
 	var env sponsoredBatchEnvelopeWire
 	if jErr := json.Unmarshal(meta.SponsoredEnvelope, &env); jErr != nil {

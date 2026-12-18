@@ -1065,7 +1065,7 @@ func (s *Service) enrichPeerFromFingerOverlay(ctx context.Context, p *PeerInfo) 
 		p.BstoreBucket = ver.Fields["bstoreBucket"]
 	}
 	if len(p.SellDomains) == 0 && ver.Fields["sellDomains"] != "" {
-		for _, d := range strings.Split(ver.Fields["sellDomains"], ",") {
+		for d := range strings.SplitSeq(ver.Fields["sellDomains"], ",") {
 			if d = strings.ToLower(strings.TrimSpace(d)); d != "" {
 				p.SellDomains = appendUnique(p.SellDomains, d)
 				p.Domains = appendUnique(p.Domains, d)

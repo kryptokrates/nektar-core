@@ -1,5 +1,7 @@
 package ilangcore
 
+import "maps"
+
 import "strings"
 
 // VerbSpec describes one of the 88 canonical MIT iLang v5.0 verbs from dict.csv.
@@ -121,7 +123,7 @@ func init() {
 		}
 	}
 	// Glass-Wall governance & settlement verb extensions:
-	for k, canon := range map[string]string{
+	maps.Copy(governanceVerbLookup, map[string]string{
 		"EXEC":    "EXEC",
 		"EXECUTE": "EXEC",
 		"SHELL":   "EXEC",
@@ -131,9 +133,7 @@ func init() {
 		"UNLOCK":  "AUTH",
 		"SEAL":    "SEAL",
 		"UNSEAL":  "AUTH",
-	} {
-		governanceVerbLookup[k] = canon
-	}
+	})
 }
 
 // IsDictVerb reports whether token is one of the 88 canonical MIT iLang v5.0 verbs (by symbol, word, or glyph alias).

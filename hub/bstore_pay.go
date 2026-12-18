@@ -137,15 +137,13 @@ func (n *Node) verifyBstoreBRC105Payment(
 	}
 	forSelf := true
 	pubRes, err := n.hostWallet.GetPublicKey(ctx, sdkwallet.GetPublicKeyArgs{
-		EncryptionArgs: sdkwallet.EncryptionArgs{
-			ProtocolID: sdkwallet.Protocol{
-				SecurityLevel: sdkwallet.SecurityLevelEveryAppAndCounterparty,
-				Protocol:      "3241645161d8",
-			},
-			KeyID:        pay.DerivationPrefix + " " + pay.DerivationSuffix,
-			Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeOther, Counterparty: senderPub},
+		ProtocolID: sdkwallet.Protocol{
+			SecurityLevel: sdkwallet.SecurityLevelEveryAppAndCounterparty,
+			Protocol:      "3241645161d8",
 		},
-		ForSelf: &forSelf,
+		KeyID:        pay.DerivationPrefix + " " + pay.DerivationSuffix,
+		Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeOther, Counterparty: senderPub},
+		ForSelf:      &forSelf,
 	}, "nektar-hub")
 	if err != nil || pubRes == nil || pubRes.PublicKey == nil {
 		return fmt.Errorf("derive BRC-29 receiver key: %w", err)

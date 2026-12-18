@@ -25,20 +25,20 @@ func TestOfferManifestRequiredInputsSignedHash(t *testing.T) {
 		t.Fatalf("NewPrivateKey: %v", err)
 	}
 	offer := signTestOffer(t, priv, RulebookServiceOffer{
-		Schema:           RulebookCapabilityManifestSchema,
-		ID:               "wire_oracle",
-		Title:            "Wire Oracle",
-		Summary:          "Checks wire limits",
-		Shard:            "wire-oracle",
-		AdjudicateURL:    "https://overlay.nektar.run/v1/offers/wire_oracle/adjudicate",
-		TunnelMode:       true,
-		MaxPublicTier:    25,
-		VerdictPriceSats: 5,
-		PaymentProtocol:  "BRC-105",
-		RulesRoot:        strings.Repeat("a", 64),
-		ABoxMode:         "anchored_tip",
-		Version:          1,
-		Status:           "active",
+		Schema:            RulebookCapabilityManifestSchema,
+		ID:                "wire_oracle",
+		Title:             "Wire Oracle",
+		Summary:           "Checks wire limits",
+		Shard:             "wire-oracle",
+		AdjudicateURL:     "https://overlay.nektar.run/v1/offers/wire_oracle/adjudicate",
+		TunnelMode:        true,
+		MaxPublicTier:     25,
+		VerdictPriceSats:  5,
+		PaymentProtocol:   "BRC-105",
+		RulesRoot:         strings.Repeat("a", 64),
+		ABoxMode:          "anchored_tip",
+		Version:           1,
+		Status:            "active",
 		SupportedVerdicts: []string{"PROVEN", "DENIED", "UNPROVABLE"},
 		QueryCapabilities: []QueryCapability{
 			{Predicate: "wire_approved", Arity: 1, Kind: "permission", Tier: 25, PlainSummary: "wire approved"},
@@ -91,20 +91,20 @@ func TestHubOfferReverseTunnelEndToEndAuthAndAtomicReconnect(t *testing.T) {
 
 	// 1. Publish a tunnel-enabled offer on the Hub.
 	offer := signTestOffer(t, priv, RulebookServiceOffer{
-		Schema:           RulebookCapabilityManifestSchema,
-		ID:               "tunnel_oracle",
-		Title:            "Tunnel Oracle",
-		Summary:          "NAT-traversal paid rulebook",
-		Shard:            "tunnel-oracle",
-		AdjudicateURL:    ts.URL + "/v1/offers/tunnel_oracle/adjudicate",
-		TunnelMode:       true,
-		MaxPublicTier:    25,
-		VerdictPriceSats: 5,
-		PaymentProtocol:  "BRC-105",
-		RulesRoot:        strings.Repeat("b", 64),
-		ABoxMode:         "anchored_tip",
-		Version:          1,
-		Status:           "active",
+		Schema:            RulebookCapabilityManifestSchema,
+		ID:                "tunnel_oracle",
+		Title:             "Tunnel Oracle",
+		Summary:           "NAT-traversal paid rulebook",
+		Shard:             "tunnel-oracle",
+		AdjudicateURL:     ts.URL + "/v1/offers/tunnel_oracle/adjudicate",
+		TunnelMode:        true,
+		MaxPublicTier:     25,
+		VerdictPriceSats:  5,
+		PaymentProtocol:   "BRC-105",
+		RulesRoot:         strings.Repeat("b", 64),
+		ABoxMode:          "anchored_tip",
+		Version:           1,
+		Status:            "active",
 		SupportedVerdicts: []string{"PROVEN", "DENIED", "UNPROVABLE"},
 		QueryCapabilities: []QueryCapability{
 			{Predicate: "allow_spend", Arity: 1, Kind: "permission", Tier: 25, PlainSummary: "allow spend"},
@@ -152,8 +152,7 @@ func TestHubOfferReverseTunnelEndToEndAuthAndAtomicReconnect(t *testing.T) {
 	}
 
 	// 4. Open Provider SSE stream #1 and verify replayed nonce is rejected.
-	ctx1, cancel1 := context.WithCancel(context.Background())
-	defer cancel1()
+	ctx1 := t.Context()
 	stream1, err := openTunnel(ctx1, "nonce-1111111111111111")
 	if err != nil || stream1.StatusCode != http.StatusOK {
 		t.Fatalf("open stream1: err=%v resp=%v", err, stream1)
@@ -210,8 +209,8 @@ func TestHubOfferReverseTunnelEndToEndAuthAndAtomicReconnect(t *testing.T) {
 		var eventType string
 		for sc.Scan() {
 			line := sc.Text()
-			if strings.HasPrefix(line, "event: ") {
-				eventType = strings.TrimSpace(strings.TrimPrefix(line, "event: "))
+			if after, ok := strings.CutPrefix(line, "event: "); ok {
+				eventType = strings.TrimSpace(after)
 				continue
 			}
 			if eventType == "request" && strings.HasPrefix(line, "data: ") {

@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"strings"
 
+	verifycore "github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/core"
 	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/store"
-	verifycore "github.com/kryptokrates/nektar-core/archive"
 )
 
 // LineageNode describes one fragment node in a cryptographic Knowledge DAG.
@@ -605,10 +605,10 @@ func (w *lineageWalker) collectDescendants(_ string, rootRec store.FragmentRecor
 			}
 			var srcClaim, tgtClaim *int
 			if ch.FromClaimIdx >= 0 {
-				srcClaim = core.IntPtr(ch.FromClaimIdx)
+				srcClaim = new(ch.FromClaimIdx)
 			}
 			if ch.ToClaimIdx >= 0 {
-				tgtClaim = core.IntPtr(ch.ToClaimIdx)
+				tgtClaim = new(ch.ToClaimIdx)
 			}
 			eKey := fmt.Sprintf("%s#%d#%d->%s#%d#%d|%s", ch.FromShard, ch.FromSeq, ch.FromClaimIdx, cur.shard, cur.seq, ch.ToClaimIdx, ch.Kind)
 			if !edgeSeen[eKey] {

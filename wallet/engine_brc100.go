@@ -22,8 +22,8 @@ import (
 	"github.com/lightwebinc/bcommon/carrier"
 	"github.com/lightwebinc/bcommon/chainview"
 	"github.com/lightwebinc/bcommon/guard"
-	bcpushdrop "github.com/lightwebinc/bcommon/pushdrop"
 	"github.com/lightwebinc/bcommon/purse"
+	bcpushdrop "github.com/lightwebinc/bcommon/pushdrop"
 )
 
 type scriptAlias = script.Script
@@ -34,29 +34,29 @@ var (
 )
 
 type reservedUTXO struct {
-	ID                int64   `json:"id"`
-	TxID              string  `json:"txid"`
-	Vout              uint32  `json:"vout"`
-	Satoshis          uint64  `json:"satoshis"`
-	LockingScript     []byte  `json:"lockingScript"`
-	Basket            string  `json:"basket"`
-	KeyKind           string  `json:"keyKind"`
-	DerivationPrefix  string  `json:"derivationPrefix,omitempty"`
-	DerivationSuffix  string  `json:"derivationSuffix,omitempty"`
-	SenderIdentityKey string  `json:"senderIdentityKey,omitempty"`
-	UnprovenDepth     int     `json:"unprovenDepth"`
-	UTXOStatus        string  `json:"utxoStatus"`
+	ID                int64                    `json:"id"`
+	TxID              string                   `json:"txid"`
+	Vout              uint32                   `json:"vout"`
+	Satoshis          uint64                   `json:"satoshis"`
+	LockingScript     []byte                   `json:"lockingScript"`
+	Basket            string                   `json:"basket"`
+	KeyKind           string                   `json:"keyKind"`
+	DerivationPrefix  string                   `json:"derivationPrefix,omitempty"`
+	DerivationSuffix  string                   `json:"derivationSuffix,omitempty"`
+	SenderIdentityKey string                   `json:"senderIdentityKey,omitempty"`
+	UnprovenDepth     int                      `json:"unprovenDepth"`
+	UTXOStatus        string                   `json:"utxoStatus"`
 	SourceTx          *transaction.Transaction `json:"-"`
 }
 
 type pendingExternalInput struct {
-	TxID                  string  `json:"txid"`
-	Vout                  uint32  `json:"vout"`
-	Satoshis              uint64  `json:"satoshis"`
-	LockingScript         []byte  `json:"lockingScript"`
-	UnlockingScript       []byte  `json:"unlockingScript,omitempty"`
-	UnlockingScriptLength uint32  `json:"unlockingScriptLength"`
-	SequenceNumber        uint32  `json:"sequenceNumber"`
+	TxID                  string `json:"txid"`
+	Vout                  uint32 `json:"vout"`
+	Satoshis              uint64 `json:"satoshis"`
+	LockingScript         []byte `json:"lockingScript"`
+	UnlockingScript       []byte `json:"unlockingScript,omitempty"`
+	UnlockingScriptLength uint32 `json:"unlockingScriptLength"`
+	SequenceNumber        uint32 `json:"sequenceNumber"`
 }
 
 type pendingPlannedOutput struct {
@@ -1165,7 +1165,7 @@ func (e *Engine) buildAndSignIterative(
 	dust := DefaultNetworkFees.Dust
 
 	freePoolCoins := e.freeSpendableCoinCount()
-	for pass := 0; pass < 6; pass++ {
+	for range 6 {
 		if inSum < outSum+fee {
 			return nil, nil, 0, fmt.Errorf("%w: inputs %d < outputs %d + fee %d", ErrInsufficient, inSum, outSum, fee)
 		}
@@ -1732,21 +1732,19 @@ func (e *Engine) InternalizeAction(ctx context.Context, args sdkwallet.Internali
 				needPoolInvalidate = true
 			} else if outID, idErr := oRes.LastInsertId(); idErr == nil && outID > 0 {
 				addedInternalized = append(addedInternalized, memPoolCoin{
-					reservedUTXO: reservedUTXO{
-						ID:                outID,
-						TxID:              txid,
-						Vout:              vo.vout,
-						Satoshis:          vo.satoshis,
-						LockingScript:     append([]byte(nil), vo.lockingScript...),
-						Basket:            vo.basket,
-						KeyKind:           vo.keyKind,
-						DerivationPrefix:  vo.prefixB64,
-						DerivationSuffix:  vo.suffixB64,
-						SenderIdentityKey: vo.senderHex,
-						UnprovenDepth:     unprovenDepth,
-						UTXOStatus:        utxoSt,
-					},
-					blockHeight: height,
+					ID:                outID,
+					TxID:              txid,
+					Vout:              vo.vout,
+					Satoshis:          vo.satoshis,
+					LockingScript:     append([]byte(nil), vo.lockingScript...),
+					Basket:            vo.basket,
+					KeyKind:           vo.keyKind,
+					DerivationPrefix:  vo.prefixB64,
+					DerivationSuffix:  vo.suffixB64,
+					SenderIdentityKey: vo.senderHex,
+					UnprovenDepth:     unprovenDepth,
+					UTXOStatus:        utxoSt,
+					blockHeight:       height,
 				})
 			} else {
 				needPoolInvalidate = true

@@ -54,8 +54,10 @@ func ClassifyAORGKind(edges []RefinementEdge) AORGKind {
 }
 
 // IntPtr allocates and returns a pointer to v (used for 0-based claim index pointers where 0 != nil).
+//
+//go:fix inline
 func IntPtr(v int) *int {
-	return &v
+	return new(v)
 }
 
 // AtomicClaim represents one atomic assertion \phi_{i,k} committed inside fragment K_i's internal MPE tree M_i.
