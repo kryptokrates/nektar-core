@@ -14,7 +14,13 @@ func (t *TierABoxIndex) openEntityMapLeaf(idx int) (*ABoxEntityMapEntry, error) 
 	if idx < 0 || idx >= len(t.EntitySlices) {
 		return nil, fmt.Errorf("abox: entity map index %d out of range [0,%d)", idx, len(t.EntitySlices))
 	}
-	mp, err := ComputeMerkleProof(t.EntityMapLeaves, idx)
+	var mp *MerkleProof
+	var err error
+	if t.entityMapTree != nil {
+		mp, err = t.entityMapTree.Proof(idx)
+	} else {
+		mp, err = ComputeMerkleProof(t.EntityMapLeaves, idx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -33,7 +39,13 @@ func openEntitySubTreeLeaf(tier int, es *entitySliceData, idx int) (*ABoxLeafOpe
 	if idx < 0 || idx >= len(es.entries) {
 		return nil, fmt.Errorf("abox: entity slice leaf index %d out of range [0,%d)", idx, len(es.entries))
 	}
-	mp, err := ComputeMerkleProof(es.subTreeLeaves, idx)
+	var mp *MerkleProof
+	var err error
+	if es.subTree != nil {
+		mp, err = es.subTree.Proof(idx)
+	} else {
+		mp, err = ComputeMerkleProof(es.subTreeLeaves, idx)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -336,6 +336,7 @@ type entitySliceData struct {
 	arg0          string
 	entries       []ABoxEntry
 	subTreeLeaves [][]byte
+	subTree       *MerkleTree
 	subRoot       []byte
 }
 
@@ -345,12 +346,15 @@ type TierABoxIndex struct {
 	Entries         []ABoxEntry
 	OrderedLeaves   [][]byte
 	OrderedRoot     []byte
+	orderedTree     *MerkleTree
 	PredPartitions  []predPartitionData
 	PredMapLeaves   [][]byte
 	PredMapRoot     []byte
+	predMapTree     *MerkleTree
 	EntitySlices    []entitySliceData
 	EntityMapLeaves [][]byte
 	EntityMapRoot   []byte
+	entityMapTree   *MerkleTree
 	TierRoot        []byte
 }
 
@@ -382,6 +386,7 @@ func BuildTierABoxIndex(tier int, entries []ABoxEntry) (*TierABoxIndex, error) {
 
 	orderedLeaves := make([][]byte, len(sorted))
 	orderedRoot := zeroRoot32()
+	var orderedTree *MerkleTree
 	if len(sorted) > 0 {
 		for i, e := range sorted {
 			orderedLeaves[i] = computeABoxOrderedLeaf(tier, i, e)
@@ -390,6 +395,7 @@ func BuildTierABoxIndex(tier int, entries []ABoxEntry) (*TierABoxIndex, error) {
 		if err != nil {
 			return nil, fmt.Errorf("abox: build ordered tree tier=%d: %w", tier, err)
 		}
+		orderedTree = tr
 		orderedRoot = tr.Root
 	}
 
@@ -425,15 +431,17 @@ func BuildTierABoxIndex(tier int, entries []ABoxEntry) (*TierABoxIndex, error) {
 		})
 		predMapLeaves = append(predMapLeaves, computeABoxPredMapLeaf(tier, i, p, pTree.Root, len(pEntries)))
 	}
+	var predMapTree *MerkleTree
 	if len(predMapLeaves) > 0 {
 		pmTree, err := BuildTree(predMapLeaves)
 		if err != nil {
 			return nil, fmt.Errorf("abox: build predicate map tier=%d: %w", tier, err)
 		}
+		predMapTree = pmTree
 		predMapRoot = pmTree.Root
 	}
 
-	entitySlices, entityMapLeaves, entityMapRoot, err := buildTierEntityMap(tier, sorted)
+	entitySlices, entityMapLeaves, entityMapRoot, entityMapTree, err := buildTierEntityMap(tier, sorted)
 	if err != nil {
 		return nil, err
 	}
@@ -444,17 +452,20 @@ func BuildTierABoxIndex(tier int, entries []ABoxEntry) (*TierABoxIndex, error) {
 		Entries:         sorted,
 		OrderedLeaves:   orderedLeaves,
 		OrderedRoot:     orderedRoot,
+		orderedTree:     orderedTree,
 		PredPartitions:  partitions,
 		PredMapLeaves:   predMapLeaves,
 		PredMapRoot:     predMapRoot,
+		predMapTree:     predMapTree,
 		EntitySlices:    entitySlices,
 		EntityMapLeaves: entityMapLeaves,
 		EntityMapRoot:   entityMapRoot,
+		entityMapTree:   entityMapTree,
 		TierRoot:        tierRoot,
 	}, nil
 }
 
-func buildTierEntityMap(tier int, sorted []ABoxEntry) ([]entitySliceData, [][]byte, []byte, error) {
+func buildTierEntityMap(tier int, sorted []ABoxEntry) ([]entitySliceData, [][]byte, []byte, *MerkleTree, error) {
 	type entityBucket struct {
 		pred    string
 		arg0    string
@@ -499,19 +510,22 @@ func buildTierEntityMap(tier int, sorted []ABoxEntry) ([]entitySliceData, [][]by
 		}
 		sTree, err := BuildTree(sd.subTreeLeaves)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("abox: build entity slice (%s) tier=%d: %w", sd.predicate, tier, err)
+			return nil, nil, nil, nil, fmt.Errorf("abox: build entity slice (%s) tier=%d: %w", sd.predicate, tier, err)
 		}
+		sd.subTree = sTree
 		sd.subRoot = sTree.Root
 		entityMapLeaves = append(entityMapLeaves, computeABoxEntityMapLeaf(tier, i, sd.keyHash, sd.subRoot, len(sd.entries)))
 	}
+	var entityMapTree *MerkleTree
 	if len(entityMapLeaves) > 0 {
 		emTree, err := BuildTree(entityMapLeaves)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("abox: build entity map tier=%d: %w", tier, err)
+			return nil, nil, nil, nil, fmt.Errorf("abox: build entity map tier=%d: %w", tier, err)
 		}
+		entityMapTree = emTree
 		entityMapRoot = emTree.Root
 	}
-	return slicesList, entityMapLeaves, entityMapRoot, nil
+	return slicesList, entityMapLeaves, entityMapRoot, entityMapTree, nil
 }
 
 // Commitment returns the public commitment header for this tier.
@@ -532,7 +546,13 @@ func (t *TierABoxIndex) openOrderedLeaf(idx int) (*ABoxLeafOpening, error) {
 	if idx < 0 || idx >= len(t.Entries) {
 		return nil, fmt.Errorf("abox: ordered index %d out of range [0,%d)", idx, len(t.Entries))
 	}
-	mp, err := ComputeMerkleProof(t.OrderedLeaves, idx)
+	var mp *MerkleProof
+	var err error
+	if t.orderedTree != nil {
+		mp, err = t.orderedTree.Proof(idx)
+	} else {
+		mp, err = ComputeMerkleProof(t.OrderedLeaves, idx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -548,7 +568,13 @@ func (t *TierABoxIndex) openPredMapLeaf(idx int) (*PredMapLeafOpening, error) {
 	if idx < 0 || idx >= len(t.PredPartitions) {
 		return nil, fmt.Errorf("abox: predmap index %d out of range [0,%d)", idx, len(t.PredPartitions))
 	}
-	mp, err := ComputeMerkleProof(t.PredMapLeaves, idx)
+	var mp *MerkleProof
+	var err error
+	if t.predMapTree != nil {
+		mp, err = t.predMapTree.Proof(idx)
+	} else {
+		mp, err = ComputeMerkleProof(t.PredMapLeaves, idx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -712,6 +738,7 @@ type ShardABoxIndex struct {
 	TierOrder []int
 	TopLeaves [][]byte
 	TopRoot   []byte
+	topTree   *MerkleTree
 }
 
 // BuildShardABoxIndex builds per-tier ordered ABox indices and aggregates them into top-level ABoxRoot.
@@ -733,11 +760,13 @@ func BuildShardABoxIndex(entriesByTier map[int][]ABoxEntry) (*ShardABoxIndex, er
 		topLeaves = append(topLeaves, computeABoxTopLeaf(i, tier, tIdx.TierRoot))
 	}
 	topRoot := zeroRoot32()
+	var topTree *MerkleTree
 	if len(topLeaves) > 0 {
 		tr, err := BuildTree(topLeaves)
 		if err != nil {
 			return nil, fmt.Errorf("abox: build shard top tree: %w", err)
 		}
+		topTree = tr
 		topRoot = tr.Root
 	}
 	return &ShardABoxIndex{
@@ -745,6 +774,57 @@ func BuildShardABoxIndex(entriesByTier map[int][]ABoxEntry) (*ShardABoxIndex, er
 		TierOrder: tierNums,
 		TopLeaves: topLeaves,
 		TopRoot:   topRoot,
+		topTree:   topTree,
+	}, nil
+}
+
+// OverlayTierABoxIndex returns a new ShardABoxIndex that rebuilds ONLY `tier` with `entries`
+// while reusing all other immutable per-tier indices from `base` without re-sorting or re-hashing them.
+func OverlayTierABoxIndex(base *ShardABoxIndex, tier int, entries []ABoxEntry) (*ShardABoxIndex, error) {
+	tIdx, err := BuildTierABoxIndex(tier, entries)
+	if err != nil {
+		return nil, err
+	}
+	var baseCount int
+	if base != nil {
+		baseCount = len(base.Tiers)
+	}
+	tiers := make(map[int]*TierABoxIndex, baseCount+1)
+	if base != nil {
+		for t, existing := range base.Tiers {
+			if t != tier {
+				tiers[t] = existing
+			}
+		}
+	}
+	tiers[tier] = tIdx
+
+	tierNums := make([]int, 0, len(tiers))
+	for t := range tiers {
+		tierNums = append(tierNums, t)
+	}
+	sort.Ints(tierNums)
+
+	topLeaves := make([][]byte, 0, len(tierNums))
+	for i, t := range tierNums {
+		topLeaves = append(topLeaves, computeABoxTopLeaf(i, t, tiers[t].TierRoot))
+	}
+	topRoot := zeroRoot32()
+	var topTree *MerkleTree
+	if len(topLeaves) > 0 {
+		tr, err := BuildTree(topLeaves)
+		if err != nil {
+			return nil, fmt.Errorf("abox: build overlay top tree: %w", err)
+		}
+		topTree = tr
+		topRoot = tr.Root
+	}
+	return &ShardABoxIndex{
+		Tiers:     tiers,
+		TierOrder: tierNums,
+		TopLeaves: topLeaves,
+		TopRoot:   topRoot,
+		topTree:   topTree,
 	}, nil
 }
 
@@ -762,7 +842,13 @@ func (s *ShardABoxIndex) ProveTierInclusion(tier int) (*ABoxTierInclusionProof, 
 	if idx >= len(s.TierOrder) || s.TierOrder[idx] != tier {
 		return nil, fmt.Errorf("abox: tier %d not present in shard index", tier)
 	}
-	mp, err := ComputeMerkleProof(s.TopLeaves, idx)
+	var mp *MerkleProof
+	var err error
+	if s.topTree != nil {
+		mp, err = s.topTree.Proof(idx)
+	} else {
+		mp, err = ComputeMerkleProof(s.TopLeaves, idx)
+	}
 	if err != nil {
 		return nil, err
 	}

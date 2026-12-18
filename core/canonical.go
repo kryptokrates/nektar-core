@@ -9,7 +9,72 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
+
+const hexLower = "0123456789abcdef"
+
+// writeJSONStringNoEscape writes s as a JSON string literal into buf using the exact
+// escaping rules of Go's encoding/json with SetEscapeHTML(false), without allocating
+// an intermediate bytes.Buffer or json.Encoder.
+func writeJSONStringNoEscape(buf *bytes.Buffer, s string) {
+	buf.WriteByte('"')
+	start := 0
+	for i := 0; i < len(s); {
+		if b := s[i]; b < utf8.RuneSelf {
+			if b >= 0x20 && b != '\\' && b != '"' {
+				i++
+				continue
+			}
+			if start < i {
+				buf.WriteString(s[start:i])
+			}
+			switch b {
+			case '\\', '"':
+				buf.WriteByte('\\')
+				buf.WriteByte(b)
+			case '\n':
+				buf.WriteString(`\n`)
+			case '\r':
+				buf.WriteString(`\r`)
+			case '\t':
+				buf.WriteString(`\t`)
+			default:
+				buf.WriteString(`\u00`)
+				buf.WriteByte(hexLower[b>>4])
+				buf.WriteByte(hexLower[b&0x0f])
+			}
+			i++
+			start = i
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			if start < i {
+				buf.WriteString(s[start:i])
+			}
+			buf.WriteString(`\ufffd`)
+			i += size
+			start = i
+			continue
+		}
+		if r == '\u2028' || r == '\u2029' {
+			if start < i {
+				buf.WriteString(s[start:i])
+			}
+			buf.WriteString(`\u202`)
+			buf.WriteByte(hexLower[r&0x0f])
+			i += size
+			start = i
+			continue
+		}
+		i += size
+	}
+	if start < len(s) {
+		buf.WriteString(s[start:])
+	}
+	buf.WriteByte('"')
+}
 
 func marshalJSONNoEscape(v any) ([]byte, error) {
 	var buf bytes.Buffer
@@ -75,6 +140,7 @@ func CanonicalJSON(v any) ([]byte, error) {
 		return nil, err
 	}
 	var buf bytes.Buffer
+	buf.Grow(len(raw))
 	if err := writeCanonical(&buf, generic); err != nil {
 		return nil, err
 	}
@@ -83,6 +149,16 @@ func CanonicalJSON(v any) ([]byte, error) {
 
 func writeCanonical(buf *bytes.Buffer, v any) error {
 	switch x := v.(type) {
+	case nil:
+		buf.WriteString("null")
+	case bool:
+		if x {
+			buf.WriteString("true")
+		} else {
+			buf.WriteString("false")
+		}
+	case string:
+		writeJSONStringNoEscape(buf, x)
 	case map[string]any:
 		keys := make([]string, 0, len(x))
 		for k := range x {
@@ -94,11 +170,7 @@ func writeCanonical(buf *bytes.Buffer, v any) error {
 			if i > 0 {
 				buf.WriteByte(',')
 			}
-			kb, err := marshalJSONNoEscape(k)
-			if err != nil {
-				return err
-			}
-			buf.Write(kb)
+			writeJSONStringNoEscape(buf, k)
 			buf.WriteByte(':')
 			if err := writeCanonical(buf, x[k]); err != nil {
 				return err

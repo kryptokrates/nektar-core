@@ -1,6 +1,7 @@
 package core
 
 import (
+	"crypto/sha256"
 	"errors"
 	"math/bits"
 )
@@ -31,6 +32,16 @@ type MerkleTree struct {
 
 // HashNode hashes a pair of sibling nodes: DSHA256(left || right).
 func HashNode(left, right []byte) []byte {
+	if len(left) == 32 && len(right) == 32 {
+		var buf [64]byte
+		copy(buf[:32], left)
+		copy(buf[32:], right)
+		first := sha256.Sum256(buf[:])
+		second := sha256.Sum256(first[:])
+		out := make([]byte, 32)
+		copy(out, second[:])
+		return out
+	}
 	return DSHA256(Concat(left, right))
 }
 
@@ -75,14 +86,13 @@ func MerkleRoot(leaves [][]byte) ([]byte, error) {
 	return t.Root, nil
 }
 
-// ComputeMerkleProof builds the inclusion path for leaf at index.
-func ComputeMerkleProof(leaves [][]byte, index int) (*MerkleProof, error) {
-	if index < 0 || index >= len(leaves) {
-		return nil, ErrIndexOutRange
+// Proof extracts the inclusion path for leaf at index in O(log N) directly from an already-built MerkleTree.
+func (t *MerkleTree) Proof(index int) (*MerkleProof, error) {
+	if t == nil || len(t.Levels) == 0 {
+		return nil, ErrEmptyLeaves
 	}
-	t, err := BuildTree(leaves)
-	if err != nil {
-		return nil, err
+	if index < 0 || index >= len(t.Levels[0]) {
+		return nil, ErrIndexOutRange
 	}
 	siblings := make([][]byte, 0, len(t.Levels)-1)
 	pos := index
@@ -100,6 +110,18 @@ func ComputeMerkleProof(leaves [][]byte, index int) (*MerkleProof, error) {
 		pos /= 2
 	}
 	return &MerkleProof{Index: index, Siblings: siblings}, nil
+}
+
+// ComputeMerkleProof builds the inclusion path for leaf at index.
+func ComputeMerkleProof(leaves [][]byte, index int) (*MerkleProof, error) {
+	if index < 0 || index >= len(leaves) {
+		return nil, ErrIndexOutRange
+	}
+	t, err := BuildTree(leaves)
+	if err != nil {
+		return nil, err
+	}
+	return t.Proof(index)
 }
 
 // ReconstructRootChecked strictly validates 32-byte leaf & sibling lengths and non-negative index

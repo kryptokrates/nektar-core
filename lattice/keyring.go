@@ -402,6 +402,15 @@ func VerifyKeyRingSignatureAt(kr *KeyRing, expectedIssuerPubHex string, nowUnix 
 }
 
 func verifyKeyRingECDSA(wantRoot, issuerPubHex, sigHex string) error {
+	digest, dErr := hex.DecodeString(wantRoot)
+	if dErr != nil || len(digest) != 32 {
+		return errors.New("lattice: invalid KeyRing clearanceRoot digest")
+	}
+	lowerPub := strings.ToLower(strings.TrimSpace(issuerPubHex))
+	lowerSig := strings.ToLower(strings.TrimSpace(sigHex))
+	if fErr := core.FastVerifyStrictHex(lowerPub, lowerSig, digest); fErr == nil {
+		return nil
+	}
 	pubBytes, pErr := hex.DecodeString(strings.TrimSpace(issuerPubHex))
 	if pErr != nil {
 		return fmt.Errorf("lattice: invalid KeyRing issuerPubHex: %w", pErr)
@@ -418,11 +427,122 @@ func verifyKeyRingECDSA(wantRoot, issuerPubHex, sigHex string) error {
 	if sErr != nil {
 		return fmt.Errorf("lattice: parse KeyRing DER signature: %w", sErr)
 	}
-	digest, _ := hex.DecodeString(wantRoot)
 	if !sig.Verify(digest, pub) {
 		return errors.New("lattice: KeyRing ECDSA signature verification failed")
 	}
 	return nil
+}
+
+type tierEpochCacheKey struct {
+	grantIdx int
+	epoch    uint64
+	tier     int
+}
+
+type domainEpochCacheKey struct {
+	grantIdx int
+	epoch    uint64
+	domain   string
+}
+
+type cachedDerivedKey32 struct {
+	key [32]byte
+	ok  bool
+}
+
+// KeyRingSession memoizes GGM binary-HKDF key derivations across a batch of envelopes opened
+// under one KeyRing and Manifest map (zero Manager / wallet reference).
+type KeyRingSession struct {
+	kr        *KeyRing
+	manifests map[string]*Manifest
+	tierKeys  map[tierEpochCacheKey]cachedDerivedKey32
+	domKeys   map[domainEpochCacheKey]cachedDerivedKey32
+}
+
+// NewKeyRingSession creates a batch GGM decryption session for kr and manifests.
+func NewKeyRingSession(kr *KeyRing, manifests map[string]*Manifest) *KeyRingSession {
+	return &KeyRingSession{
+		kr:        kr,
+		manifests: manifests,
+		tierKeys:  make(map[tierEpochCacheKey]cachedDerivedKey32, 8),
+		domKeys:   make(map[domainEpochCacheKey]cachedDerivedKey32, 8),
+	}
+}
+
+// Close scrubs all memoized GGM epoch keys from memory.
+func (s *KeyRingSession) Close() {
+	if s == nil {
+		return
+	}
+	for k, v := range s.tierKeys {
+		core.Zero32Array(&v.key)
+		delete(s.tierKeys, k)
+	}
+	for k, v := range s.domKeys {
+		core.Zero32Array(&v.key)
+		delete(s.domKeys, k)
+	}
+}
+
+// Open decrypts env using memoized GGM binary-HKDF keys derived strictly from s.kr.
+func (s *KeyRingSession) Open(env *SealedEnvelope) ([]byte, bool, error) {
+	if s == nil || env == nil || s.kr == nil {
+		return nil, false, nil
+	}
+	if env.Scheme != SchemeV4GGM {
+		return nil, false, fmt.Errorf("lattice: OpenWithKeyRing requires %s envelope (got %q)", SchemeV4GGM, env.Scheme)
+	}
+	wantDomain := normDomain(env.Domain)
+	for i := range s.kr.Grants {
+		gr := &s.kr.Grants[i]
+		if gr.Scope.Shard != env.Shard {
+			continue
+		}
+		if env.Epoch < gr.Scope.MinEpoch || env.Epoch > gr.Scope.MaxEpoch {
+			continue
+		}
+		tierCover, hasTier := gr.TierEpochSeeds[env.Level]
+		if !hasTier || len(tierCover) == 0 {
+			continue
+		}
+		tk := tierEpochCacheKey{grantIdx: i, epoch: env.Epoch, tier: env.Level}
+		cachedLvl, hasCachedLvl := s.tierKeys[tk]
+		if !hasCachedLvl {
+			lvlKey, okLvl, err := DeriveFromGGMCover(tierCover, env.Shard, env.Epoch)
+			if err != nil {
+				return nil, false, err
+			}
+			cachedLvl = cachedDerivedKey32{key: lvlKey, ok: okLvl}
+			s.tierKeys[tk] = cachedLvl
+		}
+		if !cachedLvl.ok {
+			continue
+		}
+		dk := domainEpochCacheKey{grantIdx: i, epoch: env.Epoch, domain: wantDomain}
+		cachedDom, hasCachedDom := s.domKeys[dk]
+		if !hasCachedDom {
+			domKey, okDom, err := resolveKeyRingDomainKey(gr, env.Shard, env.Epoch, wantDomain, s.manifests)
+			if err != nil {
+				return nil, false, err
+			}
+			cachedDom = cachedDerivedKey32{key: domKey, ok: okDom}
+			s.domKeys[dk] = cachedDom
+		}
+		if !cachedDom.ok {
+			continue
+		}
+		plain, openErr := openWithNodeKeys(env, cachedLvl.key, cachedDom.key)
+		if openErr != nil {
+			grCP := strings.TrimSpace(gr.CounterpartyPub)
+			envCP := strings.TrimSpace(env.CounterpartyPub)
+			if grCP != "" && envCP != "" && !strings.EqualFold(grCP, envCP) {
+				continue
+			}
+			return nil, false, openErr
+		}
+		return plain, true, nil
+	}
+	return nil, false, nil
 }
 
 // OpenWithKeyRing is a PURE KEYLESS decryption boundary taking ZERO Manager or RootProvider.
