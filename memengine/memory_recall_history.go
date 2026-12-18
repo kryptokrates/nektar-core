@@ -356,13 +356,13 @@ func (s *Service) commitAncestrySeqs(shard, headCommitHash string) map[int64]boo
 		if err != nil {
 			continue
 		}
-		c := commitFromRow(row)
-		if c.Repo != "" && shard != "" && c.Repo != shard {
+		if row.Repo != "" && shard != "" && row.Repo != shard {
 			continue
 		}
-		if c.Seq > 0 {
-			out[c.Seq] = true
+		if row.Seq > 0 {
+			out[row.Seq] = true
 		}
+		c := commitFromRow(row)
 		for _, p := range c.Parents {
 			if p.CommitHash != "" && !visited[p.CommitHash] {
 				queue = append(queue, p.CommitHash)

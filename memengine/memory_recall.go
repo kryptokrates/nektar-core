@@ -517,6 +517,7 @@ func (s *Service) recallUnscoped(ctx context.Context, in RecallInput) ([]Recalle
 					if !ok || (ancestrySeqs[r.Seq] && !ancestrySeqs[prev.Seq]) || (ancestrySeqs[r.Seq] == ancestrySeqs[prev.Seq] && r.Seq > prev.Seq) {
 						bestByBlob[r.BlobHash] = r
 					}
+					continue
 				}
 				if r.Path != "" && r.ContentSHA256 != "" {
 					k := r.Path + "\x00" + strings.ToLower(r.ContentSHA256)
@@ -526,9 +527,18 @@ func (s *Service) recallUnscoped(ctx context.Context, in RecallInput) ([]Recalle
 							bestByPathSHA[k] = r
 						}
 					}
+					continue
+				}
+				// Pathless episode fragments explicitly merged into the target branch ancestry
+				// (e.g. capsule imports whose default notes/000001.md collided on merge) remain visible.
+				if r.Path == "" && ancestrySeqs[r.Seq] {
+					records = append(records, r)
 				}
 			}
-			seenSeq := make(map[int64]bool, len(bestByBlob))
+			seenSeq := make(map[int64]bool, len(bestByBlob)+len(records))
+			for _, r := range records {
+				seenSeq[r.Seq] = true
+			}
 			for _, r := range bestByBlob {
 				if !seenSeq[r.Seq] {
 					seenSeq[r.Seq] = true
