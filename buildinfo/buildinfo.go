@@ -13,7 +13,7 @@ import (
 // Linker-injectable build metadata (`-ldflags "-X github.com/kryptokrates/nektar/internal/buildinfo.Version=..."`).
 // Must remain `var` (never `const`) so the Go linker applies `-X` overrides on release builds.
 var (
-	Version = "0.1.0"
+	Version = "1.0.0"
 	Commit  = "dev"
 	Date    = "unknown"
 
@@ -50,7 +50,7 @@ var (
 func CleanVersion() string {
 	v := strings.TrimPrefix(strings.TrimSpace(Version), "v")
 	if v == "" {
-		return "0.6.0"
+		return "1.0.0"
 	}
 	return v
 }
