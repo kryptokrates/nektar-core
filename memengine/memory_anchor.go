@@ -1,6 +1,7 @@
 package memengine
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -51,7 +52,7 @@ type anchorDeployPlan struct {
 //   - empty anchor history (true genesis N = 0)
 //   - prior batch was a 0-sat Sponsored Hub anchor (sponsored_upgrade)
 //   - prior batch output 0 is not a spendable v4 NektarAnchor script or has legacy N/shard mismatch (legacy_script_upgrade)
-//   - client custody handoff where --wallet client (BSV Desktop) cannot sign an embedded-wallet OwnerPKH (custody_handoff)
+//   - custody handoff in either direction (--wallet embedded <-> --wallet client BSV Desktop) when the active wallet has a distinct OwnerPKH and cannot sign the prior OwnerPKH (custody_handoff)
 func (s *Service) planAnchorDeployment(ctx context.Context, anchors []store.BatchAnchor, shardID string) (anchorDeployPlan, error) {
 	if len(anchors) == 0 {
 		return anchorDeployPlan{useFreshDeploy: true}, nil
@@ -84,7 +85,9 @@ func (s *Service) planAnchorDeployment(ctx context.Context, anchors []store.Batc
 		}, nil
 	}
 	if s.port != nil && !s.port.CanSignCovenantPKH(ctx, prevSt.OwnerPKH) {
-		if s.port.WalletMode() == "client" {
+		curOwnerPKH := s.resolveAnchorOwnerPKH(ctx)
+		rotatedAway := s.wasAnchorRotatedToPKH(last, prevTx, prevSt)
+		if !rotatedAway && len(curOwnerPKH) == 20 && !bytes.Equal(prevSt.OwnerPKH, curOwnerPKH) {
 			return anchorDeployPlan{
 				useFreshDeploy:   true,
 				reanchorReason:   core.ReanchorCustodyHandoff,
@@ -94,6 +97,36 @@ func (s *Service) planAnchorDeployment(ctx context.Context, anchors []store.Batc
 		return anchorDeployPlan{}, fmt.Errorf("memory: cannot append anchor (%s, n=%d): local wallet cannot sign prior NektarAnchor ownerPKH %x", last.Shard, last.N+1, prevSt.OwnerPKH)
 	}
 	return anchorDeployPlan{useFreshDeploy: false}, nil
+}
+
+// wasAnchorRotatedToPKH reports whether the prior anchor transaction explicitly rotated
+// ownership to a different OwnerPKH via NektarAnchor.Rotate (preserving N and Shard).
+// Such explicit rotations must fail closed rather than silently re-deploying under custody_handoff.
+func (s *Service) wasAnchorRotatedToPKH(last store.BatchAnchor, prevTx *transaction.Transaction, prevSt *contracts.AnchorState) bool {
+	if prevTx == nil || prevSt == nil || len(last.Beef) == 0 || len(prevTx.Inputs) == 0 {
+		return false
+	}
+	beef, err := transaction.NewBeefFromBytes(last.Beef)
+	if err != nil {
+		return false
+	}
+	in0 := prevTx.Inputs[0]
+	if in0 == nil || in0.SourceTXID == nil {
+		return false
+	}
+	srcTx := beef.FindTransaction(in0.SourceTXID.String())
+	if srcTx == nil || int(in0.SourceTxOutIndex) >= len(srcTx.Outputs) {
+		return false
+	}
+	srcOut := srcTx.Outputs[in0.SourceTxOutIndex]
+	if srcOut == nil || srcOut.LockingScript == nil || !contracts.IsSpendableNektarAnchorScript(*srcOut.LockingScript) {
+		return false
+	}
+	srcSt, err := contracts.DecodeNektarAnchor(*srcOut.LockingScript)
+	if err != nil || srcSt == nil {
+		return false
+	}
+	return srcSt.Shard == prevSt.Shard && srcSt.N == prevSt.N && !bytes.Equal(srcSt.OwnerPKH, prevSt.OwnerPKH)
 }
 
 func (s *Service) buildAnchorTx(ctx context.Context, anchors []store.BatchAnchor, plan anchorDeployPlan, params anchorTxParams) (*builtAnchorTx, error) {

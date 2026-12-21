@@ -24,6 +24,10 @@ type unfailCandidate struct {
 
 // UnFail reconciles bounded recent failed/aborted and submission_unknown transactions against the chain.
 func (m *Monitor) UnFail(ctx context.Context) (int, error) {
+	return m.unFail(ctx, false)
+}
+
+func (m *Monitor) unFail(ctx context.Context, force bool) (int, error) {
 	if m.engine == nil || m.engine.sqlDB == nil {
 		return 0, nil
 	}
@@ -39,10 +43,10 @@ func (m *Monitor) UnFail(ctx context.Context) (int, error) {
 	now := time.Now()
 	eligible := make([]unfailCandidate, 0, len(cands))
 	for _, c := range cands {
-		if !m.shouldAttemptUnfail(c.txid, now) {
+		if !force && !m.shouldAttemptUnfail(c.txid, now) {
 			continue
 		}
-		if useTipGate && c.status != StatusSubmissionUnknown && m.shouldSkipProofAtTip(c.txid, tip) {
+		if !force && useTipGate && c.status != StatusSubmissionUnknown && m.shouldSkipProofAtTip(c.txid, tip) {
 			continue
 		}
 		eligible = append(eligible, c)
@@ -101,16 +105,14 @@ func (m *Monitor) listUnfailCandidates(ctx context.Context) ([]unfailCandidate, 
 
 func (m *Monitor) reconcileUnfailCandidate(ctx context.Context, c unfailCandidate, now time.Time) bool {
 	mp, h, ok, pErr := m.engine.svc.lookupProof(ctx, c.txid)
-	if pErr != nil {
-		m.recordUnfailBackoff(c.txid, now)
-		return false
-	}
-	if ok && mp != nil {
+	if pErr == nil && ok && mp != nil {
 		return m.reviveMinedCandidate(ctx, c, mp, h, now)
 	}
-	if m.reconcileUnminedSubmissionUnknown(ctx, c) {
-		m.clearUnfailBackoff(c.txid)
-		return false
+	if c.status == StatusSubmissionUnknown {
+		if m.reconcileUnminedSubmissionUnknown(ctx, c) {
+			m.clearUnfailBackoff(c.txid)
+			return true
+		}
 	}
 	m.recordUnfailBackoff(c.txid, now)
 	return false
@@ -182,7 +184,17 @@ func (m *Monitor) loadOrFetchVerifiedTx(ctx context.Context, txid string) *trans
 }
 
 func (m *Monitor) reconcileUnminedSubmissionUnknown(ctx context.Context, c unfailCandidate) bool {
-	if c.status != StatusSubmissionUnknown || m.engine.cfg.Chain == nil {
+	if c.status != StatusSubmissionUnknown {
+		return false
+	}
+	if m.tryPromoteOrFailSubmissionUnknownOnChain(ctx, c) {
+		return true
+	}
+	return m.rebroadcastOrAbortSubmissionUnknown(ctx, c)
+}
+
+func (m *Monitor) tryPromoteOrFailSubmissionUnknownOnChain(ctx context.Context, c unfailCandidate) bool {
+	if m.engine.cfg.Chain == nil {
 		return false
 	}
 	raw, rErr := m.engine.cfg.Chain.TxRaw(ctx, c.txid)
@@ -199,6 +211,85 @@ func (m *Monitor) reconcileUnminedSubmissionUnknown(ctx context.Context, c unfai
 		}
 	}
 	return m.failConflictingSubmissionUnknown(ctx, c.id, c.txid)
+}
+
+func isDefinitiveBroadcastRejection(err error) bool {
+	if err == nil {
+		return false
+	}
+	low := strings.ToLower(err.Error())
+	for _, pat := range []string{
+		"missing inputs",
+		"missing_inputs",
+		"bad-txns-inputs-missingorspent",
+		"double spend",
+		"double_spend",
+		"double-spend",
+		"txn-mempool-conflict",
+		"script_evaluation_failure",
+		"mandatory-script-verify-flag-failed",
+		"invalid_inputs",
+		"status 460",
+		"status 461",
+		"status 465",
+		"status 466",
+		"http 460",
+		"http 461",
+		"http 465",
+		"http 466",
+	} {
+		if strings.Contains(low, pat) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Monitor) rebroadcastOrAbortSubmissionUnknown(ctx context.Context, c unfailCandidate) bool {
+	if m.engine == nil || m.engine.cfg.Broadcast == nil {
+		return false
+	}
+	txObj, err := m.engine.LoadParsedTx(ctx, c.txid)
+	if err != nil || txObj == nil {
+		return false
+	}
+	bErr := m.engine.cfg.Broadcast(ctx, txObj)
+	if bErr == nil {
+		if pErr := m.engine.promoteTxStatusAtomic(ctx, promoteTxRequest{
+			dbTxRowID: c.id,
+			txid:      c.txid,
+			newStatus: StatusUnproven,
+			txObj:     txObj,
+		}); pErr == nil {
+			return true
+		}
+		return false
+	}
+	if !isDefinitiveBroadcastRejection(bErr) {
+		return false
+	}
+	if m.engine.cfg.Chain != nil {
+		if raw, rErr := m.engine.cfg.Chain.TxRaw(ctx, c.txid); rErr == nil && len(raw) > 0 {
+			return false
+		}
+	}
+	var conflicted []conflictInput
+	if m.engine.cfg.Chain != nil && m.engine.svc != nil && m.engine.cfg.Tracker != nil {
+		conflicted = m.findMinedConflictingInputs(ctx, c.txid, txObj.Inputs)
+	}
+	_ = m.engine.AbortNoSendByTxID(ctx, c.txid)
+	if len(conflicted) > 0 {
+		m.engine.utxoMu.Lock()
+		for _, ci := range conflicted {
+			_, _ = m.engine.sqlDB.ExecContext(ctx,
+				`UPDATE wallet_outputs SET spendable = 0 WHERE txid = ? AND vout = ?`,
+				ci.txid, ci.vout,
+			)
+		}
+		m.engine.invalidatePoolLocked()
+		m.engine.utxoMu.Unlock()
+	}
+	return true
 }
 
 type conflictInput struct {

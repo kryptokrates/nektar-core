@@ -372,3 +372,140 @@ func TestVerifyShardChain_And_Archive_AdjudicationCheckpointTrace(t *testing.T) 
 		t.Fatal("expected 1-byte tampered AdjudicationTransition trace payload to fail closed")
 	}
 }
+
+func TestAnchorShard_CustodyHandoff_ForeignOwnerPKHToEmbedded_FullVerification(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	port, err := chain.Open(ctx, chain.Config{Network: "memory", DataDir: dir})
+	if err != nil {
+		t.Fatalf("chain.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = port.Close() })
+	svc, err := New(db, port, bstack.NewGroupRegistry(), bstack.NewMemoryObjectStore(), Config{})
+	if err != nil {
+		t.Fatalf("memengine.New: %v", err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+
+	// Commit fragment 1 and seed batch n=0 with a spendable v4 NektarAnchor UTXO whose OwnerPKH
+	// belongs to an external client wallet (e.g. BSV Desktop) that the embedded wallet cannot sign.
+	f1, err := svc.Remember(ctx, RememberInput{Shard: "handoff-shard", Path: "policy/0.mg", Text: "forbid(P, A, R) :- false."})
+	if err != nil {
+		t.Fatalf("Remember 1: %v", err)
+	}
+	genesisPub, shardID, err := svc.resolveRepoGenesis(ctx, "handoff-shard", nil)
+	if err != nil {
+		t.Fatalf("resolveRepoGenesis: %v", err)
+	}
+	leafBytes, _ := hex.DecodeString(f1.Leaf)
+	root0, _ := core.MerkleRoot([][]byte{leafBytes})
+	rp0 := core.ChainRp(core.Zero32Bytes(), root0, 1)
+	mmr0, _ := core.NewMMR(nil)
+	_, _ = mmr0.Append(root0)
+	mmrRoot0 := mmr0.Root()
+	metaHash0, meta0 := svc.buildAnchorBatchMetaStruct("handoff-shard", core.Zero32Bytes(), mmrRoot0)
+	q0 := core.ChainStateQ(core.Zero32Bytes(), root0, metaHash0, mmrRoot0)
+	metaJSON0, _ := svc.finalizeSignedBatchMetaJSON(ctx, meta0, batchAuthSignInput{
+		shard:      "handoff-shard",
+		shardID:    shardID,
+		nextN:      0,
+		nowUnix:    time.Now().Unix(),
+		batchSize:  1,
+		root:       root0,
+		rp:         rp0,
+		nextStateQ: q0,
+	})
+	foreignOwnerPKH := make([]byte, 20)
+	for i := range foreignOwnerPKH {
+		foreignOwnerPKH[i] = 0x33
+	}
+	lock0, err := contracts.EncodeAnchorLockingScript(contracts.AnchorState{
+		Shard:     shardID,
+		OwnerPub:  genesisPub,
+		OwnerPKH:  foreignOwnerPKH,
+		N:         0,
+		Size:      1,
+		R:         root0,
+		Rp:        rp0,
+		StateHash: q0,
+		MmrRoot:   mmrRoot0,
+		Tag:       core.TagRPrime,
+		Metanet:   true,
+	})
+	if err != nil {
+		t.Fatalf("EncodeAnchorLockingScript n=0: %v", err)
+	}
+	tx0 := transaction.NewTransaction()
+	fakePrev, _ := chainhash.NewHashFromHex(strings.Repeat("22", 32))
+	tx0.AddInput(&transaction.TransactionInput{
+		SourceTXID:       fakePrev,
+		SourceTxOutIndex: 0,
+		UnlockingScript:  &script.Script{0x51},
+		SequenceNumber:   0xffffffff,
+	})
+	tx0.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: lock0})
+	beef0, err := tx0.AtomicBEEF(true)
+	if err != nil {
+		t.Fatalf("AtomicBEEF n=0: %v", err)
+	}
+	if err := db.RecordBatchAnchor(store.BatchAnchor{
+		Shard:         "handoff-shard",
+		N:             0,
+		Size:          1,
+		RootHex:       core.ToHex(root0),
+		ChainedHex:    core.ToHex(rp0),
+		StateHash:     core.ToHex(q0),
+		MmrRoot:       core.ToHex(mmrRoot0),
+		BatchMetaJSON: metaJSON0,
+		ShardID:       shardID,
+		TxID:          tx0.TxID().String(),
+		Settled:       false,
+		Beef:          beef0,
+		CreatedAt:     time.Now().Unix(),
+	}, []int64{f1.Seq}); err != nil {
+		t.Fatalf("RecordBatchAnchor n=0: %v", err)
+	}
+
+	// Commit fragment 2 while running on embedded wallet -> AnchorShard MUST perform custody_handoff cleanly!
+	f2, err := svc.Remember(ctx, RememberInput{Shard: "handoff-shard", Path: "policy/1.mg", Text: "policy rule v2 after custody switch"})
+	if err != nil {
+		t.Fatalf("Remember 2: %v", err)
+	}
+	b1, err := svc.AnchorShard(ctx, "handoff-shard")
+	if err != nil || b1 == nil {
+		t.Fatalf("AnchorShard n=1 (client->embedded custody_handoff): b1=%v err=%v", b1, err)
+	}
+	if b1.N != 1 {
+		t.Fatalf("expected n=1, got %d", b1.N)
+	}
+	var meta1 core.BatchAnchorMeta
+	_ = json.Unmarshal(b1.BatchMetaJSON, &meta1)
+	if meta1.ReanchorReason != core.ReanchorCustodyHandoff || meta1.ReanchorFromTxID != tx0.TxID().String() {
+		t.Fatalf("expected custody_handoff from %s, got reason=%q from=%q", tx0.TxID().String(), meta1.ReanchorReason, meta1.ReanchorFromTxID)
+	}
+
+	// Subsequent batch n=2 under same embedded wallet MUST resume strict UTXO Append!
+	f3, err := svc.Remember(ctx, RememberInput{Shard: "handoff-shard", Path: "policy/2.mg", Text: "policy rule v3 strict append"})
+	if err != nil {
+		t.Fatalf("Remember 3: %v", err)
+	}
+	b2, err := svc.AnchorShard(ctx, "handoff-shard")
+	if err != nil || b2 == nil || b2.N != 2 {
+		t.Fatalf("AnchorShard n=2 (strict Append): b2=%+v err=%v", b2, err)
+	}
+	rep, err := svc.VerifyShardChain("handoff-shard")
+	if err != nil || !rep.OK || !rep.AnchorsOK {
+		t.Fatalf("VerifyShardChain failed after client->embedded custody_handoff: ok=%v anchorsOk=%v reason=%q err=%v", rep.OK, rep.AnchorsOK, rep.Reason, err)
+	}
+	if _, vr, pErr := svc.Prove(ctx, "handoff-shard", f2.Seq); pErr != nil || vr == nil || !vr.OK {
+		t.Fatalf("Prove(f2) failed across custody_handoff: vr=%+v err=%v", vr, pErr)
+	}
+	if _, vr, pErr := svc.Prove(ctx, "handoff-shard", f3.Seq); pErr != nil || vr == nil || !vr.OK {
+		t.Fatalf("Prove(f3) failed after custody_handoff: vr=%+v err=%v", vr, pErr)
+	}
+}

@@ -280,3 +280,77 @@ func TestCreateActionAccountsForLargeLockingScriptFee(t *testing.T) {
 		t.Fatal("expected non-empty AtomicBEEF from CreateAction")
 	}
 }
+
+func TestUnFail_SubmissionUnknown_RebroadcastAndDefinitiveReject(t *testing.T) {
+	ctx := context.Background()
+	tc := testchain.New(1)
+	var tcMu sync.Mutex
+	var mode atomic.Int32 // 0 = normal, 1 = broken pipe, 2 = definitive ARC missing-inputs rejection
+
+	cfg := Config{
+		Dir:           t.TempDir(),
+		InMemoryStore: true,
+		Originator:    "nektar-unfail-rebroadcast",
+		Tracker:       tc,
+		Broadcast: func(_ context.Context, tx *transaction.Transaction) error {
+			switch mode.Load() {
+			case 1:
+				return errors.New("write tcp: broken pipe while waiting for ARC")
+			case 2:
+				return errors.New("arc rejected tx: HTTP 460 MISSING_INPUTS")
+			default:
+				tcMu.Lock()
+				defer tcMu.Unlock()
+				return tc.Send(tx)
+			}
+		},
+		ProofLookup: func(_ context.Context, txid string) (*transaction.MerklePath, uint32, bool, error) {
+			tcMu.Lock()
+			defer tcMu.Unlock()
+			mp, h, ok := tc.Proof(txid)
+			return mp, h, ok, nil
+		},
+	}
+	eng, err := Open(cfg)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer eng.Close()
+
+	// Case A: submission_unknown -> transient transport failure recovers on UnFail via idempotent re-broadcast!
+	seedTestEngine(t, tc, &tcMu, eng, 1)
+	mode.Store(1)
+	if _, err := eng.AbsorbFundingBasket(ctx); !errors.Is(err, ErrBroadcastUnknown) {
+		t.Fatalf("expected ErrBroadcastUnknown, got %v", err)
+	}
+	// While transport is still down (mode=1), UnFail MUST NOT abort the submission_unknown tx!
+	mon := newMonitor(eng)
+	_, _ = mon.UnFail(ctx)
+	var st string
+	_ = eng.readDB.QueryRowContext(ctx, `SELECT status FROM wallet_txs ORDER BY id DESC LIMIT 1`).Scan(&st)
+	if st != StatusSubmissionUnknown {
+		t.Fatalf("expected status to remain submission_unknown during transient transport error, got %q", st)
+	}
+	// Once network recovers (mode=0), UnFail re-broadcasts and promotes to unproven!
+	mon.backoff = nil
+	mode.Store(0)
+	_, _ = mon.UnFail(ctx)
+	_ = eng.readDB.QueryRowContext(ctx, `SELECT status FROM wallet_txs ORDER BY id DESC LIMIT 1`).Scan(&st)
+	if st != StatusUnproven && st != StatusCompleted {
+		t.Fatalf("expected submission_unknown to promote to unproven/completed on re-broadcast, got %q", st)
+	}
+
+	// Case B: submission_unknown -> definitive ARC 460 MISSING_INPUTS aborts and unlocks unspent wallet inputs!
+	dstAddr, _ := randomTestAddress(t)
+	mode.Store(1)
+	if _, err := eng.Sweep(ctx, SweepArgs{ToAddress: dstAddr}); !errors.Is(err, ErrBroadcastUnknown) {
+		t.Fatalf("expected Sweep ErrBroadcastUnknown, got %v", err)
+	}
+	mon.backoff = nil
+	mode.Store(2)
+	_, _ = mon.UnFail(ctx)
+	_ = eng.readDB.QueryRowContext(ctx, `SELECT status FROM wallet_txs ORDER BY id DESC LIMIT 1`).Scan(&st)
+	if st != StatusAborted {
+		t.Fatalf("expected definitive ARC 460 MISSING_INPUTS to abort submission_unknown tx, got %q", st)
+	}
+}
