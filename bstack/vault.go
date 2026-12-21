@@ -126,6 +126,7 @@ type GroupRegistry struct {
 	mu             sync.RWMutex
 	groups         map[string]*BorgGroup
 	enforcers      map[string]*enforce.Enforcer
+	epochGuard     *BorgEpochGuard
 	requireOnChain bool
 	persist        GroupPersistence
 }
@@ -163,6 +164,11 @@ func (r *GroupRegistry) AuthorizeEpochKey(ctx context.Context, groupID, pubHex, 
 	if permission == "write" {
 		if role, ok := r.RoleOf(groupID, pubHex); ok && role != "owner" && role != "writer" {
 			return [32]byte{}, verdict, fmt.Errorf("borg: %s role %q lacks write permission in %q", pubHex, role, groupID)
+		}
+		if epoch > 0 {
+			if err := r.ObserveGroupEpoch(groupID, epoch, time.Time{}); err != nil {
+				return [32]byte{}, verdict, err
+			}
 		}
 	}
 	sym, err := r.EpochKey(groupID, pubHex, epoch)
