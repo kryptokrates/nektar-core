@@ -37,9 +37,18 @@ const ProjectSpacePrefix = "project/"
 
 var reProjectSlug = regexp.MustCompile(`[^a-z0-9_-]+`)
 
-// ProjectSlug maps a directory basename to a clean Space slug (lowercase, [a-z0-9_-], <= 48 chars).
+// ProjectSlug maps a directory path (or linked Git worktree root) to its canonical Space slug
+// (lowercase, [a-z0-9_-], <= 48 chars). If absRoot is a linked Git worktree (`git worktree add`),
+// its `.git` pointer file is followed back to the parent repository so parallel worktrees and
+// subagents share one unified `project/<repo>` Space.
 func ProjectSlug(absRoot string) string {
-	base := strings.ToLower(strings.TrimSpace(filepath.Base(absRoot)))
+	trimmed := strings.TrimSpace(absRoot)
+	if trimmed == "" {
+		return ""
+	}
+	resolved := resolveGitWorktreeParentRoot(trimmed)
+	base := strings.ToLower(strings.TrimSpace(filepath.Base(resolved)))
+	base = strings.TrimSuffix(base, ".git")
 	base = reProjectSlug.ReplaceAllString(base, "-")
 	base = strings.Trim(base, "-_")
 	if base == "" || base == "." || IsSystemShard(base) {
@@ -49,6 +58,72 @@ func ProjectSlug(absRoot string) string {
 		base = strings.Trim(base[:48], "-_")
 	}
 	return base
+}
+
+// CanonicalProjectRoot walks up from dir to the enclosing Git root and, if that root is a linked
+// `git worktree` (where `.git` is a pointer file), follows `gitdir` / `commondir` back to the
+// canonical main repository root directory.
+func CanonicalProjectRoot(dir string) string {
+	wtRoot := FindProjectRoot(dir)
+	if wtRoot == "" {
+		return ""
+	}
+	return resolveGitWorktreeParentRoot(wtRoot)
+}
+
+func resolveGitWorktreeParentRoot(root string) string {
+	dotGit := filepath.Join(root, ".git")
+	fi, err := os.Stat(dotGit)
+	if err != nil || fi.IsDir() || fi.Size() <= 0 || fi.Size() > 4096 {
+		return root
+	}
+	raw, err := os.ReadFile(dotGit) // #nosec G304 -- bounded <=4 KiB .git worktree pointer file
+	if err != nil {
+		return root
+	}
+	var gitDir string
+	for line := range strings.SplitSeq(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if len(line) >= 7 && strings.EqualFold(line[:7], "gitdir:") {
+			gitDir = strings.TrimSpace(line[7:])
+			break
+		}
+	}
+	if gitDir == "" {
+		return root
+	}
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(root, gitDir)
+	}
+	gitDir = filepath.Clean(gitDir)
+
+	commonGitDir := ""
+	if commonRaw, cErr := os.ReadFile(filepath.Join(gitDir, "commondir")); cErr == nil && len(commonRaw) <= 4096 { // #nosec G304 -- git worktree commondir pointer
+		relCommon := strings.TrimSpace(string(commonRaw))
+		if relCommon != "" {
+			if filepath.IsAbs(relCommon) {
+				commonGitDir = filepath.Clean(relCommon)
+			} else {
+				commonGitDir = filepath.Clean(filepath.Join(gitDir, relCommon))
+			}
+		}
+	}
+	if commonGitDir == "" && strings.EqualFold(filepath.Base(filepath.Dir(gitDir)), "worktrees") {
+		commonGitDir = filepath.Dir(filepath.Dir(gitDir))
+	}
+	if commonGitDir == "" {
+		return root
+	}
+	if strings.EqualFold(filepath.Base(commonGitDir), ".git") {
+		parent := filepath.Dir(commonGitDir)
+		if parent != "" && parent != "." && parent != commonGitDir {
+			return parent
+		}
+	}
+	if strings.HasSuffix(strings.ToLower(filepath.Base(commonGitDir)), ".git") {
+		return commonGitDir
+	}
+	return root
 }
 
 // FindProjectRoot walks up from dir to the nearest directory containing a .git entry.
