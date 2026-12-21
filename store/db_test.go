@@ -1,6 +1,9 @@
 package store
 
 import (
+	"fmt"
+	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -78,5 +81,67 @@ func TestStoreCRUDAndAnchors(t *testing.T) {
 	cites, err := db.CitingReceipts("alpha", 1)
 	if err != nil || len(cites) != 1 || cites[0] != "rhash1" {
 		t.Fatalf("unexpected citations: %v err=%v", cites, err)
+	}
+}
+
+// TestMultiHandleWALConcurrentRunRepoTxZeroBusyErrors verifies that two independent *DB handles
+// (simulating a running daemon + concurrent CLI/MCP process on the same WAL file) execute read-then-write
+// RunRepoTx transactions without instant deferred read-to-write upgrade SQLITE_BUSY failures (`_txlock=immediate`).
+func TestMultiHandleWALConcurrentRunRepoTxZeroBusyErrors(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "multi.sqlite")
+	dbA, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open dbA: %v", err)
+	}
+	defer func() { _ = dbA.Close() }()
+
+	dbB, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open dbB: %v", err)
+	}
+	defer func() { _ = dbB.Close() }()
+
+	const perWorker = 25
+	errCh := make(chan error, 2*perWorker)
+	var wg sync.WaitGroup
+	for wIdx, h := range []*DB{dbA, dbB} {
+		wg.Add(1)
+		go func(worker int, d *DB) {
+			defer wg.Done()
+			for i := range perWorker {
+				txErr := d.RunRepoTx(func(tx *RepoTx) error {
+					// Read inside tx first, then write — under deferred BEGIN, two handles reading simultaneously
+					// and then upgrading to write trigger immediate SQLITE_BUSY bypassing busy_timeout!
+					var count int
+					if qErr := tx.tx.QueryRow(`SELECT COUNT(*) FROM fragments WHERE shard = 'shared'`).Scan(&count); qErr != nil {
+						return qErr
+					}
+					id := fmt.Sprintf("w%d-%d-%d", worker, i, count)
+					_, _, aErr := tx.AppendFragment(FragmentRecord{
+						Shard:      "shared",
+						HDP:        "hdp-" + id,
+						Leaf:       "leaf-" + id,
+						Data:       []byte("payload-" + id),
+						Provenance: []byte("prov"),
+						CreatedAt:  time.Now().Unix(),
+					})
+					return aErr
+				})
+				if txErr != nil {
+					errCh <- fmt.Errorf("worker %d iter %d: %w", worker, i, txErr)
+					return
+				}
+			}
+		}(wIdx, h)
+	}
+	wg.Wait()
+	close(errCh)
+	for e := range errCh {
+		t.Fatalf("concurrent multi-handle WAL RunRepoTx failed: %v", e)
+	}
+
+	var integrity string
+	if err := dbA.Conn().QueryRow(`PRAGMA integrity_check`).Scan(&integrity); err != nil || integrity != "ok" {
+		t.Fatalf("expected PRAGMA integrity_check == ok, got %q (err=%v)", integrity, err)
 	}
 }
