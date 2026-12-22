@@ -163,7 +163,13 @@ type ArchiveVerifyOptions struct {
 // ArchiveVerifyReport summarizes standalone offline verification of a Space `.zip` archive.
 type ArchiveVerifyReport struct {
 	OK                  bool                  `json:"ok"`
-	Verdict             string                `json:"verdict"` // green | amber | red
+	Verdict             string                `json:"verdict"`            // green | amber | red
+	Finality            string                `json:"finality,omitempty"` // local_signed | mempool_accepted | block_settled | reorged_orphaned
+	LatencyNote         string                `json:"latencyNote,omitempty"`
+	NotBeforeMinHeight  uint32                `json:"notBeforeMinHeight,omitempty"`
+	AnchoredMaxHeight   int64                 `json:"anchoredMaxHeight,omitempty"`
+	ReorgedAnchors      int                   `json:"reorgedAnchors,omitempty"`
+	RenewalsVerified    int                   `json:"renewalsVerified,omitempty"`
 	Format              string                `json:"format"`
 	Space               string                `json:"space,omitempty"`
 	Branch              string                `json:"branch,omitempty"`
@@ -205,7 +211,7 @@ func IsNektarArchiveZIP(raw []byte) bool {
 		return false
 	}
 	for _, f := range zr.File {
-		if f.Name == ArchiveManifestPath || f.Name == ArchiveVaultEnvelopePath {
+		if f.Name == ArchiveManifestPath || f.Name == ArchiveVaultEnvelopePath || f.Name == ArchiveRenewalPath {
 			return true
 		}
 	}
@@ -418,12 +424,15 @@ func verifyArchiveAnchorBUMP(ctx context.Context, a ArchiveAnchorProof, tx *tran
 			return false
 		}
 		if !valid {
-			failArchive(cur.rep, fmt.Sprintf("anchor n=%d BUMP root rejected by PoW headers", a.N))
+			cur.rep.ReorgedAnchors++
+			cur.rep.Finality = "reorged_orphaned"
+			failArchive(cur.rep, fmt.Sprintf("anchor n=%d BUMP root rejected by PoW headers (orphaned/reorged branch)", a.N))
 			return false
 		}
 	}
 	cur.rep.SettledAnchors++
 	cur.heightByN[a.N] = int64(tx.MerklePath.BlockHeight)
+	recordArchiveSettledHeight(int64(tx.MerklePath.BlockHeight), cur.rep)
 	return true
 }
 
@@ -467,6 +476,7 @@ func verifySingleArchiveAnchor(ctx context.Context, idx int, a ArchiveAnchorProo
 		if bh > 0 {
 			cur.rep.SettledAnchors++
 			cur.heightByN[a.N] = int64(bh)
+			recordArchiveSettledHeight(int64(bh), cur.rep)
 		}
 		cur.anchorByN[a.N] = a
 		cur.prevTx = nil
@@ -810,7 +820,7 @@ func verifyArchiveFragmentsAndBatches(
 			return false
 		}
 		wantLeaf, ok := verifyArchiveFragmentLeaf(f, ref, data, rep)
-		if !ok || !recordArchiveBatchLeaf(f, wantLeaf, anchorByN, fragsByBatch, rep) {
+		if !ok || !recordArchiveBatchLeaf(f, wantLeaf, anchorByN, fragsByBatch, rep) || !recordFragmentTimeBounds(f, heightByN, rep) {
 			return false
 		}
 		if core.NormalizeRecordClass(f.RecordClass) == core.RecordClassTrace {
@@ -825,6 +835,10 @@ func verifyArchiveFragmentsAndBatches(
 // VerifySpaceArchive verifies a standard Open Memory Archive (`.zip`) completely offline
 // (zero SQLite, zero daemon, zero Zstd — runs identically in `nektar verify` and browser WASM).
 func VerifySpaceArchive(ctx context.Context, zipBytes []byte, opts ArchiveVerifyOptions) (*ArchiveVerifyReport, error) {
+	return verifySpaceArchiveDepth(ctx, zipBytes, opts, 0)
+}
+
+func verifySpaceArchiveDepth(ctx context.Context, zipBytes []byte, opts ArchiveVerifyOptions, depth int) (*ArchiveVerifyReport, error) {
 	rep := &ArchiveVerifyReport{
 		OK:        true,
 		Verdict:   "green",
@@ -834,6 +848,9 @@ func VerifySpaceArchive(ctx context.Context, zipBytes []byte, opts ArchiveVerify
 	files, err := readSafeZIPMap(zipBytes)
 	if err != nil {
 		return failArchive(rep, err.Error()), nil //nolint:nilerr // verification failure is returned in ArchiveVerifyReport
+	}
+	if _, isRenewal := files[ArchiveRenewalPath]; isRenewal {
+		return verifyRenewedArchive(ctx, files, opts, depth, rep)
 	}
 	if envRaw, isVault := files[ArchiveVaultEnvelopePath]; isVault {
 		var env ArchiveVaultEnvelope
@@ -876,11 +893,6 @@ func VerifySpaceArchive(ctx context.Context, zipBytes []byte, opts ArchiveVerify
 	if !verifyArchiveFragmentsAndBatches(&proof, files, anchorByN, heightByN, rep) {
 		return rep, nil
 	}
-	if rep.AnchorsVerified == 0 && (rep.NotesVerified > 0 || rep.TracesVerified > 0) {
-		rep.Verdict = "amber"
-		rep.Reason = "Signed and unchanged · not yet anchored on BSV."
-	} else {
-		rep.Reason = "Verified: every note, manifest signature, and BSV proof matches."
-	}
+	finalizeArchiveVerdictAndFinality(rep, opts)
 	return rep, nil
 }

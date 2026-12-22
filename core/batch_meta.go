@@ -12,6 +12,7 @@ const (
 	ReanchorSponsoredUpgrade    = "sponsored_upgrade"
 	ReanchorLegacyScriptUpgrade = "legacy_script_upgrade"
 	ReanchorCustodyHandoff      = "custody_handoff"
+	ReanchorEvidenceRenewal     = "evidence_renewal"
 )
 
 // BatchAnchorMeta records the exact preimage components hashed into ComputeBatchMetaHashWithState
@@ -39,8 +40,9 @@ type BatchAnchorMeta struct {
 	HeaderTimeUnix    int64           `json:"headerTimeUnix,omitempty"`    // real BSV block header Time (bytes [68:72] LE uint32)
 	MedianTimePast    int64           `json:"medianTimePast,omitempty"`    // 11-block consensus MedianTimePast at blockHeight
 	SponsoredEnvelope json.RawMessage `json:"sponsoredEnvelope,omitempty"` // optional Zero-Wallet Hub Sponsored Notarization proof envelope
-	ReanchorReason    string          `json:"reanchorReason,omitempty"`    // optional boundary reason: sponsored_upgrade | legacy_script_upgrade | custody_handoff
+	ReanchorReason    string          `json:"reanchorReason,omitempty"`    // optional boundary reason: sponsored_upgrade | legacy_script_upgrade | custody_handoff | evidence_renewal
 	ReanchorFromTxID  string          `json:"reanchorFromTxid,omitempty"`  // txid of preceding batch n-1 across reanchor boundary
+	RFC3161TokenB64   string          `json:"rfc3161TokenB64,omitempty"`   // reserved optional RFC 3161 TSA civil-time co-timestamp token (base64 DER)
 }
 
 func decodeMetaHex32(s string) ([]byte, bool) {

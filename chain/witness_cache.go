@@ -242,6 +242,24 @@ func (t *WitnessedTracker) persistDeepHeadersIfNeeded(stored []cachedHeader) {
 	}()
 }
 
+// LatestCachedTip returns the highest locally cached PoW-verified BSV block height and hash
+// without performing network I/O (safe on hot write paths for NotBefore lower time bounds).
+func (t *WitnessedTracker) LatestCachedTip() (height uint32, blockHashHex string, ok bool) {
+	if t == nil {
+		return 0, "", false
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	if t.cachedTip == 0 {
+		return 0, "", false
+	}
+	entry, found := t.cache[t.cachedTip]
+	if !found {
+		return 0, "", false
+	}
+	return t.cachedTip, entry.hdr.Hash.String(), true
+}
+
 // SeedFromTracker copies PoW-verified 80-byte headers (and fresh tip metadata) from src into t,
 // independently re-verifying local PoW on every copied record before inserting into t's cache.
 func (t *WitnessedTracker) SeedFromTracker(src *WitnessedTracker) int {

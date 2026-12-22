@@ -570,15 +570,25 @@ func (s *Service) buildRememberTxParams(ctx context.Context, in RememberInput, b
 		return rememberTxParams{}, errors.New("memory: signing public key unavailable for provenance")
 	}
 	now := time.Now().Unix()
+	var notBeforeH uint32
+	var notBeforeHash string
+	if s.port != nil {
+		if h, bh, ok := s.port.LatestCachedTip(); ok {
+			notBeforeH = h
+			notBeforeHash = bh
+		}
+	}
 	prov := core.Provenance{
-		Source:      src,
-		Time:        now,
-		ModelID:     modelID,
-		Modality:    in.Modality,
-		Refines:     resolvedRefines,
-		CodePins:    in.CodePins,
-		SignerPub:   signerPubHex,
-		SignerEpoch: signerEpoch,
+		Source:             src,
+		Time:               now,
+		ModelID:            modelID,
+		Modality:           in.Modality,
+		Refines:            resolvedRefines,
+		CodePins:           in.CodePins,
+		SignerPub:          signerPubHex,
+		SignerEpoch:        signerEpoch,
+		NotBeforeHeight:    notBeforeH,
+		NotBeforeBlockHash: notBeforeHash,
 	}
 
 	mediaType := strings.TrimSpace(in.MediaType)

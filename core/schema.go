@@ -124,8 +124,10 @@ type Provenance struct {
 	Modality    *Modality        `json:"modality,omitempty"`
 	Refines     []RefinementEdge `json:"refines,omitempty"`
 	CodePins    []CodePinRef     `json:"codePins,omitempty"`
-	SignerPub   string           `json:"signerPub,omitempty"`   // 33-byte compressed pubkey hex of originator
-	SignerEpoch uint64           `json:"signerEpoch,omitempty"` // §19 key rotation epoch e_i (0 = genesis)
+	SignerPub          string           `json:"signerPub,omitempty"`          // 33-byte compressed pubkey hex of originator
+	SignerEpoch        uint64           `json:"signerEpoch,omitempty"`        // §19 key rotation epoch e_i (0 = genesis)
+	NotBeforeHeight    uint32           `json:"notBeforeHeight,omitempty"`    // witnessed BSV tip height at creation (lower time bound)
+	NotBeforeBlockHash string           `json:"notBeforeBlockHash,omitempty"` // 64-hex witnessed BSV tip hash at creation
 }
 
 // AutomatonPhase enumerates the finite control states Q of the Nektar Merkle Automaton (Paper §3).
@@ -660,7 +662,8 @@ func SerializeProvenance(p Provenance) []byte {
 		Field(p.Signature),
 		Field([]byte(p.ModelID)),
 	}
-	hasExt := p.Modality != nil || len(p.Refines) > 0 || len(p.CodePins) > 0 || p.SignerPub != "" || p.SignerEpoch > 0
+	hasBounds := hasProvenanceNotBefore(p)
+	hasExt := p.Modality != nil || len(p.Refines) > 0 || len(p.CodePins) > 0 || p.SignerPub != "" || p.SignerEpoch > 0 || hasBounds
 	if hasExt {
 		var mb []byte
 		if p.Modality != nil {
@@ -668,25 +671,30 @@ func SerializeProvenance(p Provenance) []byte {
 		}
 		parts = append(parts, Field(mb))
 	}
-	if len(p.Refines) > 0 || len(p.CodePins) > 0 || p.SignerPub != "" || p.SignerEpoch > 0 {
+	if len(p.Refines) > 0 || len(p.CodePins) > 0 || p.SignerPub != "" || p.SignerEpoch > 0 || hasBounds {
 		var rb []byte
 		if len(p.Refines) > 0 {
 			rb, _ = encodeRefinesCBOR(p.Refines)
 		}
 		parts = append(parts, Field(rb))
 	}
-	if len(p.CodePins) > 0 || p.SignerPub != "" || p.SignerEpoch > 0 {
+	if len(p.CodePins) > 0 || p.SignerPub != "" || p.SignerEpoch > 0 || hasBounds {
 		var cb []byte
 		if len(p.CodePins) > 0 {
 			cb, _ = encodeCodePinsCBOR(p.CodePins)
 		}
 		parts = append(parts, Field(cb))
 	}
-	if p.SignerPub != "" || p.SignerEpoch > 0 {
+	if p.SignerPub != "" || p.SignerEpoch > 0 || hasBounds {
 		parts = append(parts, Field([]byte(p.SignerPub)))
 	}
 	if p.SignerEpoch > 0 {
 		parts = append(parts, Field(U64LE(p.SignerEpoch)))
+	} else if hasBounds {
+		parts = append(parts, Field(nil))
+	}
+	if hasBounds {
+		parts = append(parts, Field(encodeProvenanceNotBefore(p)))
 	}
 	return Concat(parts...)
 }
@@ -766,19 +774,8 @@ func ParseProvenance(b []byte) (Provenance, error) {
 		next = afterPub
 	}
 	if next < len(b) {
-		ep, end, err := takeField(b, next)
-		if err != nil {
+		if err := parseProvenanceEpochAndBounds(b, next, &p); err != nil {
 			return Provenance{}, err
-		}
-		if len(ep) != 8 {
-			return Provenance{}, errors.New("parse: invalid signerEpoch length")
-		}
-		if end != len(b) {
-			return Provenance{}, errors.New("parse: trailing bytes in provenance")
-		}
-		p.SignerEpoch = binary.LittleEndian.Uint64(ep)
-		if p.SignerEpoch == 0 {
-			return Provenance{}, errors.New("parse: non-canonical zero signerEpoch")
 		}
 	}
 	return p, nil

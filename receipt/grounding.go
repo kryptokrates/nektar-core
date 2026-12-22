@@ -15,6 +15,7 @@ import (
 
 const (
 	TruthNote          = "Proofs show a cited record was committed, is unaltered and existed by its block time; they do not show the record is true."
+	EventHonestyNote   = "Records committed inputs, tool outputs, rule verdicts, and human approvals; does not prove internal neural-network reasoning or external real-world truth."
 	ReceiptTokenPrefix = "nektarr1."
 )
 

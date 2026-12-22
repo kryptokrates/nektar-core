@@ -33,18 +33,20 @@ type TraceEventKind string
 
 const (
 	TraceEventSessionStart   TraceEventKind = "session_start"
+	TraceEventSessionEnd     TraceEventKind = "session_end"
 	TraceEventPromptPrefetch TraceEventKind = "prompt_prefetch"
 	TraceEventPostTool       TraceEventKind = "post_tool"
 	TraceEventPreCompact     TraceEventKind = "pre_compact"
 	TraceEventGroundedAnswer TraceEventKind = "grounded_answer"
 	TraceEventWrapExec       TraceEventKind = "wrap_exec"
+	TraceEventHumanApproval  TraceEventKind = "human_approval"
 )
 
 // ValidTraceEventKind reports whether k is a canonical TraceEventKind.
 func ValidTraceEventKind(k TraceEventKind) bool {
 	switch k {
-	case TraceEventSessionStart, TraceEventPromptPrefetch, TraceEventPostTool,
-		TraceEventPreCompact, TraceEventGroundedAnswer, TraceEventWrapExec:
+	case TraceEventSessionStart, TraceEventSessionEnd, TraceEventPromptPrefetch, TraceEventPostTool,
+		TraceEventPreCompact, TraceEventGroundedAnswer, TraceEventWrapExec, TraceEventHumanApproval:
 		return true
 	default:
 		return false

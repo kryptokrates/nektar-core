@@ -66,6 +66,18 @@ func (p *Port) HeightCached(ctx context.Context) (uint32, error) {
 	return p.Height(ctx)
 }
 
+// LatestCachedTip returns the highest locally cached PoW-verified block height and hash
+// without performing network I/O (used for cryptographic NotBefore lower time bounds).
+func (p *Port) LatestCachedTip() (height uint32, blockHashHex string, ok bool) {
+	if p == nil {
+		return 0, "", false
+	}
+	if p.witnessed != nil {
+		return p.witnessed.LatestCachedTip()
+	}
+	return 0, "", false
+}
+
 // ProofLocal returns a verified MerklePath + height ONLY if already present in testChain, the
 // in-RAM proofCache, or the local embedded wallet SQLite store — performing ZERO upstream
 // ARC/WoC HTTP calls so hot-path carrier minting never blocks on WAN pacers.

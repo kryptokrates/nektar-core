@@ -16,8 +16,9 @@ import (
 // ReceiptVerification is the traffic-light verdict returned by VerifyReceipt and GET /v1/verify/{token}.
 type ReceiptVerification struct {
 	OK                    bool               `json:"ok"`
-	Verdict               string             `json:"verdict"`            // green | amber | red
-	Finality              string             `json:"finality,omitempty"` // local_signed | mempool_accepted | block_settled
+	Verdict               string             `json:"verdict"`               // green | amber | red
+	Finality              string             `json:"finality,omitempty"`    // local_signed | mempool_accepted | block_settled | reorged_orphaned
+	LatencyNote           string             `json:"latencyNote,omitempty"` // plain-English explanation of pending grace/batch window or finality state
 	Reason                string             `json:"reason"`
 	ReceiptHash           string             `json:"receiptHash"`
 	ReceiptToken          string             `json:"receiptToken"`
@@ -785,9 +786,14 @@ func finalizeReceiptVerificationVerdict(rcp *reasoning.Receipt, out *ReceiptVeri
 			out.Finality = "block_settled"
 		case out.CitationsBroadcast > 0 || out.OntologyBroadcast || out.ReceiptBroadcast || out.CitationsMined > 0 || out.OntologyAnchored || out.ReceiptAnchored:
 			out.Finality = "mempool_accepted"
+			out.LatencyNote = "Anchor transaction is broadcast to the network; awaiting block confirmation."
 		default:
 			out.Finality = "local_signed"
+			out.LatencyNote = "Locally signed only; awaiting 5-minute undo grace window and/or 20-second Hub timestamping batch (not yet settled on BSV)."
 		}
+	}
+	if !out.OK && out.Finality == "" && strings.Contains(strings.ToLower(out.Reason), "pow") {
+		out.Finality = "reorged_orphaned"
 	}
 }
 
