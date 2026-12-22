@@ -438,12 +438,24 @@ func (ps *peerSession) acceptBulkUniStreamsLoop(ctx context.Context) {
 	if ps.qconn == nil {
 		return
 	}
+	sem := make(chan struct{}, 8)
 	for {
 		uni, err := ps.qconn.AcceptUniStream(ctx)
 		if err != nil {
 			return
 		}
-		go ps.readBulkUniStream(ctx, uni)
+		select {
+		case sem <- struct{}{}:
+			go func(u *quic.ReceiveStream) {
+				defer func() { <-sem }()
+				ps.readBulkUniStream(ctx, u)
+			}(uni)
+		case <-ctx.Done():
+			uni.CancelRead(0)
+			return
+		default:
+			uni.CancelRead(0)
+		}
 	}
 }
 

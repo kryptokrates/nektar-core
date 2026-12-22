@@ -300,7 +300,7 @@ func (n *Node) handleBboxFastlaneSubmit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if n.sseTopics != nil {
-		n.sseTopics.Publish([]string{topic}, envCBOR)
+		// Emit wakeup only (never publish raw CBOR Envelope bytes into event: carrier / "beef").
 		n.sseTopics.PublishWakeup(SSEWakeupEvent{
 			Key:    "bbox:" + recipientPubHex,
 			Writer: senderPubHex,

@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sony/gobreaker/v2"
@@ -109,6 +109,8 @@ type Watchdog struct {
 	slashPausedUntil     time.Time
 	lastTrippedAt        time.Time
 	lastTripReason       string
+	lastTripUnixNano     atomic.Int64
+	lastTripReasonAtom   atomic.Value // string
 	peerBreakers         map[string]*peerBreakerEntry
 
 	startMu sync.Mutex
@@ -203,14 +205,14 @@ func (w *Watchdog) newSpendBreaker() *gobreaker.CircuitBreaker[struct{}] {
 		},
 		OnStateChange: func(_ string, _ gobreaker.State, to gobreaker.State) {
 			if to == gobreaker.StateOpen {
+				// Never acquire w.mu inside gobreaker's OnStateChange callback: gobreaker invokes
+				// OnStateChange while holding cb.mutex, whereas Status() reads cb.State().
+				// Use lock-free atomics to avoid AB/BA deadlock.
 				reason := fmt.Sprintf("spend circuit breaker opened after %d consecutive autonomous failures", w.cfg.ConsecutiveFailures)
-				w.mu.Lock()
-				w.lastTrippedAt = w.now()
-				w.lastTripReason = reason
-				cb := w.cfg.OnTrip
-				w.mu.Unlock()
-				if cb != nil {
-					cb(reason)
+				w.lastTripUnixNano.Store(w.now().UnixNano())
+				w.lastTripReasonAtom.Store(reason)
+				if w.cfg.OnTrip != nil {
+					w.cfg.OnTrip(reason)
 				}
 			}
 		},
@@ -609,10 +611,22 @@ func (w *Watchdog) getOrCreatePeerBreaker(sellerPub string) *gobreaker.CircuitBr
 	if len(w.peerBreakers) >= maxTrackedPeerBreakers {
 		var oldestKey string
 		var oldestTime time.Time
+		// Prefer evicting non-open breakers so probing 256 peer IDs cannot reset an isolated malicious peer.
 		for k, v := range w.peerBreakers {
+			if v.cb.State() == gobreaker.StateOpen {
+				continue
+			}
 			if oldestKey == "" || v.lastUsed.Before(oldestTime) {
 				oldestKey = k
 				oldestTime = v.lastUsed
+			}
+		}
+		if oldestKey == "" {
+			for k, v := range w.peerBreakers {
+				if oldestKey == "" || v.lastUsed.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = v.lastUsed
+				}
 			}
 		}
 		if oldestKey != "" {
@@ -652,73 +666,4 @@ func (w *Watchdog) ExecutePeerQuery(sellerPub string, fn func() error) error {
 		return fmt.Errorf("%w (%s): %w", ErrPeerBreakerOpen, sellerPub, err)
 	}
 	return err
-}
-
-// ManualReset clears tripped anomaly breakers, slash cooldowns, isolated peer breakers, and clock trip latch.
-func (w *Watchdog) ManualReset() {
-	if w == nil {
-		return
-	}
-	w.mu.Lock()
-	w.clockTripped = false
-	w.healthyConsecutive = 0
-	if w.clockStatus == "tripped" {
-		w.clockStatus = "pending"
-	}
-	w.spendBreaker = w.newSpendBreaker()
-	w.consecutiveSpendErrs = 0
-	w.slashTimestamps = nil
-	w.slashPausedUntil = time.Time{}
-	clear(w.peerBreakers)
-	w.mu.Unlock()
-}
-
-// Status returns a consistent read-only snapshot of all watchdog safety indicators.
-func (w *Watchdog) Status() Status {
-	if w == nil {
-		return Status{OK: true, ClockStatus: "disabled", SpendBreakerState: "closed"}
-	}
-	now := w.now()
-	w.mu.Lock()
-	w.pruneSlashesLocked(now)
-	st := Status{
-		ClockStatus:          w.clockStatus,
-		ClockOffsetMs:        int64(math.Round(float64(w.clockOffset) / float64(time.Millisecond))),
-		ClockServer:          w.clockServer,
-		ClockError:           w.clockErr,
-		SlashEventsWindow:    len(w.slashTimestamps),
-		ConsecutiveSpendErrs: w.consecutiveSpendErrs,
-		LastTripReason:       w.lastTripReason,
-	}
-	if !w.clockCheckedAt.IsZero() {
-		st.ClockCheckedAt = w.clockCheckedAt.Unix()
-	}
-	if !w.lastTrippedAt.IsZero() {
-		st.LastTrippedAt = w.lastTrippedAt.Unix()
-	}
-	if w.spendBreaker != nil {
-		st.SpendBreakerState = strings.ToLower(w.spendBreaker.State().String())
-	} else {
-		st.SpendBreakerState = "closed"
-	}
-	switch {
-	case w.clockTripped:
-		st.SpendPaused = true
-		st.PausedReason = fmt.Sprintf("clock skew %dms exceeds %s limit", st.ClockOffsetMs, w.cfg.TripSkew)
-	case now.Before(w.slashPausedUntil):
-		st.SpendPaused = true
-		st.PausedReason = fmt.Sprintf("slashing burst cooldown (%d events)", len(w.slashTimestamps))
-	case w.spendBreaker != nil && w.spendBreaker.State() == gobreaker.StateOpen:
-		st.SpendPaused = true
-		st.PausedReason = "spend anomaly circuit breaker open"
-	}
-	for pub, entry := range w.peerBreakers {
-		if entry.cb.State() == gobreaker.StateOpen {
-			st.IsolatedPeers = append(st.IsolatedPeers, pub)
-		}
-	}
-	sort.Strings(st.IsolatedPeers)
-	st.OK = !st.SpendPaused && st.ClockStatus != "tripped"
-	w.mu.Unlock()
-	return st
 }

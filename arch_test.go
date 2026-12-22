@@ -186,6 +186,7 @@ func TestArchGuardedBEEFParsing(t *testing.T) {
 		"NewBeefFromAtomicBytes":    true,
 		"NewTransactionFromBEEF":    true,
 		"NewTransactionFromBEEFHex": true,
+		"NewTransactionFromBytes":   true,
 		"NewMerklePathFromBinary":   true,
 	}
 	walkProdGoFiles(t, func(relPath string, f *ast.File) {
@@ -230,7 +231,6 @@ func TestArchFileSizeRatchet(t *testing.T) {
 		"core/spendguard.go":                      1182,
 		"discovery/directory_peers.go":            981,
 		"fabric/fabric.go":                        931,
-		"hub/gasp_sync.go":                        814,
 		"hub/http.go":                             1134,
 		"hub/overlay_store_windows.go":            858,
 		"hub/sync_ring.go":                        1151,

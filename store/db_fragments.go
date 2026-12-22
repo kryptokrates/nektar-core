@@ -460,41 +460,6 @@ func (d *DB) ListFragmentsSince(shard string, afterSeq int64, limit int) ([]Frag
 	return out, nil
 }
 
-// ListFragmentsByPathPrefixSince returns non-forgotten fragments in shard with seq > afterSeq
-// whose path starts with pathPrefix, ordered by seq ASC. Used by mdsync to avoid O(N) full-shard
-// scans per watched Markdown file when checking for remote MCP edits.
-func (d *DB) ListFragmentsByPathPrefixSince(shard, pathPrefix string, afterSeq int64) ([]FragmentRecord, error) {
-	if pathPrefix == "" {
-		return d.ListFragmentsSince(shard, afterSeq, 1024)
-	}
-	hiBytes := []byte(pathPrefix)
-	hiBytes[len(hiBytes)-1]++
-	pathHi := string(hiBytes)
-
-	rdb, release := d.rdb()
-	defer release()
-	rows, err := rdb.QueryContext(context.Background(), `SELECT `+fragmentSelectCols+` FROM fragments WHERE shard = ? AND seq > ? AND path >= ? AND path < ? AND forgotten = 0 ORDER BY seq ASC`, shard, afterSeq, pathPrefix, pathHi)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []FragmentRecord
-	for rows.Next() {
-		r, err := scanFragment(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for i := range out {
-		hydrateFragment(rdb, &out[i])
-	}
-	return out, nil
-}
-
 // ListRecentFragments returns the newest active (non-forgotten, non-system) fragments across user shards.
 func (d *DB) ListRecentFragments(limit int) ([]FragmentRecord, error) {
 	if limit <= 0 {

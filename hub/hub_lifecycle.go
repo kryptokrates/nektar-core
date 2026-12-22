@@ -243,6 +243,9 @@ func (n *Node) Close() error {
 		close(n.stopCh)
 	})
 	n.wg.Wait()
+	if not := n.activeNotarizer(); not != nil {
+		not.Close()
+	}
 	if n.turnSrv != nil {
 		_ = n.turnSrv.Close()
 	}

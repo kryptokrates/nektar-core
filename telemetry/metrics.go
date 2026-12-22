@@ -52,6 +52,8 @@ type Collector struct {
 	// Hub & GASP Sync
 	gaspSyncLagSeconds     prometheus.Gauge
 	gaspPeerErrorsTotal    *prometheus.CounterVec
+	peerLabelsMu           sync.Mutex
+	seenPeerLabels         map[string]struct{}
 	hubActiveSubscriptions prometheus.Gauge
 
 	// BBox & NAT Delivery
@@ -263,6 +265,20 @@ func (c *Collector) IncGASPPeerError(peer string) {
 	}
 	if len(p) > 96 {
 		p = p[:96]
+	}
+	if p != "all" && p != "unknown" {
+		c.peerLabelsMu.Lock()
+		if c.seenPeerLabels == nil {
+			c.seenPeerLabels = make(map[string]struct{}, 64)
+		}
+		if _, ok := c.seenPeerLabels[p]; !ok {
+			if len(c.seenPeerLabels) >= 64 {
+				p = "other"
+			} else {
+				c.seenPeerLabels[p] = struct{}{}
+			}
+		}
+		c.peerLabelsMu.Unlock()
 	}
 	c.gaspPeerErrorsTotal.WithLabelValues(p).Inc()
 	if p != "all" {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,12 +32,17 @@ type TracePayloadRow struct {
 // once AppendTraceTransitionAtomic has read (prevTraceHash, nextSessionSeq) under BEGIN IMMEDIATE.
 type TraceBuildFunc func(prevTraceHash string, nextSessionSeq uint64) (FragmentRecord, *TracePayloadRow, error)
 
-var traceSessionLocks sync.Map // key: dbPath + "\x00" + shard + "\x00" + sessionID -> *sync.Mutex
+// Fixed 256-stripe mutex table avoids unbounded heap growth from ephemeral agent sessionIDs.
+var traceSessionLockStripes [256]sync.Mutex
 
 func acquireTraceSessionMutex(dbPath, shard, sessionID string) func() {
-	key := dbPath + "\x00" + shard + "\x00" + sessionID
-	val, _ := traceSessionLocks.LoadOrStore(key, &sync.Mutex{})
-	mu := val.(*sync.Mutex)
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(dbPath))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(shard))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(sessionID))
+	mu := &traceSessionLockStripes[h.Sum32()%uint32(len(traceSessionLockStripes))]
 	mu.Lock()
 	return mu.Unlock
 }
@@ -510,7 +516,7 @@ func (d *DB) GetNoteLineage(shard string, seq int64, maxDepth int) ([]FragmentRe
 }
 
 // CompactTracePayloads prunes trace_payloads rows older than olderThanUnix (when > 0) and trims oldest
-// side-payload blobs until total stored trace_payloads bytes <= maxBytes (when > 0).
+// side-payload blobs until total stored trace_payloads bytes <= maxBytes (when >= 0; pass -1 to disable byte cap).
 // Never modifies `fragments`, preserving CanonicalTransition hash chains and Space Merkle proofs forever.
 func (d *DB) CompactTracePayloads(olderThanUnix int64, maxBytes int64) (deletedRows int, freedBytes int64, err error) {
 	if err := d.CheckOpen(); err != nil {

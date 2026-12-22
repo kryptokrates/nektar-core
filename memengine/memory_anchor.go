@@ -1,7 +1,6 @@
 package memengine
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -40,102 +39,6 @@ func (s *Service) resolveAnchorOwnerPKH(ctx context.Context) []byte {
 	return ownerPKH
 }
 
-type anchorDeployPlan struct {
-	useFreshDeploy   bool
-	reanchorReason   string
-	reanchorFromTxID string
-}
-
-// planAnchorDeployment determines whether the next batch anchor must strictly spend the prior
-// v4 NektarAnchor singleton UTXO via Append(), or legitimately deploy a fresh v4 NektarAnchor UTXO
-// at N = nextN carrying the accumulated Rp / StateHash / MmrRoot across a verified boundary:
-//   - empty anchor history (true genesis N = 0)
-//   - prior batch was a 0-sat Sponsored Hub anchor (sponsored_upgrade)
-//   - prior batch output 0 is not a spendable v4 NektarAnchor script or has legacy N/shard mismatch (legacy_script_upgrade)
-//   - custody handoff in either direction (--wallet embedded <-> --wallet client BSV Desktop) when the active wallet has a distinct OwnerPKH and cannot sign the prior OwnerPKH (custody_handoff)
-func (s *Service) planAnchorDeployment(ctx context.Context, anchors []store.BatchAnchor, shardID string) (anchorDeployPlan, error) {
-	if len(anchors) == 0 {
-		return anchorDeployPlan{useFreshDeploy: true}, nil
-	}
-	last := anchors[len(anchors)-1]
-	if _, sponsored := decodeSponsoredBatchEnvelope(last.BatchMetaJSON); sponsored {
-		return anchorDeployPlan{
-			useFreshDeploy:   true,
-			reanchorReason:   core.ReanchorSponsoredUpgrade,
-			reanchorFromTxID: last.TxID,
-		}, nil
-	}
-	prevTx := s.resolvePriorAnchorTx(last)
-	if prevTx == nil || len(prevTx.Outputs) == 0 || prevTx.Outputs[0] == nil || prevTx.Outputs[0].LockingScript == nil {
-		return anchorDeployPlan{}, fmt.Errorf("memory: cannot append anchor (%s, n=%d): prior NektarAnchor UTXO %s:0 unavailable", last.Shard, last.N+1, last.TxID)
-	}
-	if !contracts.IsSpendableNektarAnchorScript(*prevTx.Outputs[0].LockingScript) {
-		return anchorDeployPlan{
-			useFreshDeploy:   true,
-			reanchorReason:   core.ReanchorLegacyScriptUpgrade,
-			reanchorFromTxID: last.TxID,
-		}, nil
-	}
-	prevSt, dErr := contracts.DecodeNektarAnchor(*prevTx.Outputs[0].LockingScript)
-	if dErr != nil || prevSt.Shard != shardID || prevSt.N != uint64(max(last.N, 0)) {
-		return anchorDeployPlan{ //nolint:nilerr // undecodable legacy anchor script intentionally triggers fresh covenant deploy
-			useFreshDeploy:   true,
-			reanchorReason:   core.ReanchorLegacyScriptUpgrade,
-			reanchorFromTxID: last.TxID,
-		}, nil
-	}
-	if s.port != nil && !s.port.CanSignCovenantPKH(ctx, prevSt.OwnerPKH) {
-		curOwnerPKH := s.resolveAnchorOwnerPKH(ctx)
-		rotatedAway := s.wasAnchorRotatedToPKH(last, prevTx, prevSt)
-		if !rotatedAway && len(curOwnerPKH) == 20 && !bytes.Equal(prevSt.OwnerPKH, curOwnerPKH) {
-			return anchorDeployPlan{
-				useFreshDeploy:   true,
-				reanchorReason:   core.ReanchorCustodyHandoff,
-				reanchorFromTxID: last.TxID,
-			}, nil
-		}
-		return anchorDeployPlan{}, fmt.Errorf("memory: cannot append anchor (%s, n=%d): local wallet cannot sign prior NektarAnchor ownerPKH %x", last.Shard, last.N+1, prevSt.OwnerPKH)
-	}
-	return anchorDeployPlan{useFreshDeploy: false}, nil
-}
-
-// wasAnchorRotatedToPKH reports whether the prior anchor transaction explicitly rotated
-// ownership to a different OwnerPKH via NektarAnchor.Rotate (preserving N and Shard).
-// Such explicit rotations must fail closed rather than silently re-deploying under custody_handoff.
-func (s *Service) wasAnchorRotatedToPKH(last store.BatchAnchor, prevTx *transaction.Transaction, prevSt *contracts.AnchorState) bool {
-	if prevTx == nil || prevSt == nil || len(last.Beef) == 0 || len(prevTx.Inputs) == 0 {
-		return false
-	}
-	beef, err := transaction.NewBeefFromBytes(last.Beef)
-	if err != nil {
-		return false
-	}
-	in0 := prevTx.Inputs[0]
-	if in0 == nil || in0.SourceTXID == nil {
-		return false
-	}
-	srcTx := beef.FindTransaction(in0.SourceTXID.String())
-	if srcTx == nil || int(in0.SourceTxOutIndex) >= len(srcTx.Outputs) {
-		return false
-	}
-	srcOut := srcTx.Outputs[in0.SourceTxOutIndex]
-	if srcOut == nil || srcOut.LockingScript == nil || !contracts.IsSpendableNektarAnchorScript(*srcOut.LockingScript) {
-		return false
-	}
-	srcSt, err := contracts.DecodeNektarAnchor(*srcOut.LockingScript)
-	if err != nil || srcSt == nil {
-		return false
-	}
-	return srcSt.Shard == prevSt.Shard && srcSt.N == prevSt.N && !bytes.Equal(srcSt.OwnerPKH, prevSt.OwnerPKH)
-}
-
-func (s *Service) buildAnchorTx(ctx context.Context, anchors []store.BatchAnchor, plan anchorDeployPlan, params anchorTxParams) (*builtAnchorTx, error) {
-	if !plan.useFreshDeploy && len(anchors) > 0 {
-		return s.buildAppendAnchorTx(ctx, anchors[len(anchors)-1], params)
-	}
-	return s.buildGenesisAnchorTx(ctx, params)
-}
-
 func (s *Service) checkExistingPendingAnchor(ctx context.Context, shard string, nextN int64, shardID string) (*store.BatchAnchor, error) {
 	existingPending, _ := s.db.ListPendingAnchors()
 	for _, p := range existingPending {
@@ -161,18 +64,6 @@ func (s *Service) checkExistingPendingAnchor(ctx context.Context, shard string, 
 		return nil, fmt.Errorf("memory: pending anchor (%s, n=%d, txid=%s, walletStatus=%q) still awaiting reconciliation", shard, nextN, p.TxID, wStatus)
 	}
 	return nil, nil
-}
-
-func (s *Service) resolvePriorAnchorTx(last store.BatchAnchor) *transaction.Transaction {
-	if len(last.Beef) > 0 {
-		if _, parsed, _, pErr := guard.ParseBEEF(last.Beef, guard.DefaultBound); pErr == nil && parsed != nil {
-			return parsed
-		}
-	}
-	if last.TxID != "" {
-		return s.port.Tx(last.TxID)
-	}
-	return nil
 }
 
 type anchorTxParams struct {

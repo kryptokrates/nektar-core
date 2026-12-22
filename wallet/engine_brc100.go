@@ -2,6 +2,7 @@ package wallet
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -199,7 +200,7 @@ func (e *Engine) broadcastGuarded(ctx context.Context, tx *transaction.Transacti
 // BatchBroadcaster is an optional extension implemented by Broadcasters that support multi-tx
 // batch submission (e.g. ARC POST /v1/txs) for independent parent-sealed txpipe waves.
 type BatchBroadcaster interface {
-	BroadcastBatch(ctx context.Context, txs []*transaction.Transaction) error
+	BroadcastBatch(ctx context.Context, txs []*transaction.Transaction) []error
 }
 
 func (e *Engine) initTxPipe() {
@@ -218,7 +219,13 @@ func (e *Engine) initTxPipe() {
 			if len(txs) == 0 {
 				return nil
 			}
-			return bb.BroadcastBatch(ctx, txs)
+			var errs []error
+			for _, bErr := range bb.BroadcastBatch(ctx, txs) {
+				if bErr != nil && !IsAlreadyKnownBroadcastError(bErr) {
+					errs = append(errs, bErr)
+				}
+			}
+			return errors.Join(errs...)
 		}
 	}
 	e.txPipe = newTxPipeBatcher(txPipeConfig{
@@ -241,7 +248,9 @@ func (e *Engine) dispatchAsyncBroadcast(txid string, tx *transaction.Transaction
 	}
 	select {
 	case outgoingBroadcastSem <- struct{}{}:
+		e.bgWG.Add(1)
 		go func() {
+			defer e.bgWG.Done()
 			defer func() { <-outgoingBroadcastSem }()
 			bCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
@@ -256,9 +265,12 @@ func (e *Engine) dispatchAsyncBroadcast(txid string, tx *transaction.Transaction
 			}
 		}()
 	default:
-		// Pool saturated: submit synchronously rather than dropping broadcast.
+		// Pool saturated: submit synchronously (including unmined ancestors) rather than dropping broadcast.
 		bCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
+		for _, anc := range purse.Unmined(tx) {
+			_ = e.cfg.Broadcaster.Broadcast(bCtx, anc)
+		}
 		if err := e.cfg.Broadcaster.Broadcast(bCtx, tx); err != nil && !IsAlreadyKnownBroadcastError(err) {
 			if mErr := e.MarkSubmissionUnknown(bCtx, txid); mErr != nil {
 				e.logf("wallet: mark submission unknown %s: %v", txid, mErr)
@@ -273,7 +285,9 @@ func (e *Engine) relayIncomingAsync(tx *transaction.Transaction) {
 	}
 	select {
 	case incomingRelaySem <- struct{}{}:
+		e.bgWG.Add(1)
 		go func() {
+			defer e.bgWG.Done()
 			defer func() { <-incomingRelaySem }()
 			rCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()

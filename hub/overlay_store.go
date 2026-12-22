@@ -134,10 +134,25 @@ func (s *OverlayStore) TombstoneTx(ctx context.Context, txid chainhash.Hash, top
 	if s == nil || s.Store == nil {
 		return nil
 	}
-	for _, topic := range topics {
-		for vout := uint32(0); vout < 32; vout++ {
-			op := &transaction.Outpoint{Txid: txid, Index: vout}
-			_ = s.DeleteOutput(ctx, op, topic)
+	// Query actual indexed outpoints so outputs at vout >= 32 (and unmounted topics) are never orphaned.
+	if outs, err := s.Index.ByTxid(ctx, txid); err == nil && len(outs) > 0 {
+		for _, o := range outs {
+			if o == nil || o.Outpoint == nil {
+				continue
+			}
+			for _, t := range o.Topics {
+				_ = s.DeleteOutput(ctx, o.Outpoint, t)
+			}
+			for _, t := range topics {
+				_ = s.DeleteOutput(ctx, o.Outpoint, t)
+			}
+		}
+	} else {
+		for _, topic := range topics {
+			for vout := uint32(0); vout < 32; vout++ {
+				op := &transaction.Outpoint{Txid: txid, Index: vout}
+				_ = s.DeleteOutput(ctx, op, topic)
+			}
 		}
 	}
 	_ = s.Index.SetTxBlob(ctx, txid, false, 0)
@@ -300,7 +315,7 @@ type sqliteSyncRow struct {
 }
 
 func inspectLegacySQLiteOverlayExtras(absIdx string) ([]string, []sqliteSyncRow) {
-	rawDB, err := sql.Open("sqlite", absIdx+"?_pragma=query_only(1)")
+	rawDB, err := sql.Open("sqlite", "file:"+filepath.ToSlash(absIdx)+"?mode=ro&_pragma=query_only(1)")
 	if err != nil {
 		return nil, nil
 	}

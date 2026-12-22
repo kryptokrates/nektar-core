@@ -267,6 +267,11 @@ func (m *Mesh) Close() {
 	for _, s := range active {
 		s.close()
 	}
+	for _, s := range active {
+		if s.done != nil {
+			<-s.done
+		}
+	}
 	if m.quicLn != nil {
 		_ = m.quicLn.Close()
 	}

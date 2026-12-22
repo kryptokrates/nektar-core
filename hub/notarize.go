@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/lightwebinc/bcommon/guard"
@@ -63,45 +64,91 @@ type notarizeItemResult struct {
 }
 
 type hubSponsoredNotarizer struct {
-	mu          sync.Mutex
-	port        *chain.Port
-	batchWindow time.Duration
-	pending     []*pendingNotarizeItem
-	pendingByHx map[string]*pendingNotarizeItem
-	timer       *time.Timer
-	proofCache  *lru.Cache[string, NotarizeRootResponse]
-	callerLimit *lru.Cache[string, *rate.Limiter]
-	batchSeq    uint64
+	mu               sync.Mutex
+	wg               sync.WaitGroup
+	port             *chain.Port
+	batchWindow      time.Duration
+	reserveFloorSats uint64
+	closed           bool
+	pending          []*pendingNotarizeItem
+	pendingByHx      map[string]*pendingNotarizeItem
+	timer            *time.Timer
+	proofCache       *lru.Cache[string, NotarizeRootResponse]
+	callerLimit      *lru.Cache[string, *rate.Limiter]
+	batchSeq         uint64
+	lastAnchorTx     *transaction.Transaction
+	lastAnchorState  *contracts.AnchorState
+	lastAnchorTxID   string
+	lastAnchorBEEF   []byte
 }
 
-func newHubSponsoredNotarizer(port *chain.Port, batchWindow time.Duration) *hubSponsoredNotarizer {
+func newHubSponsoredNotarizer(port *chain.Port, batchWindow time.Duration, reserveFloorSats uint64) *hubSponsoredNotarizer {
 	if batchWindow <= 0 {
 		batchWindow = defaultNotarizeBatchWindow
 	}
 	pc, _ := lru.New[string, NotarizeRootResponse](maxNotarizeProofCache)
 	cl, _ := lru.New[string, *rate.Limiter](2048)
 	return &hubSponsoredNotarizer{
-		port:        port,
-		batchWindow: batchWindow,
-		pendingByHx: make(map[string]*pendingNotarizeItem),
-		proofCache:  pc,
-		callerLimit: cl,
+		port:             port,
+		batchWindow:      batchWindow,
+		reserveFloorSats: reserveFloorSats,
+		pendingByHx:      make(map[string]*pendingNotarizeItem),
+		proofCache:       pc,
+		callerLimit:      cl,
 	}
 }
 
 // SetSponsoredNotarizerPort enables Zero-Wallet Sponsored Notarization (`POST /v1/notarize/root`)
 // backed by port's BSV wallet and SpendGuard, coalescing 32-byte Space roots over batchWindow.
 func (n *Node) SetSponsoredNotarizerPort(port *chain.Port, batchWindow time.Duration) {
+	n.SetSponsoredNotarizerPortWithFloor(port, batchWindow, 0)
+}
+
+// SetSponsoredNotarizerPortWithFloor enables Zero-Wallet Sponsored Notarization while enforcing
+// an explicit sponsor treasury reserve floor (fail-closed) in satoshis.
+func (n *Node) SetSponsoredNotarizerPortWithFloor(port *chain.Port, batchWindow time.Duration, reserveFloorSats uint64) {
 	if n == nil {
 		return
 	}
 	n.mu.Lock()
+	old := n.notarizer
 	if port == nil {
 		n.notarizer = nil
 	} else {
-		n.notarizer = newHubSponsoredNotarizer(port, batchWindow)
+		n.notarizer = newHubSponsoredNotarizer(port, batchWindow, reserveFloorSats)
 	}
 	n.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+}
+
+func (s *hubSponsoredNotarizer) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	items := s.pending
+	s.pending = nil
+	clear(s.pendingByHx)
+	s.mu.Unlock()
+
+	for _, it := range items {
+		select {
+		case it.doneCh <- notarizeItemResult{err: errors.New("hub notarizer shutting down")}:
+		default:
+		}
+	}
+	s.wg.Wait()
 }
 
 func (s *hubSponsoredNotarizer) allowCaller(callerKey string) bool {
@@ -154,12 +201,16 @@ func (s *hubSponsoredNotarizer) checkSpendableFunds(ctx context.Context) error {
 	defer cancel()
 	spendable, err := s.port.BalanceChecked(bCtx)
 	if err != nil {
-		// Transient balance probe error: let batch flush attempt and report the concrete wallet error.
-		return nil
+		// Fail closed on balance probe failure so sponsored treasury reserve floors are never bypassed.
+		return fmt.Errorf("%w: balance check failed: %v", errNotarizerInsufficientFunds, err)
 	}
-	if spendable < minSponsoredNotarizeSpendableSats {
-		return fmt.Errorf("%w: need at least %d sats, spendable %d sats",
-			errNotarizerInsufficientFunds, minSponsoredNotarizeSpendableSats, spendable)
+	minRequired := uint64(minSponsoredNotarizeSpendableSats)
+	if s.reserveFloorSats > 0 {
+		minRequired = s.reserveFloorSats + uint64(minSponsoredNotarizeSpendableSats)
+	}
+	if spendable < minRequired {
+		return fmt.Errorf("%w: need at least %d sats (reserve floor %d), spendable %d sats",
+			errNotarizerInsufficientFunds, minRequired, s.reserveFloorSats, spendable)
 	}
 	return nil
 }
@@ -182,6 +233,10 @@ func (s *hubSponsoredNotarizer) enqueue(ctx context.Context, hubLeafBytes []byte
 	}
 
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return NotarizeRootResponse{}, errors.New("hub notarizer shutting down")
+	}
 	if s.proofCache != nil {
 		if cached, ok := s.proofCache.Get(hubLeafHex); ok {
 			s.mu.Unlock()
@@ -205,7 +260,11 @@ func (s *hubSponsoredNotarizer) enqueue(ctx context.Context, hubLeafBytes []byte
 				s.timer = nil
 			}
 		} else if s.timer == nil {
-			s.timer = time.AfterFunc(s.batchWindow, s.flushAsync)
+			s.wg.Add(1)
+			s.timer = time.AfterFunc(s.batchWindow, func() {
+				defer s.wg.Done()
+				s.flushAsync()
+			})
 		}
 	}
 	waitCh := item.doneCh
@@ -230,7 +289,7 @@ func (s *hubSponsoredNotarizer) enqueue(ctx context.Context, hubLeafBytes []byte
 
 func (s *hubSponsoredNotarizer) flushAsync() {
 	s.mu.Lock()
-	if len(s.pending) == 0 {
+	if s.closed || len(s.pending) == 0 {
 		s.timer = nil
 		s.mu.Unlock()
 		return
@@ -242,12 +301,14 @@ func (s *hubSponsoredNotarizer) flushAsync() {
 	s.batchSeq++
 	seq := s.batchSeq
 	port := s.port
+	prevTx := s.lastAnchorTx
+	prevSt := s.lastAnchorState
 	s.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 
-	resps, err := anchorHubNotarizeBatch(ctx, port, seq, items)
+	resps, nextTx, nextSt, nextTxID, nextBEEF, err := anchorHubNotarizeBatch(ctx, port, seq, items, prevTx, prevSt)
 	for i, it := range items {
 		var out notarizeItemResult
 		if err != nil {
@@ -261,6 +322,14 @@ func (s *hubSponsoredNotarizer) flushAsync() {
 			s.mu.Unlock()
 		}
 		it.doneCh <- out
+	}
+	if err == nil && nextTx != nil && nextSt != nil {
+		s.mu.Lock()
+		s.lastAnchorTx = nextTx
+		s.lastAnchorState = nextSt
+		s.lastAnchorTxID = nextTxID
+		s.lastAnchorBEEF = nextBEEF
+		s.mu.Unlock()
 	}
 }
 
@@ -291,9 +360,16 @@ func finalizeHubAnchorBEEF(ctx context.Context, port *chain.Port, txid string, b
 	return beef, hdrHex, hdrTime, nil
 }
 
-func anchorHubNotarizeBatch(ctx context.Context, port *chain.Port, seq uint64, items []*pendingNotarizeItem) ([]NotarizeRootResponse, error) {
+func anchorHubNotarizeBatch(
+	ctx context.Context,
+	port *chain.Port,
+	seq uint64,
+	items []*pendingNotarizeItem,
+	prevTx *transaction.Transaction,
+	prevSt *contracts.AnchorState,
+) ([]NotarizeRootResponse, *transaction.Transaction, *contracts.AnchorState, string, []byte, error) {
 	if port == nil {
-		return nil, errors.New("hub notarizer: chain port unavailable")
+		return nil, nil, nil, "", nil, errors.New("hub notarizer: chain port unavailable")
 	}
 	leaves := make([][]byte, len(items))
 	for i, it := range items {
@@ -301,7 +377,7 @@ func anchorHubNotarizeBatch(ctx context.Context, port *chain.Port, seq uint64, i
 	}
 	tree, err := core.BuildTree(leaves)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, "", nil, err
 	}
 	ownerPubBytes := port.Signer().IdentityKey().Compressed()
 	if signPub, sErr := port.SigningPubKey(ctx); sErr == nil && signPub != nil {
@@ -313,17 +389,28 @@ func anchorHubNotarizeBatch(ctx context.Context, port *chain.Port, seq uint64, i
 		ownerPKH = fpkh
 	}
 	shardID := core.ShardIDFromPubkey(ownerPubBytes)
-	rp := core.ChainRp(core.Zero32Bytes(), tree.Root, uint64(len(leaves)))
+	nVal := uint64(0)
+	prevRp := core.Zero32Bytes()
+	prevStateQ := core.Zero32Bytes()
 	mmr, _ := core.NewMMR(nil)
+	method := "genesis"
+	useAppend := prevTx != nil && prevSt != nil && prevSt.Shard == shardID && port.CanSignCovenantPKH(ctx, prevSt.OwnerPKH)
+	if useAppend {
+		nVal = prevSt.N + 1
+		prevRp = prevSt.Rp
+		prevStateQ = prevSt.StateHash
+		method = "append"
+	}
+	rp := core.ChainRp(prevRp, tree.Root, uint64(len(leaves)))
 	_, _ = mmr.Append(tree.Root)
 	mmrRoot := mmr.Root()
-	stateQ := core.ChainStateQ(core.Zero32Bytes(), tree.Root, core.Zero32Bytes(), mmrRoot)
+	stateQ := core.ChainStateQ(prevStateQ, tree.Root, core.Zero32Bytes(), mmrRoot)
 
 	st := contracts.AnchorState{
 		Shard:     shardID,
 		OwnerPub:  ownerPubHex,
 		OwnerPKH:  ownerPKH,
-		N:         0,
+		N:         nVal,
 		Size:      uint64(len(leaves)),
 		R:         tree.Root,
 		Rp:        rp,
@@ -334,31 +421,94 @@ func anchorHubNotarizeBatch(ctx context.Context, port *chain.Port, seq uint64, i
 	}
 	lockScript, err := contracts.EncodeAnchorLockingScript(st)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, "", nil, err
 	}
 	spec := &nwallet.OutputTagSpec{
 		Basket: nwallet.BasketAnchors,
 		Tags:   []string{"anchor", "hub:notarize", fmt.Sprintf("seq:%d", seq)},
 	}
-	meta := nwallet.ActionAnchorShard("__hub_notarize__", 0, len(leaves))
-	tx, beef, fee, spend, err := port.BuildFundedTxWithBasket(ctx, []*transaction.TransactionOutput{chain.AnchorOutput(lockScript)}, meta.Description, meta.Labels, spec)
-	if err != nil {
-		return nil, err
+	meta := nwallet.ActionAnchorShard("__hub_notarize__", int64(nVal), len(leaves))
+	var (
+		tx    *transaction.Transaction
+		beef  []byte
+		fee   uint64
+		spend uint64
+	)
+	if useAppend {
+		nextSt, nErr := contracts.NextAnchorState(*prevSt, tree.Root, uint64(len(leaves)), core.Zero32Bytes(), mmrRoot)
+		if nErr == nil {
+			if appendScript, eErr := contracts.EncodeAnchorLockingScript(nextSt); eErr == nil {
+				appendSpec := &nwallet.OutputTagSpec{
+					Basket: nwallet.BasketAnchors,
+					Tags:   []string{"anchor", "hub:notarize", fmt.Sprintf("seq:%d", seq)},
+				}
+				appendMeta := nwallet.ActionAnchorAppend("__hub_notarize__", int64(nextSt.N), len(leaves))
+				cRes, cErr := port.BuildCovenantSpendTx(ctx, chain.CovenantSpendRequest{
+					InputTx:               prevTx,
+					InputVout:             0,
+					Outputs:               []*transaction.TransactionOutput{chain.AnchorOutput(appendScript)},
+					UnlockingScriptLength: 5600,
+					FuelFromWallet:        true,
+					Description:           appendMeta.Description,
+					Labels:                appendMeta.Labels,
+					OutputSpec:            appendSpec,
+					BuildUnlock: func(spendTx *transaction.Transaction, changePKH []byte, changeSats uint64) (*script.Script, error) {
+						return contracts.BuildAnchorAppendUnlock(
+							ctx, spendTx, 0, prevTx.Outputs[0], tree.Root, uint64(len(leaves)),
+							core.Zero32Bytes(), mmrRoot,
+							changePKH, changeSats, port.SignCovenantSighash,
+						)
+					},
+				})
+				if cErr == nil && cRes != nil && cRes.Tx != nil {
+					tx, beef, fee, spend = cRes.Tx, cRes.BEEF, cRes.FeeSats, cRes.SpendSats
+					st = nextSt
+					rp = nextSt.Rp
+					stateQ = nextSt.StateHash
+					lockScript = appendScript
+				} else {
+					useAppend = false
+				}
+			} else {
+				useAppend = false
+			}
+		} else {
+			useAppend = false
+		}
+		if !useAppend {
+			// Fallback to fresh genesis if prior UTXO is no longer spendable.
+			st.N = 0
+			st.Rp = core.ChainRp(core.Zero32Bytes(), tree.Root, uint64(len(leaves)))
+			st.StateHash = core.ChainStateQ(core.Zero32Bytes(), tree.Root, core.Zero32Bytes(), mmrRoot)
+			rp = st.Rp
+			stateQ = st.StateHash
+			method = "genesis"
+			lockScript, err = contracts.EncodeAnchorLockingScript(st)
+			if err != nil {
+				return nil, nil, nil, "", nil, err
+			}
+		}
+	}
+	if !useAppend {
+		tx, beef, fee, spend, err = port.BuildFundedTxWithBasket(ctx, []*transaction.TransactionOutput{chain.AnchorOutput(lockScript)}, meta.Description, meta.Labels, spec)
+		if err != nil {
+			return nil, nil, nil, "", nil, err
+		}
 	}
 	txid, err := port.Broadcast(ctx, tx, fee, spend)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, "", nil, err
 	}
 	beef, hdrHex, hdrTime, err := finalizeHubAnchorBEEF(ctx, port, txid, beef, tx)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, "", nil, err
 	}
 	nowUnix := max(time.Now().Unix(), int64(1))
 	auth, err := contracts.SignBatchAuthorship(contracts.BatchAuthorshipSpec{
 		TxID:          txid,
-		Method:        "genesis",
+		Method:        method,
 		Shard:         shardID,
-		N:             0,
+		N:             st.N,
 		TimestampUnix: nowUnix,
 		RHex:          core.ToHex(tree.Root),
 		RpHex:         core.ToHex(rp),
@@ -367,13 +517,13 @@ func anchorHubNotarizeBatch(ctx context.Context, port *chain.Port, seq uint64, i
 		return port.SignDigest(ctx, d)
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, "", nil, err
 	}
 
 	link := contracts.AnchorLink{
 		TxID:           txid,
 		OutputIndex:    0,
-		N:              0,
+		N:              st.N,
 		Size:           uint64(len(leaves)),
 		R:              core.ToHex(tree.Root),
 		Rp:             core.ToHex(rp),
@@ -383,7 +533,12 @@ func anchorHubNotarizeBatch(ctx context.Context, port *chain.Port, seq uint64, i
 		HeaderTimeUnix: hdrTime,
 		AnchorBEEF:     beef,
 	}
-	return buildHubNotarizeResponses(items, leaves, shardID, link, auth)
+	resps, err := buildHubNotarizeResponses(items, leaves, shardID, link, auth)
+	if err != nil {
+		return nil, nil, nil, "", nil, err
+	}
+	stCopy := st
+	return resps, tx, &stCopy, txid, beef, nil
 }
 
 func buildHubNotarizeResponses(

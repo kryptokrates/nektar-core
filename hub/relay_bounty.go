@@ -261,8 +261,31 @@ func (m *hubRelayManager) saveLocked() {
 		return
 	}
 	if len(m.recordsByOP) > maxStoredRelayBounties {
+		cutoff := time.Now().Add(-7 * 24 * time.Hour).Unix()
+		removeFromEnv := func(rec *pendingRelayBountyRecord) {
+			if rec == nil || rec.EnvelopeCommitHex == "" {
+				return
+			}
+			if cBytes, dErr := hex.DecodeString(rec.EnvelopeCommitHex); dErr == nil && len(cBytes) == 32 {
+				var c32 [32]byte
+				copy(c32[:], cBytes)
+				ops := m.outpointsByEnv[c32]
+				filtered := ops[:0]
+				for _, op := range ops {
+					if op != rec.OutpointKey {
+						filtered = append(filtered, op)
+					}
+				}
+				if len(filtered) == 0 {
+					delete(m.outpointsByEnv, c32)
+				} else {
+					m.outpointsByEnv[c32] = filtered
+				}
+			}
+		}
 		for k, rec := range m.recordsByOP {
-			if rec.Claimed {
+			if rec.Claimed || (rec.AcceptedAt > 0 && rec.AcceptedAt < cutoff) {
+				removeFromEnv(rec)
 				delete(m.recordsByOP, k)
 			}
 			if len(m.recordsByOP) <= maxStoredRelayBounties*3/4 {

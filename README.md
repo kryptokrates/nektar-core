@@ -1,6 +1,6 @@
 # nektar-core
 
-**The shared internal Go library behind [`nektar`](https://github.com/kryptokrates/nektar) and [`nektar-memory`](https://github.com/kryptokrates/nektar-memory).**
+**The shared pure-Go substrate powering [`nektar`](https://github.com/kryptokrates/nektar) and [`nektar-memory`](https://github.com/kryptokrates/nektar-memory) — the shared Agent Brain, Immune System & BSV Brain-Pack Exchange.**
 
 ---
 
@@ -20,7 +20,7 @@ Instead of copying security-critical code between `nektar` and `nektar-memory`, 
 
 - **Local storage & Git-style history:** Pure-Go SQLite database + branches, diffs, and merges (no C compiler / zero CGO).
 - **On-device encryption:** Time- and tier-limited encryption keys so private notes stay locked on the user's machine.
-- **Single key vault:** All private signing keys live in one isolated package (`wallet`) with hard daily spend limits (`guard`).
+- **Isolated key custody:** Raw private-key construction is confined strictly to `wallet` and the low-level signing helpers allowlisted in `arch_test.go` (`core`, `wallet`, `bstack`, `contracts`, `module`), guarded by hard daily spend limits (`guard`).
 - **Free background timestamping & offline verification:** Automatically anchors 32-byte fingerprints with multi-hub failover and verifies `.zip` archives and `nektarr1.*` receipts 100% offline.
 - **Optional Hub server & encrypted backups:** Everything needed to run a private or public timestamp Hub.
 
@@ -32,9 +32,9 @@ Instead of copying security-critical code between `nektar` and `nektar-memory`, 
 - **Zero CGO** (pure Go 1.27 + `modernc.org/sqlite`)
 - **Zero `mangle-go`**, **zero `goldmark`**, **zero UI/LLM dependencies**
 - **Strict 4-layer DAG (enforced by `arch_test.go`):**
-  - **L0:** `buildinfo`, `core`, `eventbus`, `store` (`OpenWithMigrations`), `telemetry`
-  - **L1:** `artifactsig`, `autonomy`, `bstack`, `contracts`, `fabric`, `guard` (Principal/Authz/DenyList/PII+Secret Scrub), `lattice` (`CLKA v3` GGM KeyRings), `receipt` (CBOR `nektarr1.*` + quote grounding), `wallet` (sole raw private-key custody, BRC-100 SQLite)
-  - **L2:** `archive` (`.zip` Open Memory Archive + Composite Notarization SPV + `bfinger`), `backup` (`NKTBAK02`), `chain`, `memrepo` (Git-DAG, diff/3-way merge, capsules), `module`, `testkit`
+  - **L0:** `buildinfo`, `core`, `eventbus`, `ilangcore`, `store` (`OpenWithMigrations`), `telemetry`
+  - **L1:** `artifactsig`, `autonomy`, `bstack`, `contracts`, `fabric`, `guard` (Principal/Authz/DenyList/PII+Secret Scrub), `lattice` (`CLKA v3` GGM `KeyRing`s across `Public` / `Working Memory` / `Locked Vault` zones), `receipt` (CBOR `nektarr1.*` + quote grounding), `wallet` (primary BRC-100 SQLite custody; low-level key helpers bounded by `allowedPrivateKeyPkgs` in `arch_test.go`)
+  - **L2:** `archive` (`.zip` Open Memory Archive + Composite Notarization SPV + `bfinger`), `backup` (`NKTBAK02`), `chain`, `memrepo` (Git-DAG, diff/3-way merge, capsules), `module`, `p2pgasp`, `testkit`
   - **L3:** `memengine` (extensible via `Hooks`), `discovery`, `hub` (LightBSV overlay + 0-sat BRC-104 Sponsored Notarization)
 
 See [CHANGELOG.md](CHANGELOG.md) for release notes.

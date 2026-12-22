@@ -130,12 +130,12 @@ func TestWalletModeAutoStickyAndFallback(t *testing.T) {
 		t.Fatalf("legacy embedded dir resolution = (%q, %v, %v, %v), want (embedded, true, false, nil)", mode, sticky, skipPersist, err)
 	}
 
-	// 6. Transient cross-network BSV Desktop (:3321 on main while opening testnet) -> falls back to embedded WITHOUT poisoning wallet-mode.json!
+	// 6. Transient cross-network BSV Desktop (:3321 on main while opening testnet) -> fail closed without creating permanent wallet/identity.json!
 	desktopMain, _ := startMockDesktopWallet(t, "main")
 	freshTestDir := t.TempDir()
-	modeCross, stickyCross, skipCross, errCross := resolveWalletMode(ctx, freshTestDir, "testnet", "auto", desktopMain.URL)
-	if errCross != nil || modeCross != "embedded" || stickyCross || !skipCross {
-		t.Fatalf("cross-network desktop resolution = (%q, %v, %v, %v), want (embedded, false, true, nil)", modeCross, stickyCross, skipCross, errCross)
+	modeCross, _, _, errCross := resolveWalletMode(ctx, freshTestDir, "testnet", "auto", desktopMain.URL)
+	if errCross == nil || modeCross != "" {
+		t.Fatalf("cross-network desktop resolution = (%q, %v), want empty mode and fail-closed error", modeCross, errCross)
 	}
 }
 

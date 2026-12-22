@@ -68,11 +68,18 @@ func shortHexPreview(hexStr string) string {
 //     2. If legacy embedded wallet files already exist in <dir>/wallet/, stick to "embedded".
 //     3. On a fresh data dir, fast-probe BSV Desktop on wireURL (<= 250ms when offline); if running,
 //     unlocked, and on the matching network, choose "client" (zero local wallet); else "embedded".
+// ErrWalletModeCorrupt indicates an existing wallet-mode.json file could not be read or parsed (fail closed).
+var ErrWalletModeCorrupt = errors.New("chain: corrupt or unreadable wallet-mode.json")
+
 func resolveWalletMode(ctx context.Context, dir, netName, requestedMode, wireURL string) (mode string, stickyFromDisk bool, skipPersist bool, err error) {
 	req := strings.ToLower(strings.TrimSpace(requestedMode))
-	if m, ok := readWalletModeMarker(dir); ok {
-		if m.Network != "" && netName != "memory" && !core.NetworksCompatible(m.Network, netName) {
-			return "", false, false, fmt.Errorf("%w: wallet-mode.json in %q is bound to %q, refused open as %q", core.ErrCrossNetworkDataDir, dir, m.Network, netName)
+	marker, hasMarker, mErr := readWalletModeMarkerStrict(dir)
+	if mErr != nil {
+		return "", false, false, mErr
+	}
+	if hasMarker {
+		if marker.Network != "" && netName != "memory" && !core.NetworksCompatible(marker.Network, netName) {
+			return "", false, false, fmt.Errorf("%w: wallet-mode.json in %q is bound to %q, refused open as %q", core.ErrCrossNetworkDataDir, dir, marker.Network, netName)
 		}
 	}
 	if netName == "memory" || netName == "regtest" {
@@ -85,8 +92,8 @@ func resolveWalletMode(ctx context.Context, dir, netName, requestedMode, wireURL
 	case "":
 		// Honor an explicit persisted sticky mode (e.g. after `nektar up --wallet client`) so
 		// restarts never silently flip custody back to embedded; default fresh dirs to embedded.
-		if m, ok := readWalletModeMarker(dir); ok && (m.Mode == "client" || m.Mode == "embedded") {
-			return m.Mode, true, false, nil
+		if hasMarker && (marker.Mode == "client" || marker.Mode == "embedded") {
+			return marker.Mode, true, false, nil
 		}
 		return "embedded", false, false, nil
 	case "embedded":
@@ -95,9 +102,9 @@ func resolveWalletMode(ctx context.Context, dir, netName, requestedMode, wireURL
 		return "client", false, false, nil
 	case "auto":
 		// 1. Honor sticky marker from previous initialization.
-		if m, ok := readWalletModeMarker(dir); ok {
-			if m.Mode == "client" || m.Mode == "embedded" {
-				return m.Mode, true, false, nil
+		if hasMarker {
+			if marker.Mode == "client" || marker.Mode == "embedded" {
+				return marker.Mode, true, false, nil
 			}
 		}
 		// 2. Preserve legacy embedded data directories (never switch an existing local wallet).
@@ -114,9 +121,9 @@ func resolveWalletMode(ctx context.Context, dir, netName, requestedMode, wireURL
 			return "client", false, false, nil
 		}
 		if probe.Available && probe.Network != "" && probe.Network != wantNet {
-			// BSV Desktop is running on the other network: fall back cleanly for this session WITHOUT
-			// writing a permanent sticky wallet-mode.json so switching BSV Desktop works next boot!
-			return "embedded", false, true, nil
+			// Fail closed on fresh auto-init when BSV Desktop is active on the opposite network so
+			// we never create a permanent embedded wallet/identity.json that locks out Desktop on boot #2.
+			return "", false, false, fmt.Errorf("chain: BSV Desktop is running on %q but requested network is %q; switch BSV Desktop or pass --wallet embedded explicitly", probe.Network, wantNet)
 		}
 		return "embedded", false, false, nil
 	default:
@@ -125,22 +132,34 @@ func resolveWalletMode(ctx context.Context, dir, netName, requestedMode, wireURL
 }
 
 func readWalletModeMarker(dir string) (walletModeMarker, bool) {
-	if strings.TrimSpace(dir) == "" {
-		return walletModeMarker{}, false
-	}
-	raw, err := os.ReadFile(filepath.Join(dir, walletModeMarkerFile))
+	m, ok, err := readWalletModeMarkerStrict(dir)
 	if err != nil {
 		return walletModeMarker{}, false
 	}
+	return m, ok
+}
+
+func readWalletModeMarkerStrict(dir string) (walletModeMarker, bool, error) {
+	if strings.TrimSpace(dir) == "" {
+		return walletModeMarker{}, false, nil
+	}
+	path := filepath.Join(dir, walletModeMarkerFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return walletModeMarker{}, false, nil
+		}
+		return walletModeMarker{}, false, fmt.Errorf("%w: read %s: %v", ErrWalletModeCorrupt, path, err)
+	}
 	var m walletModeMarker
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return walletModeMarker{}, false
+		return walletModeMarker{}, false, fmt.Errorf("%w: parse %s: %v", ErrWalletModeCorrupt, path, err)
 	}
 	m.Mode = strings.ToLower(strings.TrimSpace(m.Mode))
 	if m.Mode == "" {
-		return walletModeMarker{}, false
+		return walletModeMarker{}, false, fmt.Errorf("%w: empty mode in %s", ErrWalletModeCorrupt, path)
 	}
-	return m, true
+	return m, true, nil
 }
 
 func persistWalletModeMarker(dir, mode, wireURL, netName, identityPub, handle string) {
@@ -170,13 +189,28 @@ func persistWalletModeMarker(dir, mode, wireURL, netName, identityPub, handle st
 		return
 	}
 	raw = append(raw, '\n')
-	_ = os.MkdirAll(dir, 0o700)
-	target := filepath.Join(dir, walletModeMarkerFile)
-	tmp := target + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return
 	}
-	_ = os.Rename(tmp, target)
+	target := filepath.Join(dir, walletModeMarkerFile)
+	tmp := target + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return
+	}
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return
+	}
+	_ = f.Sync()
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return
+	}
+	if err := os.Rename(tmp, target); err != nil {
+		_ = os.Remove(tmp)
+	}
 }
 
 func hasLegacyEmbeddedWallet(dir string) bool {

@@ -16,6 +16,7 @@ import (
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
 	nwallet "github.com/kryptokrates/nektar-core/wallet"
+	"github.com/lightwebinc/bcommon/guard"
 )
 
 // FundPubKey returns the compressed public key for Nektar's canonical BRC-43 funding key
@@ -357,7 +358,7 @@ func (p *Port) FindSpendingTx(ctx context.Context, txid string, vout uint32) (*t
 	if len(raw) == 0 {
 		return nil, -1, false, fmt.Errorf("chain: empty raw tx returned for spender %s", spenderTxID)
 	}
-	spendTx, err := transaction.NewTransactionFromBytes(raw)
+	spendTx, err := guard.ParseTransaction(raw, guard.DefaultBound)
 	if err != nil {
 		return nil, -1, false, fmt.Errorf("chain: parse spender tx %s: %w", spenderTxID, err)
 	}

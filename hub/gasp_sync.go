@@ -3,7 +3,6 @@ package hub
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,7 +25,6 @@ import (
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/transaction"
-	"github.com/lightwebinc/bcommon/guard"
 	bmodule "github.com/lightwebinc/bcommon/module"
 
 	policy "github.com/kryptokrates/nektar-core/guard"
@@ -144,6 +142,7 @@ func (n *Node) SyncFromPeer(ctx context.Context, peerOrigin string) (SyncResult,
 
 	topics := n.Topics()
 	var firstErr error
+	hasMore := false
 	for _, topic := range topics {
 		if isReplayOnlyTopic(topic) {
 			continue
@@ -151,7 +150,11 @@ func (n *Node) SyncFromPeer(ctx context.Context, peerOrigin string) (SyncResult,
 		if ctx.Err() != nil {
 			return res, ctx.Err()
 		}
-		if err := n.pullTopicGASP(ctx, peer, topic, &res); err != nil {
+		more, err := n.pullTopicGASP(ctx, peer, topic, &res)
+		if more {
+			hasMore = true
+		}
+		if err != nil {
 			if isTopicNotCarriedErr(err) {
 				continue
 			}
@@ -168,6 +171,9 @@ func (n *Node) SyncFromPeer(ctx context.Context, peerOrigin string) (SyncResult,
 	if firstErr != nil {
 		n.gaspSyncErrors.Add(1)
 		n.Telemetry().IncGASPPeerError(peer)
+	} else if hasMore {
+		// More backlog pages remain: re-signal catch-up loop and do not clear lag metric yet.
+		n.TriggerGASPCatchup()
 	} else {
 		n.lastGASPSyncUnix.Store(time.Now().Unix())
 		n.Telemetry().SetGASPSyncLag(0)
@@ -191,7 +197,7 @@ func (n *Node) SyncTopicFromPeerSince(ctx context.Context, peerOrigin, topic str
 			_ = n.oeStore.UpdateLastInteraction(ctx, peer, topic, minSince)
 		}
 	}
-	err := n.pullTopicGASP(ctx, peer, topic, &res)
+	_, err := n.pullTopicGASP(ctx, peer, topic, &res)
 	if err == nil {
 		n.lastGASPSyncUnix.Store(time.Now().Unix())
 	}
@@ -301,85 +307,91 @@ func isPermanentRemoteGASPFetchErr(err error) bool {
 		strings.Contains(low, "unknown outpoint")
 }
 
-func (n *Node) pullTopicGASP(ctx context.Context, peer, topic string, res *SyncResult) error {
-	since, err := n.oeStore.GetLastInteraction(ctx, peer, topic)
-	if err != nil {
-		since = 0
-	}
+func (n *Node) pullTopicGASP(ctx context.Context, peer, topic string, res *SyncResult) (bool, error) {
+	const maxPagesPerRound = 8
 	remote := engine.NewOverlayGASPRemote(peer, topic, n.httpClient, n.gaspConcurrency)
-	initResp, err := remote.GetInitialResponse(ctx, &gasp.InitialRequest{
-		Version: 1,
-		Since:   since,
-		Limit:   engine.DefaultGASPSyncLimit,
-	})
-	if err != nil {
-		return fmt.Errorf("GASP list %s (%s): %w", peer, topic, err)
-	}
-	if initResp == nil || len(initResp.UTXOList) == 0 {
-		return nil
-	}
-
-	nextCursor := since
-	if topic == "tm_finger" {
-		nextCursor, err = n.pullFingerGASPBatch(ctx, remote, topic, initResp.UTXOList, since, res)
-		if nextCursor > since {
-			_ = n.oeStore.UpdateLastInteraction(ctx, peer, topic, nextCursor)
+	for page := 0; page < maxPagesPerRound; page++ {
+		since, err := n.oeStore.GetLastInteraction(ctx, peer, topic)
+		if err != nil {
+			since = 0
 		}
-		return err
-	}
-
-	seenTx := make(map[chainhash.Hash]bool, len(initResp.UTXOList))
-	for _, item := range initResp.UTXOList {
-		if item == nil {
-			continue
+		initResp, err := remote.GetInitialResponse(ctx, &gasp.InitialRequest{
+			Version: 1,
+			Since:   since,
+			Limit:   engine.DefaultGASPSyncLimit,
+		})
+		if err != nil {
+			return false, fmt.Errorf("GASP list %s (%s): %w", peer, topic, err)
 		}
-		scoreNext := nextAfterScore(item.Score)
-		if seenTx[item.Txid] {
-			nextCursor = max(nextCursor, scoreNext)
-			continue
-		}
-		seenTx[item.Txid] = true
-
-		if n.shouldSkipGASPItem(ctx, topic, item.Txid) {
-			res.Skipped++
-			nextCursor = max(nextCursor, scoreNext)
-			continue
+		if initResp == nil || len(initResp.UTXOList) == 0 {
+			return false, nil
 		}
 
-		op := &transaction.Outpoint{Txid: item.Txid, Index: item.OutputIndex}
-		rawBEEF, _, fErr := n.assembleGASPObjectBEEF(ctx, remote, op)
-		if fErr != nil {
-			if isPermanentRemoteGASPFetchErr(fErr) {
-				if n.gaspSkipped != nil {
-					n.gaspSkipped.Mark(topic, item.Txid)
+		nextCursor := since
+		if topic == "tm_finger" {
+			nextCursor, err = n.pullFingerGASPBatch(ctx, remote, topic, initResp.UTXOList, since, res)
+			if nextCursor > since {
+				_ = n.oeStore.UpdateLastInteraction(ctx, peer, topic, nextCursor)
+			}
+			if err != nil {
+				return false, err
+			}
+		} else {
+			seenTx := make(map[chainhash.Hash]bool, len(initResp.UTXOList))
+			for _, item := range initResp.UTXOList {
+				if item == nil {
+					continue
 				}
-				n.poisonSkipped.Add(1)
-				res.Skipped++
+				scoreNext := nextAfterScore(item.Score)
+				if seenTx[item.Txid] {
+					nextCursor = max(nextCursor, scoreNext)
+					continue
+				}
+				seenTx[item.Txid] = true
+
+				if n.shouldSkipGASPItem(ctx, topic, item.Txid) {
+					res.Skipped++
+					nextCursor = max(nextCursor, scoreNext)
+					continue
+				}
+
+				op := &transaction.Outpoint{Txid: item.Txid, Index: item.OutputIndex}
+				rawBEEF, _, fErr := n.assembleGASPObjectBEEF(ctx, remote, op)
+				if fErr != nil {
+					if isPermanentRemoteGASPFetchErr(fErr) {
+						if n.gaspSkipped != nil {
+							n.gaspSkipped.Mark(topic, item.Txid)
+						}
+						n.poisonSkipped.Add(1)
+						res.Skipped++
+						nextCursor = max(nextCursor, scoreNext)
+						continue
+					}
+					if nextCursor > since {
+						_ = n.oeStore.UpdateLastInteraction(ctx, peer, topic, nextCursor)
+					}
+					return false, fmt.Errorf("GASP fetch %s %s: %w", topic, op.String(), fErr)
+				}
+				res.Fetched++
+
+				gaspCtx := withPushExcludePeer(ctx, peer, max(0, n.maxPushHops-1))
+				if sErr := n.submitGASPItem(gaspCtx, topic, item.Txid, rawBEEF, res); sErr != nil {
+					if nextCursor > since {
+						_ = n.oeStore.UpdateLastInteraction(ctx, peer, topic, nextCursor)
+					}
+					return false, sErr
+				}
 				nextCursor = max(nextCursor, scoreNext)
-				continue
 			}
 			if nextCursor > since {
 				_ = n.oeStore.UpdateLastInteraction(ctx, peer, topic, nextCursor)
 			}
-			return fmt.Errorf("GASP fetch %s %s: %w", topic, op.String(), fErr)
 		}
-		res.Fetched++
-
-		gaspCtx := withPushExcludePeer(ctx, peer, max(0, n.maxPushHops-1))
-		if sErr := n.submitGASPItem(gaspCtx, topic, item.Txid, rawBEEF, res); sErr != nil {
-			// Transient error: hold cursor before this object so next round retries it (docs/catch-up.md §5).
-			if nextCursor > since {
-				_ = n.oeStore.UpdateLastInteraction(ctx, peer, topic, nextCursor)
-			}
-			return sErr
+		if len(initResp.UTXOList) < engine.DefaultGASPSyncLimit || nextCursor <= since {
+			return false, nil
 		}
-		nextCursor = max(nextCursor, scoreNext)
 	}
-
-	if nextCursor > since {
-		_ = n.oeStore.UpdateLastInteraction(ctx, peer, topic, nextCursor)
-	}
-	return nil
+	return true, nil
 }
 
 func (n *Node) shouldSkipGASPItem(ctx context.Context, topic string, txid chainhash.Hash) bool {
@@ -474,117 +486,23 @@ func (n *Node) pullFingerGASPBatch(
 	}
 
 	admittedBefore := res.Admitted
+	batchCursor := nextCursor
+	// Do not advance nextCursor past reordered entries until the entire batch succeeds;
+	// otherwise a lower-score entry failing after a higher-score entry skips it permanently.
 	for _, entry := range orderGASPFingerBatch(pending) {
 		if sErr := n.submitGASPItem(ctx, topic, entry.txid, entry.rawBEEF, res); sErr != nil {
-			return nextCursor, sErr
+			if res.Admitted > admittedBefore && n.fingerLS != nil {
+				n.fingerLS.RebuildChains()
+			}
+			return since, sErr
 		}
-		nextCursor = max(nextCursor, nextAfterScore(entry.score))
+		batchCursor = max(batchCursor, nextAfterScore(entry.score))
 	}
+	nextCursor = batchCursor
 	if res.Admitted > admittedBefore && n.fingerLS != nil {
 		n.fingerLS.RebuildChains()
 	}
 	return nextCursor, nil
-}
-
-func (n *Node) assembleGASPObjectBEEF(ctx context.Context, remote *engine.OverlayGASPRemote, rootOp *transaction.Outpoint) ([]byte, *transaction.Transaction, error) {
-	tx, err := n.fetchGASPTransactionGraph(ctx, remote, rootOp, rootOp, 0, map[chainhash.Hash]*transaction.Transaction{})
-	if err != nil {
-		return nil, nil, err
-	}
-	raw, err := tx.AtomicBEEF(false)
-	if err != nil {
-		return nil, nil, err
-	}
-	if _, _, _, gErr := guard.ParseBEEF(raw, guard.DefaultBound); gErr != nil {
-		return nil, nil, fmt.Errorf("assembled GASP AtomicBEEF failed guard: %w", gErr)
-	}
-	return raw, tx, nil
-}
-
-func (n *Node) fetchGASPTransactionGraph(
-	ctx context.Context,
-	remote *engine.OverlayGASPRemote,
-	graphID *transaction.Outpoint,
-	targetOp *transaction.Outpoint,
-	depth int,
-	memo map[chainhash.Hash]*transaction.Transaction,
-) (*transaction.Transaction, error) {
-	if depth > 64 || len(memo) > 1000 {
-		return nil, errors.New("GASP ancestry exceeds safety bound")
-	}
-	if cached, ok := memo[targetOp.Txid]; ok {
-		return cached, nil
-	}
-	// Reuse locally held BEEF blob if we already store this ancestor under any topic!
-	if n.oeStore != nil {
-		if rawBlob, bErr := n.oeStore.Blobs.Get(ctx, targetOp.Txid); bErr == nil && len(rawBlob) > 0 {
-			if _, tx, _, tErr := guard.ParseBEEF(rawBlob, guard.DefaultBound); tErr == nil && tx != nil {
-				memo[targetOp.Txid] = tx
-				return tx, nil
-			}
-		}
-	}
-
-	node, err := remote.RequestNode(ctx, graphID, targetOp, true)
-	if err != nil || node == nil || len(node.RawTx) == 0 {
-		return nil, fmt.Errorf("request foreign GASP node %s: %w", targetOp.String(), err)
-	}
-	if len(node.RawTx) > maxSubmitBodyBytes || len(node.Proof) > 1<<20 {
-		return nil, fmt.Errorf("foreign GASP node %s exceeds byte bound", targetOp.String())
-	}
-	tx, err := parseGuardedForeignGASPNode(node.RawTx, node.Proof)
-	if err != nil {
-		return nil, fmt.Errorf("parse foreign GASP node %s: %w", targetOp.String(), err)
-	}
-	if !tx.TxID().Equal(targetOp.Txid) {
-		return nil, fmt.Errorf("peer returned mismatched txid %s for %s", tx.TxID().String(), targetOp.Txid.String())
-	}
-	memo[targetOp.Txid] = tx
-	if tx.MerklePath != nil {
-		return tx, nil
-	}
-	for _, in := range tx.Inputs {
-		if in == nil || in.SourceTXID == nil {
-			continue
-		}
-		parentOp := &transaction.Outpoint{Txid: *in.SourceTXID, Index: in.SourceTxOutIndex}
-		parentTx, fErr := n.fetchGASPTransactionGraph(ctx, remote, graphID, parentOp, depth+1, memo)
-		if fErr != nil {
-			return nil, fErr
-		}
-		in.SourceTransaction = parentTx
-	}
-	return tx, nil
-}
-
-// parseGuardedForeignGASPNode frames an untrusted GASP node's (rawTx, binaryBUMP) as a V1 BEEF
-// (`0100beef`) and validates it through `bcommon/guard.ParseBEEF` before go-sdk allocates structs.
-func parseGuardedForeignGASPNode(rawTx, rawProof []byte) (*transaction.Transaction, error) {
-	if len(rawProof) == 0 {
-		tx, err := transaction.NewTransactionFromBytes(rawTx)
-		if err != nil || tx == nil {
-			return nil, fmt.Errorf("guarded unmined GASP tx parse failed: %w", err)
-		}
-		if len(tx.Inputs) > 4096 || len(tx.Outputs) > 4096 {
-			return nil, errors.New("foreign GASP tx exceeds input/output count cap")
-		}
-		return tx, nil
-	}
-	buf := make([]byte, 0, 8+len(rawProof)+len(rawTx))
-	buf = binary.LittleEndian.AppendUint32(buf, transaction.BEEF_V1)
-	buf = append(buf, 0x01) // nBUMPs = 1
-	buf = append(buf, rawProof...)
-	buf = append(buf, 0x01) // nTransactions = 1
-	buf = append(buf, rawTx...)
-	buf = append(buf, 0x01, 0x00) // hasBump = true, bumpIndex = 0
-	beef, tx, txid, err := guard.ParseBEEF(buf, guard.DefaultBound)
-	if err != nil || tx == nil || txid == nil {
-		return nil, fmt.Errorf("guarded BEEF parse failed: %w", err)
-	}
-	if linked := beef.FindAtomicTransactionByHash(txid); linked != nil {
-		return linked, nil
-	}
-	return tx, nil
 }
 
 // replayChainModulesFromPeer executes LightBSV Ruling R-o ordered bcommon/module.Replayer catch-up

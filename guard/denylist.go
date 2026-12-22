@@ -208,7 +208,12 @@ func (d *DenyList) maybeReload() {
 		d.mu.Unlock()
 		return
 	}
-	_ = d.ReloadForce()
+	if err := d.ReloadForce(); err != nil {
+		// Advance lastCheck on parse/scanner failure so malformed files do not trigger a Stat+Read storm on every request.
+		d.mu.Lock()
+		d.lastCheck = now
+		d.mu.Unlock()
+	}
 }
 
 // ReloadForce immediately re-parses the backing deny file from disk.
@@ -239,6 +244,7 @@ func (d *DenyList) ReloadForce() error {
 	exact := make(map[string]string)
 	blind := make(map[string]string)
 	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 1<<20)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" || strings.HasPrefix(line, "#") {

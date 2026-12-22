@@ -192,13 +192,13 @@ func openPureGoSQLite(ctx context.Context, dbPath string, inMemory bool) (*sql.D
 	var dsn string
 	isMem := inMemory || dbPath == "" || dbPath == ":memory:"
 	if isMem {
-		dsn = ":memory:?_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)"
+		dsn = ":memory:?_txlock=immediate&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)"
 	} else {
 		if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 			return nil, nil, fmt.Errorf("wallet: mkdir db dir: %w", err)
 		}
 		dsn = fmt.Sprintf(
-			"file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)&_pragma=cache_size(%d)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(%d)&_pragma=wal_autocheckpoint(4000)&_pragma=journal_size_limit(67108864)",
+			"file:%s?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)&_pragma=cache_size(%d)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(%d)&_pragma=wal_autocheckpoint(4000)&_pragma=journal_size_limit(67108864)",
 			filepath.ToSlash(dbPath),
 			writerCacheKB,
 			mmapBytes,

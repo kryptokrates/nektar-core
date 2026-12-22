@@ -52,6 +52,11 @@ func nextAfterScore(score float64) float64 {
 	if score < 0 {
 		return 0
 	}
+	// On UnixMicro integer scores (~1.79e15), IEEE-754 float64 ULP is 0.25, which truncates
+	// back to the same integer under int64(since) on Windows SQLite overlay stores.
+	if score >= 1e12 && math.Trunc(score) == score {
+		return score + 1
+	}
 	return math.Nextafter(score, math.Inf(1))
 }
 

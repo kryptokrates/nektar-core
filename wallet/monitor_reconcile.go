@@ -246,15 +246,18 @@ func isDefinitiveBroadcastRejection(err error) bool {
 }
 
 func (m *Monitor) rebroadcastOrAbortSubmissionUnknown(ctx context.Context, c unfailCandidate) bool {
-	if m.engine == nil || m.engine.cfg.Broadcast == nil {
+	if m.engine == nil || (m.engine.cfg.Broadcast == nil && m.engine.cfg.Broadcaster == nil) {
 		return false
 	}
 	txObj, err := m.engine.LoadParsedTx(ctx, c.txid)
 	if err != nil || txObj == nil {
 		return false
 	}
-	bErr := m.engine.cfg.Broadcast(ctx, txObj)
-	if bErr == nil {
+	// Use withIncomingInternalize so rebroadcasting an already-debited submission_unknown tx
+	// routes through the single broadcastGuarded chokepoint (hydrating ancestors + Broadcaster fallback)
+	// without double-debiting SpendGuard.
+	_, _, bErr := m.engine.broadcastGuarded(WithIncomingInternalize(ctx), txObj, 0, 0)
+	if bErr == nil || IsAlreadyKnownBroadcastError(bErr) {
 		if pErr := m.engine.promoteTxStatusAtomic(ctx, promoteTxRequest{
 			dbTxRowID: c.id,
 			txid:      c.txid,
@@ -273,28 +276,14 @@ func (m *Monitor) rebroadcastOrAbortSubmissionUnknown(ctx context.Context, c unf
 			return false
 		}
 	}
-	var conflicted []conflictInput
+	var conflicted []conflictOutpoint
 	if m.engine.cfg.Chain != nil && m.engine.svc != nil && m.engine.cfg.Tracker != nil {
-		conflicted = m.findMinedConflictingInputs(ctx, c.txid, txObj.Inputs)
+		conflicted = m.findConflictingInputs(ctx, c.txid, txObj.Inputs, true)
 	}
-	_ = m.engine.AbortNoSendByTxID(ctx, c.txid)
-	if len(conflicted) > 0 {
-		m.engine.utxoMu.Lock()
-		for _, ci := range conflicted {
-			_, _ = m.engine.sqlDB.ExecContext(ctx,
-				`UPDATE wallet_outputs SET spendable = 0 WHERE txid = ? AND vout = ?`,
-				ci.txid, ci.vout,
-			)
-		}
-		m.engine.invalidatePoolLocked()
-		m.engine.utxoMu.Unlock()
+	if err := m.engine.abortWithConflicts(ctx, c.txid, 0, conflicted); err != nil {
+		return false
 	}
 	return true
-}
-
-type conflictInput struct {
-	txid string
-	vout uint32
 }
 
 func (m *Monitor) failConflictingSubmissionUnknown(ctx context.Context, dbTxID int64, txid string) bool {
@@ -305,42 +294,31 @@ func (m *Monitor) failConflictingSubmissionUnknown(ctx context.Context, dbTxID i
 	if err != nil || txObj == nil || len(txObj.Inputs) == 0 {
 		return false
 	}
-	conflicted := m.findMinedConflictingInputs(ctx, txid, txObj.Inputs)
+	conflicted := m.findConflictingInputs(ctx, txid, txObj.Inputs, false)
 	if len(conflicted) == 0 {
 		return false
 	}
-	_ = m.engine.AbortNoSendByTxID(ctx, txid)
-	m.engine.utxoMu.Lock()
-	_, _ = m.engine.sqlDB.ExecContext(ctx,
-		`UPDATE wallet_txs SET status = 'failed', updated_at = ? WHERE id = ? AND status != 'completed'`,
-		time.Now().Unix(), dbTxID,
-	)
-	for _, ci := range conflicted {
-		_, _ = m.engine.sqlDB.ExecContext(ctx,
-			`UPDATE wallet_outputs SET spendable = 0 WHERE txid = ? AND vout = ?`,
-			ci.txid, ci.vout,
-		)
+	if err := m.engine.abortWithConflicts(ctx, txid, dbTxID, conflicted); err != nil {
+		return false
 	}
-	m.engine.invalidatePoolLocked()
-	m.engine.utxoMu.Unlock()
 	return true
 }
 
-func (m *Monitor) findMinedConflictingInputs(ctx context.Context, txid string, inputs []*transaction.TransactionInput) []conflictInput {
-	var conflicted []conflictInput
+func (m *Monitor) findConflictingInputs(ctx context.Context, txid string, inputs []*transaction.TransactionInput, includeUnminedVerified bool) []conflictOutpoint {
+	var conflicted []conflictOutpoint
 	for _, in := range inputs {
 		if in == nil || in.SourceTXID == nil {
 			continue
 		}
 		srcID := in.SourceTXID.String()
-		if m.isInputSpentByCompetingMinedTx(ctx, txid, srcID, in.SourceTxOutIndex) {
-			conflicted = append(conflicted, conflictInput{txid: srcID, vout: in.SourceTxOutIndex})
+		if m.isInputSpentByCompetingTx(ctx, txid, srcID, in.SourceTxOutIndex, includeUnminedVerified) {
+			conflicted = append(conflicted, conflictOutpoint{txid: srcID, vout: in.SourceTxOutIndex})
 		}
 	}
 	return conflicted
 }
 
-func (m *Monitor) isInputSpentByCompetingMinedTx(ctx context.Context, txid, srcID string, vout uint32) bool {
+func (m *Monitor) isInputSpentByCompetingTx(ctx context.Context, txid, srcID string, vout uint32, includeUnminedVerified bool) bool {
 	spenderID, sErr := m.engine.cfg.Chain.Spender(ctx, srcID, vout)
 	if sErr != nil || spenderID == "" || strings.EqualFold(spenderID, txid) {
 		return false
@@ -356,8 +334,32 @@ func (m *Monitor) isInputSpentByCompetingMinedTx(ctx context.Context, txid, srcI
 	if !txSpendsOutpoint(spendTx, srcID, vout) {
 		return false
 	}
-	mp, _, ok, pErr := m.engine.svc.lookupProof(ctx, spenderID)
-	return pErr == nil && ok && mp != nil
+	if mp, _, ok, pErr := m.engine.svc.lookupProof(ctx, spenderID); pErr == nil && ok && mp != nil {
+		return true
+	}
+	if !includeUnminedVerified {
+		return false
+	}
+	var sats uint64
+	var lockBytes []byte
+	if m.engine.sqlDB != nil {
+		_ = m.engine.sqlDB.QueryRowContext(ctx, `SELECT satoshis, lock_script FROM wallet_outputs WHERE txid = ? AND vout = ? LIMIT 1`, srcID, vout).Scan(&sats, &lockBytes)
+	}
+	if len(lockBytes) == 0 {
+		return false
+	}
+	vin := -1
+	for i, sin := range spendTx.Inputs {
+		if sin != nil && sin.SourceTXID != nil && strings.EqualFold(sin.SourceTXID.String(), srcID) && sin.SourceTxOutIndex == vout {
+			vin = i
+			break
+		}
+	}
+	if vin < 0 {
+		return false
+	}
+	ls := &transaction.TransactionOutput{Satoshis: sats, LockingScript: (*scriptAlias)(&lockBytes)}
+	return chronicleVerifyInput(spendTx, vin, ls) == nil
 }
 
 func txSpendsOutpoint(tx *transaction.Transaction, srcID string, vout uint32) bool {

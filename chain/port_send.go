@@ -83,16 +83,16 @@ func (p *Port) Send(ctx context.Context, args nwallet.SendArgs) (*nwallet.SendRe
 		txOutputs = append(txOutputs, args.ExtraOutputs...)
 		res, sErr := p.clientCreateActionWithLabels(ctx, txOutputs, args.Description, append([]string{"brc29"}, args.Labels...), args.OverrideGuard)
 		if sErr != nil {
-			if journalPath != "" && !nwallet.IsUncertainBroadcastError(sErr) {
+			// Retain the pending BRC-29 nonce journal whenever CreateAction may already have broadcast
+			// (uncertain network error OR malformed post-broadcast AtomicBEEF error).
+			if journalPath != "" && !nwallet.IsUncertainBroadcastError(sErr) && !strings.Contains(sErr.Error(), "malformed AtomicBEEF for broadcast tx") {
 				_ = os.Remove(journalPath)
 			}
 			return nil, sErr
 		}
-		if journalPath != "" {
-			_ = os.Remove(journalPath)
-		}
 		if res.Tx == nil {
-			return nil, fmt.Errorf("chain: client wallet returned unparseable BRC-29 BEEF for broadcast tx %s (outputIndex unknown)", res.TxID)
+			// Keep journalPath on disk so operators/reconcilers retain the random BRC-29 derivation nonces!
+			return nil, fmt.Errorf("chain: client wallet returned unparseable BRC-29 BEEF for broadcast tx %s (outputIndex unknown; nonce journal kept at %s)", res.TxID, journalPath)
 		}
 		matched := false
 		for idx, o := range res.Tx.Outputs {
@@ -103,7 +103,11 @@ func (p *Port) Send(ctx context.Context, args nwallet.SendArgs) (*nwallet.SendRe
 			}
 		}
 		if !matched {
-			return nil, fmt.Errorf("chain: client wallet broadcast tx %s did not contain expected BRC-29 output script", res.TxID)
+			// Keep journalPath on disk so the broadcast output's derivation nonces are never burned.
+			return nil, fmt.Errorf("chain: client wallet broadcast tx %s did not contain expected BRC-29 output script (nonce journal kept at %s)", res.TxID, journalPath)
+		}
+		if journalPath != "" {
+			_ = os.Remove(journalPath)
 		}
 		res.DerivationPrefix = preB64
 		res.DerivationSuffix = sufB64
