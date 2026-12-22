@@ -77,7 +77,6 @@ type Manifest struct {
 }
 
 // SealedEnvelope is a BRC-369 keyed content envelope sealed under a CLKA (level, domain, epoch, hdp) node key.
-// Compatible with DisclosureSale paid atomic reveals via KeyCommitment == keyed.Commitment(k).
 type SealedEnvelope struct {
 	Scheme          string `json:"scheme"` // "clka-brc369-v3"
 	Shard           string `json:"shard"`

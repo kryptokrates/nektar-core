@@ -68,7 +68,6 @@ func (m *spendGuardSM) syncModelClock() {
 		m.spent = 0
 		m.txCount = 0
 		clear(m.txSpend)
-		clear(m.activeRes)
 	}
 	for id, r := range m.activeRes {
 		if m.now.Sub(r.created) >= m.resTTL {

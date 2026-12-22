@@ -366,7 +366,8 @@ func (m *Manager) IssueKeyRing(
 	return kr, nil
 }
 
-// VerifyKeyRingSignature verifies ClearanceRoot consistency, grant-scope parity, and mandatory ECDSA signature.
+// VerifyKeyRingSignature verifies ClearanceRoot consistency, grant-scope parity, and mandatory ECDSA signature
+// without checking ExpiresAt (nowUnix == 0). Prefer VerifyKeyRingSignatureAt(..., time.Now().Unix()) on runtime paths.
 func VerifyKeyRingSignature(kr *KeyRing, expectedIssuerPubHex string) error {
 	return VerifyKeyRingSignatureAt(kr, expectedIssuerPubHex, 0)
 }

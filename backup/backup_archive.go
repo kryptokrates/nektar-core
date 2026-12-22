@@ -251,7 +251,7 @@ func stageAuxSQLiteDBs(ctx context.Context, dataDir, tmpDir string, addStaged fu
 }
 
 func stageSpendGuardFile(dataDir, tmpDir string, addStaged func(arcName, diskPath string) error) error {
-	for _, name := range []string{"NETWORK", "wallet-mode.json", "headers-pow-cache.bin", "spend-guard.json", "topics.json", "hub_host/topics.json"} {
+	for _, name := range []string{"NETWORK", "wallet-mode", "wallet-mode.json", "headers-pow-cache.bin", "spend-guard.json", "topics.json", "hub_host/topics.json"} {
 		srcPath := filepath.Join(dataDir, filepath.FromSlash(name))
 		if fi, sErr := os.Stat(srcPath); sErr == nil && !fi.IsDir() && fi.Size() > 0 {
 			dstCopy := filepath.Join(tmpDir, filepath.FromSlash(name))

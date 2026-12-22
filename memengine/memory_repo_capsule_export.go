@@ -19,7 +19,7 @@ import (
 // ExportCapsule packages repo (full history or incremental sinceCommit..head delta) into a
 // self-verifying .nkt MemoryCapsule, stores it in BRC-167 CHIRP, and returns metadata + raw bytes.
 // MaxShareableCapsuleLevel caps external shareable .nkt Capsule & 1-way subscription exports at Level 19
-// ("Shareable" tier 0..19), automatically redacting Level 25 ("My AI Apps") and Level 80 ("Only Me")
+// (Public zone 0..19), automatically redacting Working Memory (25) and Locked Vault (80)
 // blobs into hash-preserving BlobStubs so they stay strictly on your own devices (Self sync / ExportVaultCapsule).
 const MaxShareableCapsuleLevel = 19
 
@@ -73,7 +73,7 @@ func (s *Service) SelfUnwrapCapsuleDEK(ctx context.Context) func(hdr memrepo.Cap
 	}
 }
 
-// ExportVaultCapsule packages repo (including Level 80 "Only Me" personal vault fragments) inside a
+// ExportVaultCapsule packages repo (including Locked Vault personal fragments) inside a
 // mandatory outer BRC-42/AES-256-GCM CapsuleModeAEAD (0x01) envelope for safe cross-machine recovery.
 func (s *Service) ExportVaultCapsule(ctx context.Context, repo, branch, sinceCommit string) (*CapsuleExportResult, *memrepo.MemoryCapsule, []byte, error) {
 	op := ownerPrincipal()
@@ -113,8 +113,8 @@ func (s *Service) ExportCapsule(ctx context.Context, repo, branch, sinceCommit s
 
 // ExportShareableSubscriptionCapsule exports a peer-readable capsule for 1-way (`Author -> Subscribers`)
 // LightBSV `borg`-encrypted subscriptions:
-//   - Strictly enforces ShareableCapsulePrincipal() (`Level <= 19` = "Shareable" tier): ZERO `My AI Apps` (`L25`)
-//     or `Only Me` (`L80`) fragments/blobs ever leave to external subscribers (all `L >= 20` blobs become BlobStubs).
+//   - Strictly enforces ShareableCapsulePrincipal() (Public zone <= 19): ZERO Working Memory
+//     or Locked Vault fragments/blobs ever leave to external subscribers (all higher-zone blobs become BlobStubs).
 //   - Excludes foreign tainted peer-imported fragments (`f.Tainted && !f.Distilled`) so each org's 1-way stream
 //     only publishes that org's own authored Shareable facts (zero re-broadcast loops in N-org meshes).
 //   - Unseals owner-local CLKA (`LatticeEpoch > 0`) `Level <= 19` fragments into plaintext `Data`

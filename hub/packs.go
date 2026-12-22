@@ -174,6 +174,10 @@ func (n *Node) handlePublishPack(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "pack.id must match ^[a-z0-9][a-z0-9_-]{0,63}$"})
 		return
 	}
+	if req.Pack.PriceSats > 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "commercial .zip pack pricing is disabled; pack.priceSats must be 0"})
+		return
+	}
 	if strings.TrimSpace(req.Pack.Title) == "" {
 		req.Pack.Title = req.Pack.ID
 	}

@@ -2,6 +2,7 @@ package backup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -9,8 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lightwebinc/bcommon/testchain"
+
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/chain"
+	"github.com/kryptokrates/nektar-core/core"
 	memory "github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/store"
 )
@@ -228,5 +232,52 @@ func TestBackupRestoreIncludesChirp(t *testing.T) {
 	}
 	if string(gotPayload) != string(wantPayload) {
 		t.Fatalf("restored chirp blob mismatch: got %q want %q", string(gotPayload), string(wantPayload))
+	}
+}
+
+func TestPassphraseBackupWrongPassphraseAndCrossNetworkRejected(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	if err := core.VerifyOrInitDataDirSentinel(dataDir, "main"); err != nil {
+		t.Fatalf("init sentinel: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "wallet-mode"), []byte("embedded\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(filepath.Join(dataDir, "nektar.sqlite"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer db.Close()
+	port, err := chain.Open(ctx, chain.Config{Network: "main", DataDir: dataDir, TestTracker: testchain.New(1)})
+	if err != nil {
+		t.Fatalf("chain.Open: %v", err)
+	}
+	defer port.Close()
+
+	arcPath := filepath.Join(t.TempDir(), "baremetal-main.nktbak")
+	goodPass := "correct-horse-battery-staple-99"
+	if _, _, _, err := CreateEncryptedArchiveToFileWithPassphrase(ctx, db, port, dataDir, arcPath, goodPass); err != nil {
+		t.Fatalf("CreateEncryptedArchiveToFileWithPassphrase: %v", err)
+	}
+
+	// 1. Wrong passphrase MUST fail Argon2id/AES-GCM authentication.
+	if _, err := RestoreArchiveFileWithPassphrase(ctx, arcPath, t.TempDir(), "main", "wrong-passphrase"); err == nil {
+		t.Fatal("expected RestoreArchiveFileWithPassphrase to reject wrong passphrase")
+	}
+
+	// 2. Cross-network target ("testnet" vs "main" archive) MUST fail with ErrCrossNetworkBackup.
+	if _, err := RestoreArchiveFileWithPassphrase(ctx, arcPath, t.TempDir(), "testnet", goodPass); !errors.Is(err, core.ErrCrossNetworkBackup) {
+		t.Fatalf("expected ErrCrossNetworkBackup on testnet target, got %v", err)
+	}
+
+	// 3. Correct passphrase + matching network restores cleanly including wallet-mode.
+	restoreDir := t.TempDir()
+	if _, err := RestoreArchiveFileWithPassphrase(ctx, arcPath, restoreDir, "main", goodPass); err != nil {
+		t.Fatalf("RestoreArchiveFileWithPassphrase valid: %v", err)
+	}
+	gotMode, err := os.ReadFile(filepath.Join(restoreDir, "wallet-mode"))
+	if err != nil || strings.TrimSpace(string(gotMode)) != "embedded" {
+		t.Fatalf("expected restored wallet-mode=embedded, got %q err=%v", string(gotMode), err)
 	}
 }

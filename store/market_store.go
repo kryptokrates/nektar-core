@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/core"
@@ -15,7 +14,7 @@ import (
 // DefaultSubscriptionDurationSec is the default 7-day Shard Feed subscription window.
 const DefaultSubscriptionDurationSec int64 = 7 * 86400
 
-// HostRecord tracks a configured, discovered, or user-blocked market hub host URL.
+// HostRecord tracks a configured, discovered, or user-blocked hub host URL.
 type HostRecord struct {
 	URL      string `json:"url"`
 	State    string `json:"state"`  // up | down | unknown
@@ -24,65 +23,7 @@ type HostRecord struct {
 	LastSeen int64  `json:"lastSeen"`
 }
 
-// SellListing persists a shard offered for sale on the knowledge market.
-// Multi-mode by design: PriceSats > 0 (spot), QueryPriceSats > 0 (per_query), and
-// SubscriptionPriceSats > 0 (subscription) operate as independent enabled contract modes on the same shard.
-type SellListing struct {
-	Shard                   string   `json:"shard"`
-	Domains                 []string `json:"domains"`
-	PriceSats               uint64   `json:"priceSats"`
-	PricePerUnit            bool     `json:"pricePerUnit,omitempty"`            // when true, PriceSats is satsPer1kUnits (milli-sats per triple)
-	QueryPriceSats          uint64   `json:"queryPriceSats,omitempty"`          // > 0 enables per_query BRC-105 HTTP 402 metered recall
-	SubscriptionPriceSats   uint64   `json:"subscriptionPriceSats,omitempty"`   // > 0 enables subscription SSE Shard Feed & Grade S updates
-	SubscriptionDurationSec int64    `json:"subscriptionDurationSec,omitempty"` // duration seconds (defaults to 7 days when SubscriptionPriceSats > 0)
-	FreshnessClass          string   `json:"freshnessClass,omitempty"`          // default ephemeral | versioned | evergreen
-	UsageRights             string   `json:"usageRights,omitempty"`             // inference_only | distill_resellable
-	MinAdvertisedGrade      string   `json:"minAdvertisedGrade,omitempty"`      // optional minimum grade floor (C | B | A | S)
-	Description             string   `json:"description,omitempty"`
-	PreviewSample           string   `json:"previewSample,omitempty"`           // opt-in PII-scrubbed public preview/outline (<= 280 chars)
-	OntologyID              string   `json:"ontologyId,omitempty"`
-	AllowRaw                bool     `json:"allowRaw,omitempty"`
-	DynamicPricingJSON      []byte   `json:"dynamicPricingJson,omitempty"`
-	Active                  bool     `json:"active"`
-	CreatedAt               int64    `json:"createdAt"`
-}
-
-// EnabledModes returns all independently enabled NMU-1 pricing modes on this SellListing.
-func (l SellListing) EnabledModes() []string {
-	var modes []string
-	if l.PriceSats > 0 {
-		modes = append(modes, "spot")
-	}
-	if l.QueryPriceSats > 0 {
-		modes = append(modes, "per_query")
-	}
-	if l.SubscriptionPriceSats > 0 {
-		modes = append(modes, "subscription")
-	}
-	if len(modes) == 0 {
-		modes = []string{"spot"}
-	}
-	return modes
-}
-
-// SupportsMode reports whether this SellListing serves the requested NMU-1 contract mode.
-func (l SellListing) SupportsMode(mode string) bool {
-	target := strings.ToLower(strings.TrimSpace(mode))
-	if target == "" {
-		target = "spot"
-	}
-	return slices.Contains(l.EnabledModes(), target)
-}
-
-// EffectiveSubscriptionDurationSec returns SubscriptionDurationSec or the 7-day default.
-func (l SellListing) EffectiveSubscriptionDurationSec() int64 {
-	if l.SubscriptionDurationSec > 0 {
-		return l.SubscriptionDurationSec
-	}
-	return DefaultSubscriptionDurationSec
-}
-
-// OperatorPolicyRecord persists an operator-approved market spending/selling policy.
+// OperatorPolicyRecord persists an operator-approved policy.
 type OperatorPolicyRecord struct {
 	PolicyID     string   `json:"policyId"`
 	PolicyHash   string   `json:"policyHash"`
@@ -164,35 +105,11 @@ type BorgGroupRecord struct {
 	UpdatedAt        int64  `json:"updatedAt"`
 }
 
-// PendingSaleRecord persists an offered BRC-369 sale so seller restarts never lose buyer payments.
-type PendingSaleRecord struct {
-	OfferID         string `json:"offerId"`
-	WantID          string `json:"wantId"`
-	BuyerPub        string `json:"buyerPub"`
-	Shard           string `json:"shard"`
-	Seq             int64  `json:"seq"`
-	SaleOfferJSON   []byte `json:"saleOfferJson"`
-	RevealKeyHex    string `json:"revealKeyHex"`
-	ChirpURL        string `json:"chirpUrl"`
-	ProofBundleJSON []byte `json:"proofBundleJson,omitempty"`
-	ExpiresAt       int64  `json:"expiresAt"`
-	Settled         bool   `json:"settled"`
-}
-
 // PaymentClaimRecord persists claimed payment txids/inputs across restarts for replay protection.
 type PaymentClaimRecord struct {
 	TxID      string   `json:"txid"`
 	Inputs    []string `json:"inputs"`
 	ClaimedAt int64    `json:"claimedAt"`
-}
-
-// UnmatchedWantRecord captures buyer demand that received zero offers (seller analytics feed).
-type UnmatchedWantRecord struct {
-	WantID  string `json:"wantId"`
-	Domain  string `json:"domain"`
-	Query   string `json:"query"`
-	MaxSats uint64 `json:"maxSats"`
-	SeenAt  int64  `json:"seenAt"`
 }
 
 const marketBaseSchema = `

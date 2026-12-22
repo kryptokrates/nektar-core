@@ -483,6 +483,7 @@ func RestoreArchiveReaderForNetwork(ctx context.Context, wallet sdkwallet.Interf
 		"nektar.sqlite",
 		"wallet/wallet.sqlite",
 		"NETWORK",
+		"wallet-mode",
 		"wallet-mode.json",
 		"headers-pow-cache.bin",
 		"topics.json",

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 
@@ -160,7 +161,7 @@ func OpenSealedKeyRing(
 	if err := json.Unmarshal(pt, &kr); err != nil {
 		return nil, err
 	}
-	if err := VerifyKeyRingSignature(&kr, ""); err != nil {
+	if err := VerifyKeyRingSignatureAt(&kr, "", time.Now().Unix()); err != nil {
 		return nil, err
 	}
 	return &kr, nil
@@ -218,7 +219,7 @@ func OpenKeyRingBsecret(rec *bstack.BsecretRecord, epochSymKey [32]byte) (*KeyRi
 	if err := json.Unmarshal(pl.Value, &kr); err != nil {
 		return nil, err
 	}
-	if err := VerifyKeyRingSignature(&kr, ""); err != nil {
+	if err := VerifyKeyRingSignatureAt(&kr, "", time.Now().Unix()); err != nil {
 		return nil, err
 	}
 	return &kr, nil
@@ -235,7 +236,7 @@ func OpenKeyRingBsecretAsOwner(ctx context.Context, ownerWallet sdkwallet.Interf
 	if err := json.Unmarshal(pl.Value, &kr); err != nil {
 		return nil, err
 	}
-	if err := VerifyKeyRingSignature(&kr, ""); err != nil {
+	if err := VerifyKeyRingSignatureAt(&kr, "", time.Now().Unix()); err != nil {
 		return nil, err
 	}
 	return &kr, nil

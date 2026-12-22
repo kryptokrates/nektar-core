@@ -451,7 +451,7 @@ func (s *Service) enforcePremiseLevelFloor(in *RememberInput, resolvedRefines []
 		Class: in.Class,
 	}); aErr != nil || !dec.Allow {
 		if aErr != nil {
-			return fmt.Errorf("memory: cedar write policy error at premise floor %d: %w", in.Level, aErr)
+			return fmt.Errorf("memory: access write policy error at premise floor %d: %w", in.Level, aErr)
 		}
 		return fmt.Errorf("memory: premise level floor %d exceeds principal write clearance %d", in.Level, writePrincipal.Level)
 	}
@@ -459,7 +459,7 @@ func (s *Service) enforcePremiseLevelFloor(in *RememberInput, resolvedRefines []
 }
 
 // ReclassifyFragmentOperator appends a new operator-authorized revision of (shard, seq) at newLevel
-// (0 = Shareable, 25 = My AI Apps, 80 = Only Me), preserving derived-premise level floors so a derived
+// (Public = 0, Working Memory = 25, Locked Vault = 80), preserving derived-premise level floors so a derived
 // note can never be downgraded below an active higher-clearance premise.
 func (s *Service) ReclassifyFragmentOperator(ctx context.Context, shard string, seq int64, newLevel int) (*RememberResult, error) {
 	if s == nil || s.db == nil {

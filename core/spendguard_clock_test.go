@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -183,5 +184,44 @@ func TestSpendGuardUTCMidnightReservationCarryForwardAndTTL(t *testing.T) {
 	_ = resA
 	if err := sg.CommitReservation(resB, "tx-post-ttl", 10, 60); err != nil {
 		t.Fatalf("CommitReservation resB: %v", err)
+	}
+}
+
+func TestSpendGuardFailClosedOnCorruptJournalAndParentKillSwitch(t *testing.T) {
+	tmp := t.TempDir()
+	corruptPath := filepath.Join(tmp, "corrupt-spend-guard.json")
+	if err := os.WriteFile(corruptPath, []byte(`{"op":"res","day":"2026-12-22"`+"\n{truncated"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sgCorrupt := NewSpendGuard(SpendGuardOpts{
+		MaxFeeSatsPerTx: 1000,
+		MaxSpendSatsDay: 5000,
+		StatePath:       corruptPath,
+	})
+	defer sgCorrupt.Close()
+	if err := sgCorrupt.Check(10, 100); !errors.Is(err, ErrSpendStateCorrupt) {
+		t.Fatalf("expected ErrSpendStateCorrupt on truncated NDJSON journal, got %v", err)
+	}
+
+	// Parent ~/.nektar/KILL halts profile ~/.nektar/main/KILL immediately without restart.
+	baseDir := filepath.Join(tmp, ".nektar")
+	mainDir := filepath.Join(baseDir, "main")
+	if err := os.MkdirAll(mainDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sgKill := NewSpendGuard(SpendGuardOpts{
+		MaxFeeSatsPerTx: 1000,
+		MaxSpendSatsDay: 5000,
+		KillPath:        filepath.Join(mainDir, "KILL"),
+	})
+	defer sgKill.Close()
+	if err := sgKill.Check(10, 100); err != nil {
+		t.Fatalf("expected clean pre-kill check, got %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(baseDir, "KILL"), []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sgKill.Check(10, 100); !errors.Is(err, ErrKillSwitchEngaged) {
+		t.Fatalf("expected parent KILL file to engage ErrKillSwitchEngaged, got %v", err)
 	}
 }

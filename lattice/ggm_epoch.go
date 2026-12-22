@@ -91,10 +91,13 @@ func ggmWalkToNode(rootSeed [32]byte, targetDepth uint8, targetPrefix uint64) ([
 		bit := uint8((targetPrefix >> shift) & 1)
 		curPrefix = (curPrefix << 1) | uint64(bit)
 		next, err := ggmChildSeed(cur, d, curPrefix, bit)
+		core.Zero32Array(&cur)
 		if err != nil {
+			core.Zero32Array(&next)
 			return [32]byte{}, err
 		}
 		cur = next
+		core.Zero32Array(&next)
 	}
 	return cur, nil
 }
@@ -110,8 +113,10 @@ func ggmFinalizeLeafKey(leafSeed [32]byte, shard string, epoch uint64) ([32]byte
 func DeriveGGMEpochKey(masterSeed [32]byte, shard string, epoch uint64) ([32]byte, error) {
 	leafSeed, err := ggmWalkToNode(masterSeed, GGMTreeDepth, epoch)
 	if err != nil {
+		core.Zero32Array(&leafSeed)
 		return [32]byte{}, err
 	}
+	defer core.Zero32Array(&leafSeed)
 	return ggmFinalizeLeafKey(leafSeed, shard, epoch)
 }
 
@@ -152,6 +157,7 @@ func CoverGGMEpochInterval(masterSeed [32]byte, minEpoch, maxEpoch uint64) ([]GG
 		}
 		seed, err := ggmWalkToNode(masterSeed, depth, prefix)
 		if err != nil {
+			core.Zero32Array(&seed)
 			return nil, err
 		}
 		out = append(out, GGMSubtreeSeed{
@@ -159,6 +165,7 @@ func CoverGGMEpochInterval(masterSeed [32]byte, minEpoch, maxEpoch uint64) ([]GG
 			Prefix:  prefix,
 			SeedHex: hex.EncodeToString(seed[:]),
 		})
+		core.Zero32Array(&seed)
 		if k == GGMTreeDepth {
 			break
 		}
@@ -180,22 +187,28 @@ func DeriveFromGGMCover(cover []GGMSubtreeSeed, shard string, epoch uint64) ([32
 		}
 		raw, err := hex.DecodeString(strings.TrimSpace(node.SeedHex))
 		if err != nil || len(raw) != 32 {
+			clear(raw)
 			return [32]byte{}, false, errors.New("lattice: invalid GGM subtree seed hex")
 		}
 		var cur [32]byte
 		copy(cur[:], raw)
+		clear(raw)
 		curPrefix := node.Prefix
 		for d := node.Depth + 1; d <= GGMTreeDepth; d++ {
 			shift := GGMTreeDepth - d
 			bit := uint8((epoch >> shift) & 1)
 			curPrefix = (curPrefix << 1) | uint64(bit)
 			next, stepErr := ggmChildSeed(cur, d, curPrefix, bit)
+			core.Zero32Array(&cur)
 			if stepErr != nil {
+				core.Zero32Array(&next)
 				return [32]byte{}, false, stepErr
 			}
 			cur = next
+			core.Zero32Array(&next)
 		}
 		k, err := ggmFinalizeLeafKey(cur, shard, epoch)
+		core.Zero32Array(&cur)
 		if err != nil {
 			return [32]byte{}, false, err
 		}

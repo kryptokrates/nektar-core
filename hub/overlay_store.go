@@ -137,14 +137,15 @@ func (s *OverlayStore) TombstoneTx(ctx context.Context, txid chainhash.Hash, top
 	// Query actual indexed outpoints so outputs at vout >= 32 (and unmounted topics) are never orphaned.
 	if outs, err := s.Index.ByTxid(ctx, txid); err == nil && len(outs) > 0 {
 		for _, o := range outs {
-			if o == nil || o.Outpoint == nil {
+			if o == nil || o.Outpoint == (transaction.Outpoint{}) {
 				continue
 			}
-			for _, t := range o.Topics {
-				_ = s.DeleteOutput(ctx, o.Outpoint, t)
+			op := o.Outpoint
+			if o.Topic != "" {
+				_ = s.DeleteOutput(ctx, &op, o.Topic)
 			}
 			for _, t := range topics {
-				_ = s.DeleteOutput(ctx, o.Outpoint, t)
+				_ = s.DeleteOutput(ctx, &op, t)
 			}
 		}
 	} else {

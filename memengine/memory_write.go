@@ -572,7 +572,27 @@ func (s *Service) buildFullFileTreeBlob(ctx context.Context, in RememberInput, n
 	}
 	if rec.LatticeEpoch > 0 {
 		sctx := s.buildLatticeSealContext(in.Shard, "gitblob:"+normPath, rec.CreatedAt)
-		env, ck, err := s.lattice.SealFragmentWithContext(ctx, in.Shard, in.Level, rec.Class, sctx, fileSum, in.TreeFileBytes)
+		var (
+			env *lattice.SealedEnvelope
+			ck  [32]byte
+			err error
+		)
+		if in.UseGGM {
+			dom := strings.TrimSpace(in.Domain)
+			if dom == "" {
+				dom = lattice.DefaultDomain
+			}
+			env, ck, err = s.lattice.SealFragmentGGM(ctx, lattice.GGMSealInput{
+				Shard:       in.Shard,
+				Level:       in.Level,
+				Domain:      dom,
+				SealContext: sctx,
+				ContentID:   fileSum,
+				Plaintext:   in.TreeFileBytes,
+			})
+		} else {
+			env, ck, err = s.lattice.SealFragmentWithContext(ctx, in.Shard, in.Level, rec.Class, sctx, fileSum, in.TreeFileBytes)
+		}
 		core.Zero32Array(&ck)
 		if err != nil {
 			return nil, fmt.Errorf("memory: lattice seal tree file %s: %w", normPath, err)

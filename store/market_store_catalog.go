@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -173,66 +172,6 @@ func (d *DB) ListHosts() ([]HostRecord, error) {
 	return out, rows.Err()
 }
 
-// SaveSellListing creates or updates a shard market listing.
-func (d *DB) SaveSellListing(l SellListing) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if l.CreatedAt == 0 {
-		l.CreatedAt = time.Now().Unix()
-	}
-	usageRights := strings.ToLower(strings.TrimSpace(l.UsageRights))
-	if usageRights == "" {
-		usageRights = "inference_only"
-	}
-	doms, _ := json.Marshal(l.Domains)
-	_, err := d.sql.ExecContext(context.Background(), `
-		INSERT OR REPLACE INTO sell_listings (
-			shard, domains_json, price_sats, price_per_unit, query_price_sats, subscription_price_sats,
-			subscription_duration_sec, freshness_class, usage_rights, min_advertised_grade,
-			description, preview_sample, ontology_id, allow_raw, dynamic_pricing_json, active, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		l.Shard, string(doms), l.PriceSats, boolToInt(l.PricePerUnit), l.QueryPriceSats, l.SubscriptionPriceSats,
-		l.SubscriptionDurationSec, strings.ToLower(strings.TrimSpace(l.FreshnessClass)), usageRights,
-		strings.ToUpper(strings.TrimSpace(l.MinAdvertisedGrade)),
-		l.Description, l.PreviewSample, l.OntologyID, boolToInt(l.AllowRaw), l.DynamicPricingJSON, boolToInt(l.Active), l.CreatedAt)
-	return err
-}
-
-func scanSellListing(s scanner) (SellListing, error) {
-	var l SellListing
-	var domJSON string
-	var pricePerUnit, allowRaw, active int
-	if err := s.Scan(
-		&l.Shard, &domJSON, &l.PriceSats, &pricePerUnit, &l.QueryPriceSats, &l.SubscriptionPriceSats,
-		&l.SubscriptionDurationSec, &l.FreshnessClass, &l.UsageRights, &l.MinAdvertisedGrade,
-		&l.Description, &l.PreviewSample, &l.OntologyID, &allowRaw, &l.DynamicPricingJSON, &active, &l.CreatedAt,
-	); err != nil {
-		return SellListing{}, err
-	}
-	_ = json.Unmarshal([]byte(domJSON), &l.Domains)
-	l.PricePerUnit = pricePerUnit != 0
-	l.AllowRaw = allowRaw != 0
-	l.Active = active != 0
-	return l, nil
-}
-
-const sellListingSelectCols = `shard, domains_json, price_sats, COALESCE(price_per_unit, 0),
-	COALESCE(query_price_sats, 0), COALESCE(subscription_price_sats, 0), COALESCE(subscription_duration_sec, 0),
-	COALESCE(freshness_class, ''), COALESCE(usage_rights, 'inference_only'), COALESCE(min_advertised_grade, ''),
-	description, COALESCE(preview_sample, ''), COALESCE(ontology_id, ''), COALESCE(allow_raw, 0), dynamic_pricing_json, active, created_at`
-
-func (d *DB) ensureSellListingPreviewColumn() error {
-	tx, err := d.sql.BeginTx(context.Background(), nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := ensureColumnTx(tx, "sell_listings", "preview_sample", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 const mutedSellersKVKey = "muted_sellers_v1"
 
 // MutedSellers returns the locally muted seller public keys (always non-nil, lowercase hex).
@@ -286,77 +225,6 @@ func (d *DB) UnmuteSeller(sellerPub string) ([]string, error) {
 		return nil, err
 	}
 	return next, nil
-}
-
-// GetSellListing returns the SellListing for shard, or (nil, nil) if not listed.
-func (d *DB) GetSellListing(shard string) (*SellListing, error) {
-	rdb, release := d.rdb()
-	defer release()
-	l, err := scanSellListing(rdb.QueryRowContext(context.Background(), `SELECT `+sellListingSelectCols+` FROM sell_listings WHERE shard = ?`, shard))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &l, nil
-}
-
-// ListSellListings returns all persisted sell listings.
-func (d *DB) ListSellListings() ([]SellListing, error) {
-	rdb, release := d.rdb()
-	defer release()
-	rows, err := rdb.QueryContext(context.Background(), `SELECT `+sellListingSelectCols+` FROM sell_listings ORDER BY created_at DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []SellListing
-	for rows.Next() {
-		l, err := scanSellListing(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, l)
-	}
-	return out, rows.Err()
-}
-
-// UpdateSellListingPricing updates dynamic pricing state and active price for a shard listing.
-func (d *DB) UpdateSellListingPricing(shard string, priceSats uint64, dynJSON []byte) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	_, err := d.sql.ExecContext(context.Background(), `UPDATE sell_listings SET price_sats = ?, dynamic_pricing_json = ? WHERE shard = ?`, priceSats, dynJSON, shard)
-	return err
-}
-
-// DeleteSellListing removes a shard listing from the market.
-func (d *DB) DeleteSellListing(shard string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	_, err := d.sql.ExecContext(context.Background(), `DELETE FROM sell_listings WHERE shard = ?`, shard)
-	return err
-}
-
-// SetSellListingActive toggles a shard listing's active state.
-func (d *DB) SetSellListingActive(shard string, active bool) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	_, err := d.sql.ExecContext(context.Background(), `UPDATE sell_listings SET active = ? WHERE shard = ?`, boolToInt(active), shard)
-	return err
-}
-
-// SellerShardStats computes settled deal count and earned sats for a sold shard.
-func (d *DB) SellerShardStats(shard string) (works int64, earned uint64, err error) {
-	rdb, release := d.rdb()
-	defer release()
-	var total int64
-	err = rdb.QueryRowContext(context.Background(), `SELECT COUNT(*), COALESCE(SUM(price_sats), 0) FROM deals WHERE role = 'seller' AND status = 'settled' AND shard = ?`, shard).
-		Scan(&works, &total)
-	if total > 0 {
-		earned = uint64(total)
-	}
-	return works, earned, err
 }
 
 // SaveOperatorPolicy persists an approved operator policy.
@@ -448,42 +316,6 @@ func (d *DB) ListBorgGroups() ([]BorgGroupRecord, error) {
 	for rows.Next() {
 		var r BorgGroupRecord
 		if err := rows.Scan(&r.GroupID, &r.Name, &r.CurrentEpoch, &r.MembersJSON, &r.RevokedJSON, &r.EpochsJSON, &r.EpochMembersJSON, &r.UpdatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-// RecordUnmatchedWant logs a zero-offer buyer want for seller demand analytics.
-func (d *DB) RecordUnmatchedWant(rec UnmatchedWantRecord) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if rec.SeenAt == 0 {
-		rec.SeenAt = time.Now().Unix()
-	}
-	_, err := d.sql.ExecContext(context.Background(), `
-		INSERT OR REPLACE INTO unmatched_wants (want_id, domain, query, max_sats, seen_at)
-		VALUES (?, ?, ?, ?, ?)`, rec.WantID, rec.Domain, rec.Query, rec.MaxSats, rec.SeenAt)
-	return err
-}
-
-// ListUnmatchedWants returns recent zero-offer wants newest first.
-func (d *DB) ListUnmatchedWants(limit int) ([]UnmatchedWantRecord, error) {
-	rdb, release := d.rdb()
-	defer release()
-	if limit <= 0 {
-		limit = 25
-	}
-	rows, err := rdb.QueryContext(context.Background(), `SELECT want_id, domain, query, max_sats, seen_at FROM unmatched_wants ORDER BY seen_at DESC LIMIT ?`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []UnmatchedWantRecord
-	for rows.Next() {
-		var r UnmatchedWantRecord
-		if err := rows.Scan(&r.WantID, &r.Domain, &r.Query, &r.MaxSats, &r.SeenAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
