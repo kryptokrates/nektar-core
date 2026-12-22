@@ -94,13 +94,14 @@ func verifyGGMCoverMatchesInterval(cover []GGMSubtreeSeed, minEpoch, maxEpoch ui
 			return errors.New("invalid GGM subtree seed hex")
 		}
 		var lo, hi uint64
-		if s.Depth == 0 {
+		switch s.Depth {
+		case 0:
 			lo = 0
 			hi = ^uint64(0)
-		} else if s.Depth == GGMTreeDepth {
+		case GGMTreeDepth:
 			lo = s.Prefix
 			hi = s.Prefix
-		} else {
+		default:
 			shift := GGMTreeDepth - s.Depth
 			lo = s.Prefix << shift
 			hi = lo | ((uint64(1) << shift) - 1)

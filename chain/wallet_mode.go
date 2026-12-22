@@ -149,11 +149,11 @@ func readWalletModeMarkerStrict(dir string) (walletModeMarker, bool, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return walletModeMarker{}, false, nil
 		}
-		return walletModeMarker{}, false, fmt.Errorf("%w: read %s: %v", ErrWalletModeCorrupt, path, err)
+		return walletModeMarker{}, false, fmt.Errorf("%w: read %s: %w", ErrWalletModeCorrupt, path, err)
 	}
 	var m walletModeMarker
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return walletModeMarker{}, false, fmt.Errorf("%w: parse %s: %v", ErrWalletModeCorrupt, path, err)
+		return walletModeMarker{}, false, fmt.Errorf("%w: parse %s: %w", ErrWalletModeCorrupt, path, err)
 	}
 	m.Mode = strings.ToLower(strings.TrimSpace(m.Mode))
 	if m.Mode == "" {

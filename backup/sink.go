@@ -173,12 +173,49 @@ func (s *LocalDirSink) List(_ context.Context) ([]ObjectInfo, error) {
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Key != out[j].Key {
-			return out[i].Key > out[j].Key
-		}
-		return out[i].LastModified.After(out[j].LastModified)
+		return compareObjectInfoNewestFirst(out[i], out[j])
 	})
 	return out, nil
+}
+
+// compareObjectInfoNewestFirst orders backup objects newest-first by embedded UTC timestamp
+// (`YYYYMMDDTHHMMSSZ[-rNN]`) when present in both keys so node identity-prefix changes never
+// sort older backups ahead of newer ones, falling back to LastModified and lexicographic Key.
+func compareObjectInfoNewestFirst(a, b ObjectInfo) bool {
+	ta := extractArchiveTimestampSuffix(a.Key)
+	tb := extractArchiveTimestampSuffix(b.Key)
+	if ta != "" && tb != "" && ta != tb {
+		return ta > tb
+	}
+	if !a.LastModified.Equal(b.LastModified) {
+		return a.LastModified.After(b.LastModified)
+	}
+	return a.Key > b.Key
+}
+
+func extractArchiveTimestampSuffix(key string) string {
+	name := strings.TrimSuffix(filepath.Base(strings.TrimSpace(key)), ".nktbak")
+	for i := 0; i+16 <= len(name); i++ {
+		if isArchiveUTCTimestamp(name[i : i+16]) {
+			return name[i:]
+		}
+	}
+	return ""
+}
+
+func isArchiveUTCTimestamp(s string) bool {
+	if len(s) != 16 || s[8] != 'T' || s[15] != 'Z' {
+		return false
+	}
+	for idx := range 16 {
+		if idx == 8 || idx == 15 {
+			continue
+		}
+		if s[idx] < '0' || s[idx] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *LocalDirSink) Prune(ctx context.Context, keep int) (int, error) {
@@ -295,10 +332,7 @@ func (s *BstoreSink) sortedEntriesLocked() []ObjectInfo {
 		out = append(out, it)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Key != out[j].Key {
-			return out[i].Key > out[j].Key
-		}
-		return out[i].LastModified.After(out[j].LastModified)
+		return compareObjectInfoNewestFirst(out[i], out[j])
 	})
 	return out
 }

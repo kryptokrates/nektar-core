@@ -202,7 +202,7 @@ func (s *hubSponsoredNotarizer) checkSpendableFunds(ctx context.Context) error {
 	spendable, err := s.port.BalanceChecked(bCtx)
 	if err != nil {
 		// Fail closed on balance probe failure so sponsored treasury reserve floors are never bypassed.
-		return fmt.Errorf("%w: balance check failed: %v", errNotarizerInsufficientFunds, err)
+		return fmt.Errorf("%w: balance check failed: %w", errNotarizerInsufficientFunds, err)
 	}
 	minRequired := uint64(minSponsoredNotarizeSpendableSats)
 	if s.reserveFloorSats > 0 {
