@@ -438,9 +438,21 @@ func (g *SyncGroupConfig) RevokeDevice(target string, now time.Time) (*SyncEpoch
 	}
 	foundIdx := -1
 	for i := range g.Devices {
-		if strings.EqualFold(g.Devices[i].DeviceID, t) || strings.EqualFold(g.Devices[i].PubHex, t) || strings.HasPrefix(strings.ToLower(g.Devices[i].PubHex), t) {
+		if strings.EqualFold(g.Devices[i].DeviceID, t) || strings.EqualFold(g.Devices[i].PubHex, t) {
 			foundIdx = i
 			break
+		}
+	}
+	if foundIdx < 0 && len(t) >= 16 {
+		matches := 0
+		for i := range g.Devices {
+			if strings.HasPrefix(strings.ToLower(g.Devices[i].PubHex), t) {
+				foundIdx = i
+				matches++
+			}
+		}
+		if matches > 1 {
+			return nil, fmt.Errorf("sync revoke: pubkey prefix %q matches %d devices; specify full deviceId or pubkey", target, matches)
 		}
 	}
 	if foundIdx < 0 {
@@ -535,6 +547,7 @@ func (g *SyncGroupConfig) SealSyncOpaque(domain, writerPub string, plain []byte)
 	if err != nil {
 		return nil, err
 	}
+	defer core.ZeroBytes(key)
 	blk, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
@@ -586,6 +599,7 @@ func (g *SyncGroupConfig) OpenSyncOpaque(domain, writerPub string, wire []byte) 
 	if err != nil {
 		return nil, err
 	}
+	defer core.ZeroBytes(key)
 	blk, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
@@ -611,6 +625,7 @@ func (g *SyncGroupConfig) SealSyncEnvelope(env SyncDeltaEnvelope) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
+	defer core.ZeroBytes(key)
 	env.Version = 1
 	env.GroupID = g.GroupID
 	env.Epoch = g.Epoch
@@ -651,9 +666,6 @@ func (g *SyncGroupConfig) OpenSyncEnvelope(wire []byte, writerPub string) (SyncD
 		return SyncDeltaEnvelope{}, errors.New("sync crypto: nil group config")
 	}
 	wPub := strings.ToLower(strings.TrimSpace(writerPub))
-	if g.IsDeviceRevoked(wPub) {
-		return SyncDeltaEnvelope{}, fmt.Errorf("sync crypto: rejected frame from revoked device %s", wPub)
-	}
 	if len(wire) <= syncEnvelopeHeaderLen || string(wire[:4]) != syncEnvelopeMagic {
 		return SyncDeltaEnvelope{}, errors.New("sync crypto: invalid NKSY envelope header")
 	}
@@ -695,6 +707,9 @@ func (g *SyncGroupConfig) OpenSyncEnvelope(wire []byte, writerPub string) (SyncD
 	}
 	if env.WriterPub != "" && !strings.EqualFold(env.WriterPub, wPub) {
 		return SyncDeltaEnvelope{}, errors.New("sync crypto: inner writerPub mismatch")
+	}
+	if g.IsPeerRevoked(env.DeviceID, wPub) {
+		return SyncDeltaEnvelope{}, fmt.Errorf("sync crypto: rejected frame from revoked device %s (%s)", env.DeviceID, wPub)
 	}
 	return env, nil
 }

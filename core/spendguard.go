@@ -170,7 +170,7 @@ func (g *SpendGuard) KillSwitchActive() bool {
 	if g != nil && g.killed.Load() {
 		return true
 	}
-	for _, k := range []string{"NEKTAR_KILL_SWITCH", "NEKTAR_KILL"} {
+	for _, k := range []string{"NEKTAR_KILL_SWITCH", "NEKTAR_KILL", "NEKTAR_EMERGENCY_HALT"} {
 		if env := strings.ToLower(strings.TrimSpace(os.Getenv(k))); env == "1" || env == "true" || env == "yes" {
 			return true
 		}
@@ -187,6 +187,22 @@ func (g *SpendGuard) KillSwitchActive() bool {
 		}
 	}
 	return false
+}
+
+// CheckEmergencyHalt fails closed whenever the SpendGuard journal is corrupt or any emergency
+// KILL switch (in-memory toggle, NEKTAR_KILL_SWITCH env, or KILL file) is active.
+// Callers using overrideGuard MUST still invoke CheckEmergencyHalt before broadcasting satoshis.
+func (g *SpendGuard) CheckEmergencyHalt() error {
+	if g == nil {
+		return nil
+	}
+	if g.KillSwitchActive() {
+		return ErrKillSwitchEngaged
+	}
+	g.mu.Lock()
+	cErr := g.corruptErr
+	g.mu.Unlock()
+	return cErr
 }
 
 // SetAuditHook registers an optional non-blocking observer (e.g. LightBSV blogs stream) for SpendGuard events.
@@ -239,15 +255,13 @@ func NewSpendGuard(opts SpendGuardOpts) *SpendGuard {
 		maxFee = DefaultMaxFeeSatsPerTx
 	}
 	maxDay := opts.MaxSpendSatsDay
+	if env := strings.TrimSpace(os.Getenv("NEKTAR_MAX_SPEND_SATS_DAY")); env != "" {
+		if parsed, err := strconv.ParseUint(env, 10, 64); err == nil && parsed > 0 {
+			maxDay = parsed
+		}
+	}
 	if maxDay == 0 {
-		if env := strings.TrimSpace(os.Getenv("NEKTAR_MAX_SPEND_SATS_DAY")); env != "" {
-			if parsed, err := strconv.ParseUint(env, 10, 64); err == nil && parsed > 0 {
-				maxDay = parsed
-			}
-		}
-		if maxDay == 0 {
-			maxDay = DefaultMaxSpendSatsDay
-		}
+		maxDay = DefaultMaxSpendSatsDay
 	}
 	nowFn := opts.Now
 	usesWall := false
@@ -627,26 +641,32 @@ func (g *SpendGuard) CheckAndRecord(txid string, feeSats, spendSats uint64) erro
 		return err
 	}
 
+	txKey := txid
+	if !isNamed && txid != "" {
+		if _, exists := g.txSpend[txid]; exists {
+			txKey = fmt.Sprintf("%s#%d", txid, g.txCount+1)
+		}
+	}
 	prevSpent := g.spentToday
 	prevLast := g.lastBroadcast
 	prevCount := g.txCount
 	prevHadTx := false
 	var prevTxAmt uint64
-	if txid != "" {
-		prevTxAmt, prevHadTx = g.txSpend[txid]
+	if txKey != "" {
+		prevTxAmt, prevHadTx = g.txSpend[txKey]
 	}
 
 	g.spentToday = addSaturatingUint64(g.spentToday, totalSpend)
 	g.lastBroadcast = now
 	g.txCount++
-	if txid != "" {
-		g.txSpend[txid] = totalSpend
+	if txKey != "" {
+		g.txSpend[txKey] = totalSpend
 	}
 	g.consumeBurstTokenLocked(now)
 	if err := g.appendEntryLocked(spendLogEntry{
 		Op:        "rec",
 		Day:       g.dayKey,
-		TxID:      txid,
+		TxID:      txKey,
 		FeeSats:   feeSats,
 		SpendSats: totalSpend,
 		TS:        now.Unix(),
@@ -654,11 +674,11 @@ func (g *SpendGuard) CheckAndRecord(txid string, feeSats, spendSats uint64) erro
 		g.spentToday = prevSpent
 		g.lastBroadcast = prevLast
 		g.txCount = prevCount
-		if txid != "" {
+		if txKey != "" {
 			if prevHadTx {
-				g.txSpend[txid] = prevTxAmt
+				g.txSpend[txKey] = prevTxAmt
 			} else {
-				delete(g.txSpend, txid)
+				delete(g.txSpend, txKey)
 			}
 		}
 		return err
@@ -680,7 +700,20 @@ func (g *SpendGuard) Refund(txid string) error {
 	defer g.mu.Unlock()
 	now := g.now()
 	g.rollDayLocked(now)
-	amt, ok := g.txSpend[txid]
+	refundKey := txid
+	if txid == "pending" || txid == "client-pending" || txid == "sweep-pending" {
+		pfx := txid + "#"
+		bestSeq := -1
+		for k := range g.txSpend {
+			if rest, ok := strings.CutPrefix(k, pfx); ok {
+				if seq, err := strconv.Atoi(rest); err == nil && seq > bestSeq {
+					bestSeq = seq
+					refundKey = k
+				}
+			}
+		}
+	}
+	amt, ok := g.txSpend[refundKey]
 	if !ok {
 		return nil
 	}
@@ -694,17 +727,17 @@ func (g *SpendGuard) Refund(txid string) error {
 	if g.txCount > 0 {
 		g.txCount--
 	}
-	delete(g.txSpend, txid)
+	delete(g.txSpend, refundKey)
 	if err := g.appendEntryLocked(spendLogEntry{
 		Op:        "refund",
 		Day:       g.dayKey,
-		TxID:      txid,
+		TxID:      refundKey,
 		SpendSats: amt,
 		TS:        now.Unix(),
 	}); err != nil {
 		g.spentToday = prevSpent
 		g.txCount = prevCount
-		g.txSpend[txid] = amt
+		g.txSpend[refundKey] = amt
 		return err
 	}
 	return nil

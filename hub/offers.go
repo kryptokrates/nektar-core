@@ -303,11 +303,19 @@ func (n *Node) handlePublishOffer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "offer.schema must be " + RulebookCapabilityManifestSchema})
 		return
 	}
-	if hasBRC104 && !isOp && !offerMatchesCallerPub(offer, callerPub) {
-		writeJSON(w, http.StatusForbidden, map[string]string{
-			"error": "BRC-104 caller pubkey does not match offer.providerPubHex or signed publisherIdentityPubHex (impersonation rejected)",
-		})
-		return
+	if hasBRC104 && !isOp {
+		if !strings.EqualFold(callerPub, offer.ProviderPubHex) {
+			writeJSON(w, http.StatusForbidden, map[string]string{
+				"error": "BRC-104 caller pubkey must match offer.providerPubHex (impersonation rejected)",
+			})
+			return
+		}
+		if offer.PublisherIdentityPubHex != "" && !strings.EqualFold(callerPub, offer.PublisherIdentityPubHex) {
+			writeJSON(w, http.StatusForbidden, map[string]string{
+				"error": "offer.publisherIdentityPubHex cannot differ from authenticated BRC-104 caller pubkey without dual signature",
+			})
+			return
+		}
 	}
 	if offer.VerdictPriceSats == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "verdictPriceSats must be > 0 for pay-per-use offers"})
@@ -429,11 +437,5 @@ func offerMatchesCallerPub(o RulebookServiceOffer, callerPub string) bool {
 	if c == "" {
 		return false
 	}
-	if strings.EqualFold(c, strings.TrimSpace(o.ProviderPubHex)) {
-		return true
-	}
-	if p := strings.TrimSpace(o.PublisherIdentityPubHex); p != "" && strings.EqualFold(c, p) {
-		return true
-	}
-	return false
+	return strings.EqualFold(c, strings.TrimSpace(o.ProviderPubHex))
 }

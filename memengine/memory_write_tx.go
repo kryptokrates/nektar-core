@@ -371,11 +371,17 @@ func (s *Service) validateAndAuthorizeRemember(in *RememberInput) (branch, normP
 
 func (s *Service) checkRememberOntologyConsistency(
 	ctx context.Context,
-	in RememberInput,
+	in *RememberInput,
 	resolvedRefines []core.RefinementEdge,
 ) error {
-	if h := s.currentHooks(); h.CheckRememberConsistency != nil {
-		return h.CheckRememberConsistency(ctx, in, resolvedRefines)
+	h := s.currentHooks()
+	if h.TransformRememberInput != nil {
+		if err := h.TransformRememberInput(ctx, in, resolvedRefines); err != nil {
+			return err
+		}
+	}
+	if h.CheckRememberConsistency != nil {
+		return h.CheckRememberConsistency(ctx, *in, resolvedRefines)
 	}
 	return nil
 }
@@ -538,6 +544,9 @@ func (s *Service) ReclassifyFragmentOperator(ctx context.Context, shard string, 
 }
 
 func (s *Service) buildRememberTxParams(ctx context.Context, in RememberInput, branch, normPath string, resolvedRefines []core.RefinementEdge) (rememberTxParams, error) {
+	if err := s.checkRememberOntologyConsistency(ctx, &in, resolvedRefines); err != nil {
+		return rememberTxParams{}, err
+	}
 	src := in.Source
 	if src == "" {
 		src = "agent"
@@ -548,10 +557,6 @@ func (s *Service) buildRememberTxParams(ctx context.Context, in RememberInput, b
 	}
 	useCLKA := !in.Public && in.BorgGroup == "" && !IsSystemShard(in.Shard)
 	isEncrypted := in.BorgGroup != "" || useCLKA
-
-	if err := s.checkRememberOntologyConsistency(ctx, in, resolvedRefines); err != nil {
-		return rememberTxParams{}, err
-	}
 
 	modelID := s.modelID.Provider + "/" + s.modelID.Release
 	if override := strings.TrimSpace(in.ModelIDOverride); override != "" {

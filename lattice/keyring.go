@@ -65,10 +65,11 @@ type KeyRingGrantRequest struct {
 
 // KeyRingRequest requests a signed multi-shard KeyRing from Manager.
 type KeyRingRequest struct {
-	PrincipalPubHex string
-	IssuedAt        int64
-	ExpiresAt       int64
-	Grants          []KeyRingGrantRequest
+	PrincipalPubHex         string
+	IssuedAt                int64
+	ExpiresAt               int64
+	Grants                  []KeyRingGrantRequest
+	AllowOwnerVaultInternal bool `json:"-"` // internal local-owner self-evaluation only (never external KeyRings)
 }
 
 func normalizeKeyRingScope(sc KeyRingScope) KeyRingScope {
@@ -320,6 +321,13 @@ func (m *Manager) IssueKeyRing(
 	scopes := make([]ClearanceGrantScope, 0, len(req.Grants))
 
 	for _, grReq := range req.Grants {
+		if !req.AllowOwnerVaultInternal {
+			for _, t := range grReq.AllowedTiers {
+				if t >= 80 {
+					return nil, fmt.Errorf("lattice: Locked Vault tier %d cannot be exported in a KeyRing", t)
+				}
+			}
+		}
 		gr, sc, err := m.buildClearanceGrant(ctx, grReq)
 		if err != nil {
 			return nil, err
@@ -456,8 +464,10 @@ type cachedDerivedKey32 struct {
 type KeyRingSession struct {
 	kr        *KeyRing
 	manifests map[string]*Manifest
-	tierKeys  map[tierEpochCacheKey]cachedDerivedKey32
-	domKeys   map[domainEpochCacheKey]cachedDerivedKey32
+	sigErr    error
+	sigDone   bool
+	tierKeys  map[tierEpochCacheKey]*cachedDerivedKey32
+	domKeys   map[domainEpochCacheKey]*cachedDerivedKey32
 }
 
 // NewKeyRingSession creates a batch GGM decryption session for kr and manifests.
@@ -465,30 +475,63 @@ func NewKeyRingSession(kr *KeyRing, manifests map[string]*Manifest) *KeyRingSess
 	return &KeyRingSession{
 		kr:        kr,
 		manifests: manifests,
-		tierKeys:  make(map[tierEpochCacheKey]cachedDerivedKey32, 8),
-		domKeys:   make(map[domainEpochCacheKey]cachedDerivedKey32, 8),
+		tierKeys:  make(map[tierEpochCacheKey]*cachedDerivedKey32, 8),
+		domKeys:   make(map[domainEpochCacheKey]*cachedDerivedKey32, 8),
 	}
 }
 
-// Close scrubs all memoized GGM epoch keys from memory.
+// Close scrubs all memoized GGM epoch keys in place from heap memory.
 func (s *KeyRingSession) Close() {
 	if s == nil {
 		return
 	}
 	for k, v := range s.tierKeys {
-		core.Zero32Array(&v.key)
+		if v != nil {
+			core.Zero32Array(&v.key)
+		}
 		delete(s.tierKeys, k)
 	}
 	for k, v := range s.domKeys {
-		core.Zero32Array(&v.key)
+		if v != nil {
+			core.Zero32Array(&v.key)
+		}
 		delete(s.domKeys, k)
 	}
+}
+
+func validateKeyRingForOpen(kr *KeyRing) error {
+	if kr == nil {
+		return nil
+	}
+	if strings.TrimSpace(kr.ClearanceRoot) != "" {
+		wantRoot, err := ComputeClearanceRoot(kr.Scope)
+		if err != nil {
+			return err
+		}
+		if !strings.EqualFold(wantRoot, strings.TrimSpace(kr.ClearanceRoot)) {
+			return fmt.Errorf("lattice: KeyRing clearanceRoot mismatch (got %s, want %s)", kr.ClearanceRoot, wantRoot)
+		}
+		if err := verifyKeyRingGrantsParity(kr); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(kr.SignatureHex) != "" || strings.TrimSpace(kr.IssuerPubHex) != "" {
+		return VerifyKeyRingSignature(kr, "")
+	}
+	return nil
 }
 
 // Open decrypts env using memoized GGM binary-HKDF keys derived strictly from s.kr.
 func (s *KeyRingSession) Open(env *SealedEnvelope) ([]byte, bool, error) {
 	if s == nil || env == nil || s.kr == nil {
 		return nil, false, nil
+	}
+	if !s.sigDone {
+		s.sigErr = validateKeyRingForOpen(s.kr)
+		s.sigDone = true
+	}
+	if s.sigErr != nil {
+		return nil, false, s.sigErr
 	}
 	if env.Scheme != SchemeV4GGM {
 		return nil, false, fmt.Errorf("lattice: OpenWithKeyRing requires %s envelope (got %q)", SchemeV4GGM, env.Scheme)
@@ -513,7 +556,7 @@ func (s *KeyRingSession) Open(env *SealedEnvelope) ([]byte, bool, error) {
 			if err != nil {
 				return nil, false, err
 			}
-			cachedLvl = cachedDerivedKey32{key: lvlKey, ok: okLvl}
+			cachedLvl = &cachedDerivedKey32{key: lvlKey, ok: okLvl}
 			s.tierKeys[tk] = cachedLvl
 		}
 		if !cachedLvl.ok {
@@ -526,7 +569,7 @@ func (s *KeyRingSession) Open(env *SealedEnvelope) ([]byte, bool, error) {
 			if err != nil {
 				return nil, false, err
 			}
-			cachedDom = cachedDerivedKey32{key: domKey, ok: okDom}
+			cachedDom = &cachedDerivedKey32{key: domKey, ok: okDom}
 			s.domKeys[dk] = cachedDom
 		}
 		if !cachedDom.ok {
@@ -553,6 +596,9 @@ func (s *KeyRingSession) Open(env *SealedEnvelope) ([]byte, bool, error) {
 func OpenWithKeyRing(env *SealedEnvelope, kr *KeyRing, manifests map[string]*Manifest) ([]byte, bool, error) {
 	if env == nil || kr == nil {
 		return nil, false, nil
+	}
+	if err := validateKeyRingForOpen(kr); err != nil {
+		return nil, false, err
 	}
 	if env.Scheme != SchemeV4GGM {
 		return nil, false, fmt.Errorf("lattice: OpenWithKeyRing requires %s envelope (got %q)", SchemeV4GGM, env.Scheme)

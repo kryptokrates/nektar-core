@@ -168,6 +168,9 @@ func maskSafePublicHex(text string) string {
 	last := 0
 	for _, loc := range locs {
 		start, end := loc[0], loc[1]
+		if start > 0 && s[start-1] == '.' {
+			continue
+		}
 		prefixStart := max(start-32, 0)
 		prefix := s[prefixStart:start]
 		if secretContextWordRe.MatchString(prefix) {
@@ -241,10 +244,13 @@ func shannonEntropy(s string) float64 {
 }
 
 func isPlaceholder(v string) bool {
-	low := strings.ToLower(strings.TrimSpace(v))
-	return strings.Contains(low, "example") || strings.Contains(low, "placeholder") ||
-		strings.Contains(low, "changeme") || strings.HasPrefix(low, "xxx") ||
-		strings.HasPrefix(low, "<redacted")
+	low := strings.ToLower(strings.Trim(strings.TrimSpace(v), `"'<>`))
+	switch low {
+	case "example", "placeholder", "changeme", "your_api_key", "your-api-key", "replace_me", "replace-me", "todo":
+		return true
+	}
+	return strings.HasPrefix(low, "redacted") || strings.HasPrefix(low, "your_") || strings.HasPrefix(low, "your-") ||
+		strings.Trim(low, "x") == ""
 }
 
 func countMeaningfulWords(s string) int {

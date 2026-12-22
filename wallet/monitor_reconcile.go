@@ -343,7 +343,9 @@ func (m *Monitor) isInputSpentByCompetingTx(ctx context.Context, txid, srcID str
 	var sats uint64
 	var lockBytes []byte
 	if m.engine.sqlDB != nil {
-		_ = m.engine.sqlDB.QueryRowContext(ctx, `SELECT satoshis, lock_script FROM wallet_outputs WHERE txid = ? AND vout = ? LIMIT 1`, srcID, vout).Scan(&sats, &lockBytes)
+		if qErr := m.engine.sqlDB.QueryRowContext(ctx, `SELECT satoshis, locking_script FROM wallet_outputs WHERE txid = ? AND vout = ? LIMIT 1`, srcID, vout).Scan(&sats, &lockBytes); qErr != nil {
+			return false
+		}
 	}
 	if len(lockBytes) == 0 {
 		return false

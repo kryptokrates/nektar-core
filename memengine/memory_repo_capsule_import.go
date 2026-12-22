@@ -708,6 +708,14 @@ func checkOutboundCapsuleSecrets(repo string, capObj *memrepo.MemoryCapsule) err
 			return fmt.Errorf("memory: outbound %s#%d blocked by secret scrubber (%s)", repo, f.Seq, strings.Join(res.BlockedRules, ", "))
 		}
 	}
+	for _, b := range capObj.Blobs {
+		if b.Redacted || b.Encrypted || len(b.Inline) == 0 {
+			continue
+		}
+		if res := policy.Scrub(string(b.Inline)); res.Verdict == policy.ScrubBlocked {
+			return fmt.Errorf("memory: outbound blob %s (%s) blocked by secret scrubber (%s)", repo, b.Path, strings.Join(res.BlockedRules, ", "))
+		}
+	}
 	return nil
 }
 

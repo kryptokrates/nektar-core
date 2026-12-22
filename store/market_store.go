@@ -302,7 +302,6 @@ func migrateMarketTx(tx *sql.Tx, userVer int) error {
 			return ensureColumnTx(tx, "deals", "confirm_height", "INTEGER NOT NULL DEFAULT 0")
 		}},
 		{5, migrateMarketV5Tx},
-		{8, migrateEconomicsTx},
 		{11, migrateMarketV11Tx},
 	}
 	for _, step := range steps {
@@ -312,7 +311,17 @@ func migrateMarketTx(tx *sql.Tx, userVer int) error {
 			}
 		}
 	}
-	return nil
+	_, err := tx.ExecContext(context.Background(), `
+		DROP TABLE IF EXISTS deals;
+		DROP TABLE IF EXISTS approvals;
+		DROP TABLE IF EXISTS obligations;
+		DROP TABLE IF EXISTS pending_sales;
+		DROP TABLE IF EXISTS unmatched_wants;
+		DROP TABLE IF EXISTS spend_reservations;
+		DROP TABLE IF EXISTS muted_sellers;
+		DROP TABLE IF EXISTS spend_ledger;
+	`)
+	return err
 }
 
 func migrateMarketV2Tx(tx *sql.Tx, userVer int) error {

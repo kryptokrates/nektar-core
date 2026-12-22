@@ -16,9 +16,10 @@ type LatticeDomainEdge struct {
 
 // LatticeShardState persists per-shard CLKA epoch & domain DAG topology (zero raw keys stored).
 type LatticeShardState struct {
-	Shard       string              `json:"shard"`
-	Epoch       uint64              `json:"epoch"`
-	DomainEdges []LatticeDomainEdge `json:"domainEdges,omitempty"`
+	Shard              string              `json:"shard"`
+	Epoch              uint64              `json:"epoch"`
+	CounterpartyPubHex string              `json:"counterpartyPubHex,omitempty"`
+	DomainEdges        []LatticeDomainEdge `json:"domainEdges,omitempty"`
 }
 
 // TransitionRow stores one canonical CBOR Merkle Automaton state transition (q_i, sigma, q_j, t, h_i).
@@ -55,9 +56,10 @@ CREATE TABLE IF NOT EXISTS transitions (
 CREATE INDEX IF NOT EXISTS idx_transitions_hash ON transitions(hash);
 
 CREATE TABLE IF NOT EXISTS lattice_states (
-	shard      TEXT PRIMARY KEY,
-	epoch      INTEGER NOT NULL DEFAULT 1,
-	edges_json BLOB NOT NULL
+	shard                TEXT PRIMARY KEY,
+	epoch                INTEGER NOT NULL DEFAULT 1,
+	counterparty_pub_hex TEXT NOT NULL DEFAULT '',
+	edges_json           BLOB NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS adjudication_transitions (
@@ -85,6 +87,7 @@ CREATE INDEX IF NOT EXISTS idx_adj_transitions_unanchored ON adjudication_transi
 		{"anchors", "mmr_root", "TEXT NOT NULL DEFAULT ''"},
 		{"pending_anchors", "state_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"pending_anchors", "mmr_root", "TEXT NOT NULL DEFAULT ''"},
+		{"lattice_states", "counterparty_pub_hex", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, c := range cols {
 		if err := ensureColumnTx(tx, c.table, c.col, c.def); err != nil {
@@ -242,7 +245,7 @@ func (d *DB) GetFragmentByLeaf(shard, leaf string) (FragmentRecord, error) {
 func (d *DB) LoadLatticeStates() ([]LatticeShardState, error) {
 	rdb, release := d.rdb()
 	defer release()
-	rows, err := rdb.QueryContext(context.Background(), `SELECT shard, epoch, edges_json FROM lattice_states ORDER BY shard ASC`)
+	rows, err := rdb.QueryContext(context.Background(), `SELECT shard, epoch, COALESCE(counterparty_pub_hex, ''), edges_json FROM lattice_states ORDER BY shard ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +254,7 @@ func (d *DB) LoadLatticeStates() ([]LatticeShardState, error) {
 	for rows.Next() {
 		var st LatticeShardState
 		var edgesRaw []byte
-		if err := rows.Scan(&st.Shard, &st.Epoch, &edgesRaw); err != nil {
+		if err := rows.Scan(&st.Shard, &st.Epoch, &st.CounterpartyPubHex, &edgesRaw); err != nil {
 			return nil, err
 		}
 		if len(edgesRaw) > 0 {
@@ -262,7 +265,7 @@ func (d *DB) LoadLatticeStates() ([]LatticeShardState, error) {
 	return out, rows.Err()
 }
 
-// SaveLatticeState persists a shard's CLKA epoch and domain DAG edges (zero raw keys stored!).
+// SaveLatticeState persists a shard's CLKA epoch, counterparty pubkey, and domain DAG edges (zero raw keys stored!).
 func (d *DB) SaveLatticeState(st LatticeShardState) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -270,7 +273,7 @@ func (d *DB) SaveLatticeState(st LatticeShardState) error {
 	if err != nil {
 		return err
 	}
-	_, err = d.sql.ExecContext(context.Background(), `INSERT OR REPLACE INTO lattice_states (shard, epoch, edges_json) VALUES (?, ?, ?)`, st.Shard, st.Epoch, raw)
+	_, err = d.sql.ExecContext(context.Background(), `INSERT OR REPLACE INTO lattice_states (shard, epoch, counterparty_pub_hex, edges_json) VALUES (?, ?, ?, ?)`, st.Shard, st.Epoch, st.CounterpartyPubHex, raw)
 	return err
 }
 

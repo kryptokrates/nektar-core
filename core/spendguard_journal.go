@@ -295,14 +295,18 @@ func (g *SpendGuard) appendEntryLocked(entry spendLogEntry) error {
 		if err != nil {
 			return fmt.Errorf("spendguard: open journal: %w", err)
 		}
+		_ = HardenSecretFileACL(g.statePath)
 		g.logFile = f
 	}
-	if _, wErr := g.logFile.Write(line); wErr != nil {
+	if n, wErr := g.logFile.Write(line); wErr != nil {
+		if n > 0 {
+			g.corruptErr = fmt.Errorf("%w: partial journal write: %w", ErrSpendStateCorrupt, wErr)
+		}
 		_ = g.logFile.Close()
 		g.logFile = nil
 		return fmt.Errorf("spendguard: write journal: %w", wErr)
 	}
-	if os.Getenv("NEKTAR_SPENDGUARD_FSYNC") == "1" {
+	if os.Getenv("NEKTAR_SPENDGUARD_NO_FSYNC") != "1" && (g.killPath != "" || os.Getenv("NEKTAR_SPENDGUARD_FSYNC") == "1") {
 		if sErr := g.logFile.Sync(); sErr != nil {
 			return fmt.Errorf("spendguard: sync journal: %w", sErr)
 		}
@@ -392,11 +396,18 @@ func (g *SpendGuard) compactLocked(triggerEntry spendLogEntry) error {
 	}
 	tmpPath := tmpFile.Name()
 	_, wErr := tmpFile.Write(buf.Bytes())
+	var sErr error
+	if wErr == nil {
+		sErr = tmpFile.Sync()
+	}
 	cErr := tmpFile.Close()
-	if wErr != nil || cErr != nil {
+	if wErr != nil || sErr != nil || cErr != nil {
 		_ = os.Remove(tmpPath)
 		if wErr != nil {
 			return fmt.Errorf("spendguard: write temp journal: %w", wErr)
+		}
+		if sErr != nil {
+			return fmt.Errorf("spendguard: sync temp journal: %w", sErr)
 		}
 		return fmt.Errorf("spendguard: close temp journal: %w", cErr)
 	}
@@ -405,5 +416,6 @@ func (g *SpendGuard) compactLocked(triggerEntry spendLogEntry) error {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("spendguard: commit compacted journal: %w", err)
 	}
+	_ = HardenSecretFileACL(g.statePath)
 	return nil
 }

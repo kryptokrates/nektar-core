@@ -17,6 +17,7 @@ import (
 	"github.com/lightwebinc/bcommon/pushdrop"
 
 	"github.com/kryptokrates/nektar-core/bstack"
+	"github.com/kryptokrates/nektar-core/core"
 )
 
 const (
@@ -334,13 +335,24 @@ func parseSSEListParam(raw string, maxItems int) ([]string, bool) {
 }
 
 func sseClientIP(r *http.Request) (ip string, isLoopback bool) {
+	if core.IsStrictDirectLoopback(r) {
+		host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+		if err != nil {
+			host = strings.TrimSpace(r.RemoteAddr)
+		}
+		return host, true
+	}
+	for _, hdr := range []string{"X-Forwarded-For", "X-Real-IP"} {
+		if raw := strings.TrimSpace(r.Header.Get(hdr)); raw != "" {
+			first, _, _ := strings.Cut(raw, ",")
+			if ipStr := strings.TrimSpace(first); ipStr != "" {
+				return ipStr, false
+			}
+		}
+	}
 	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
 	if err != nil {
 		host = strings.TrimSpace(r.RemoteAddr)
-	}
-	parsed := net.ParseIP(host)
-	if parsed != nil && parsed.IsLoopback() {
-		return parsed.String(), true
 	}
 	return host, false
 }
@@ -429,11 +441,12 @@ func (h *sseTopicHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	topics, topicWildcard := parseSSEListParam(r.URL.Query().Get("topics"), maxSSETopicsPerSub)
 	keys, _ := parseSSEListParam(r.URL.Query().Get("keys"), maxSSEKeysPerSub)
-	// Legacy compatibility: if neither topics nor keys is specified (or topics=*), subscribe as topic wildcard.
-	// Scoped wakeup-only clients passing ?keys=... NEVER receive the global carrier firehose!
-	wildcard := topicWildcard || (len(topics) == 0 && len(keys) == 0)
-
 	clientIP, isLoopback := sseClientIP(r)
+	wildcard := topicWildcard || (len(topics) == 0 && len(keys) == 0)
+	if wildcard && !isLoopback {
+		http.Error(w, "explicit ?topics= or ?keys= parameter required for non-loopback SSE clients", http.StatusBadRequest)
+		return
+	}
 	enforcePerClient := !isLoopback
 	sub := &sseTopicSub{
 		topics:    topics,

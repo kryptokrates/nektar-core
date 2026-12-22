@@ -35,14 +35,22 @@ func chronicleVerifyInput(tx *transaction.Transaction, vin int, prevOut *transac
 		return errors.New("wallet: invalid script verification arguments")
 	}
 	flags := scriptflag.EnableSighashForkID |
-		scriptflag.VerifyBip143SigHash |
 		scriptflag.UTXOAfterGenesis |
 		scriptflag.UTXOAfterChronicle |
+		scriptflag.Genesis |
 		scriptflag.Chronicle |
-		scriptflag.VerifyStrictEncoding
+		scriptflag.VerifyStrictEncoding |
+		scriptflag.VerifyDERSignatures |
+		scriptflag.VerifyLowS |
+		scriptflag.VerifyMinimalData |
+		scriptflag.VerifySigPushOnly |
+		scriptflag.VerifyNullFail |
+		scriptflag.Bip16 |
+		scriptflag.VerifyCleanStack
 	return interpreter.NewEngine().Execute(
 		interpreter.WithTx(tx, vin, prevOut),
 		interpreter.WithFlags(flags),
+		interpreter.WithAfterChronicle(),
 	)
 }
 

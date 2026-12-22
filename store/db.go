@@ -245,6 +245,11 @@ func (d *DB) CheckpointWAL(ctx context.Context) (int64, error) { //nolint:contex
 	if d == nil || d.path == "" || d.path == ":memory:" || d.closed.Load() {
 		return 0, nil
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed.Load() {
+		return 0, nil
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -258,12 +263,22 @@ func (d *DB) CheckpointWAL(ctx context.Context) (int64, error) { //nolint:contex
 }
 
 func (d *DB) Close() error {
-	d.closed.Store(true)
+	if d == nil {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed.Swap(true) {
+		return nil
+	}
 	if d.readSQL != nil && d.readSQL != d.sql {
 		_ = d.readSQL.Close()
 	}
 	if d.path != ":memory:" && d.sql != nil {
 		_, _ = d.sql.ExecContext(context.Background(), `PRAGMA wal_checkpoint(TRUNCATE)`)
+	}
+	if d.sql == nil {
+		return nil
 	}
 	return d.sql.Close()
 }
@@ -382,7 +397,7 @@ CREATE TABLE IF NOT EXISTS kv (
 );
 `
 
-const latestStoreUserVersion = 21
+const latestStoreUserVersion = 22
 
 func (d *DB) migrate() error {
 	ctx := context.Background()
@@ -429,10 +444,14 @@ func (d *DB) migrate() error {
 		if err := migrateTracesTx(tx); err != nil {
 			return err
 		}
-		if err := migrateSubscriptionsTx(tx); err != nil {
-			return err
+		if _, err := tx.ExecContext(ctx, `
+			DROP TABLE IF EXISTS economics_events;
+			DROP TABLE IF EXISTS subscriptions;
+			DROP TABLE IF EXISTS subscription_events;
+		`); err != nil {
+			return fmt.Errorf("store: drop retired tables: %w", err)
 		}
-		return migrateBRC181Tx(tx)
+		return migrateEscalationsTx(tx)
 	})
 }
 

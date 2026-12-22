@@ -144,6 +144,7 @@ type Config struct {
 type Manager struct {
 	cfg Config
 
+	runMu  sync.Mutex
 	mu     sync.Mutex
 	status Status
 
@@ -397,6 +398,8 @@ func (m *Manager) BackupNow(ctx context.Context) (*Result, error) {
 	if m == nil {
 		return nil, errors.New("backup: no backup sink configured (set NEKTAR_BACKUP_DIR or enable in Settings)")
 	}
+	m.runMu.Lock()
+	defer m.runMu.Unlock()
 	m.mu.Lock()
 	sink := m.cfg.Sink
 	keep := m.cfg.Keep

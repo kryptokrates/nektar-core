@@ -52,13 +52,23 @@ func mergeRotationLineageBEEF(beef, lastBeef []byte, tx *transaction.Transaction
 // ownership from the current ownerPkh to newOwnerPubOrPKHHex (33-byte compressed pubkey hex
 // or 20-byte PKH hex), preserving n, R, Rp, and immutable GenesisOwner shard identity.
 func (s *Service) RotateShardOwner(ctx context.Context, shard string, newOwnerPubOrPKHHex string) (*store.BatchAnchor, error) {
-	unlock := s.lockShard(shard)
-	defer unlock()
+	unlockAnchor := s.lockAnchor(shard)
+	defer unlockAnchor()
 
 	newOwnerPKH, err := parseRotateOwnerPKH(newOwnerPubOrPKHHex)
 	if err != nil {
 		return nil, err
 	}
+
+	unlockShard := s.lockShard(shard)
+	shardLocked := true
+	releaseShard := func() {
+		if shardLocked {
+			shardLocked = false
+			unlockShard()
+		}
+	}
+	defer releaseShard()
 
 	anchors, err := s.db.ListAnchors(shard)
 	if err != nil {
@@ -131,10 +141,15 @@ func (s *Service) RotateShardOwner(ctx context.Context, shard string, newOwnerPu
 	}); err != nil {
 		return nil, fmt.Errorf("memory: persist pending anchor rotation: %w", err)
 	}
+	// Release lockShard across slow network broadcast & BUMP finalization (lockAnchor stays held).
+	releaseShard()
 	txid, err := s.port.Broadcast(ctx, cRes.Tx, cRes.FeeSats, cRes.SpendSats)
 	if err != nil {
 		if errors.Is(err, nwallet.ErrSpendRejected) {
-			if dErr := s.db.DeletePendingAnchor(shard, last.N); dErr != nil {
+			u := s.lockShard(shard)
+			dErr := s.db.DeletePendingAnchor(shard, last.N)
+			u()
+			if dErr != nil {
 				return nil, errors.Join(err, fmt.Errorf("memory: delete pending anchor rotation (%s, n=%d): %w", shard, last.N, dErr))
 			}
 		}
@@ -148,6 +163,8 @@ func (s *Service) RotateShardOwner(ctx context.Context, shard string, newOwnerPu
 	// verifiers can execute the post-Chronicle Script VM across every Rotate() hop back to n-1.
 	beef = mergeRotationLineageBEEF(beef, last.Beef, cRes.Tx)
 	refreshedMeta := s.attachAnchorBlockHeaderMeta(ctx, last.BatchMetaJSON, beef, settled, height)
+	unlockShard = s.lockShard(shard)
+	shardLocked = true
 	if err := s.db.UpdateAnchorHeadWithOpts(store.AnchorHeadUpdate{
 		Shard:         shard,
 		N:             last.N,

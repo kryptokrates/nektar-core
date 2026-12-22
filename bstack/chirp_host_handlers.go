@@ -87,13 +87,14 @@ func (h *ChirpHost) handleUploadCreate(w http.ResponseWriter, r *http.Request) {
 					fmt.Sprintf("free bstore tier is capped at %d bytes; pay %d sats via BRC-105 X-BSV-Payment", q.FreeTierMaxBytes, requiredSats),
 				)
 			}
-			if payVerifier != nil {
-				if err := payVerifier(ctx, ownerLower, requiredSats, payHdr, h.consumeIssuedPrefixFor(ownerLower)); err != nil {
-					return h.issuePaymentChallenge(ownerLower, requiredSats, "bstore payment rejected: "+err.Error())
-				}
-				h.paidUploads.Add(1)
-				h.satsEarned.Add(requiredSats)
+			if payVerifier == nil {
+				return auth104.Error(http.StatusServiceUnavailable, "ERR_PAYMENT_VERIFIER_UNCONFIGURED", "paid CHIRP uploads are unavailable because no payment verifier is configured")
 			}
+			if err := payVerifier(ctx, ownerLower, requiredSats, payHdr, h.consumeIssuedPrefixFor(ownerLower)); err != nil {
+				return h.issuePaymentChallenge(ownerLower, requiredSats, "bstore payment rejected: "+err.Error())
+			}
+			h.paidUploads.Add(1)
+			h.satsEarned.Add(requiredSats)
 		}
 		now := time.Now()
 		var idBuf [16]byte

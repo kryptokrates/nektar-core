@@ -4,26 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"time"
 )
 
-const brc181Schema = `
-CREATE TABLE IF NOT EXISTS brc181_allowances (
-	account_id   INTEGER NOT NULL,
-	origin_token TEXT NOT NULL,
-	state_json   BLOB NOT NULL,
-	updated_at   INTEGER NOT NULL,
-	PRIMARY KEY (account_id, origin_token)
-);
-
-CREATE TABLE IF NOT EXISTS brc181_accepted_envelopes (
-	envelope_sha256 TEXT PRIMARY KEY,
-	account_id      INTEGER NOT NULL,
-	origin_token    TEXT NOT NULL,
-	issued_at       INTEGER NOT NULL,
-	nonce           TEXT NOT NULL,
-	accepted_at     INTEGER NOT NULL
-);
+const escalationsSchema = `
+DROP TABLE IF EXISTS brc181_allowances;
+DROP TABLE IF EXISTS brc181_accepted_envelopes;
 
 CREATE TABLE IF NOT EXISTS brc181_escalations (
 	id                TEXT PRIMARY KEY,
@@ -52,122 +37,30 @@ CREATE INDEX IF NOT EXISTS idx_brc181_escalations_status_created
 	ON brc181_escalations(status, created_at DESC);
 `
 
-func migrateBRC181Tx(tx *sql.Tx) error {
-	_, err := tx.ExecContext(context.Background(), brc181Schema)
+func migrateEscalationsTx(tx *sql.Tx) error {
+	_, err := tx.ExecContext(context.Background(), escalationsSchema)
 	return err
 }
 
-// LoadBRC181AllowanceState loads persisted BRC-181 allowance ledger state for (accountID, originToken).
-func (d *DB) LoadBRC181AllowanceState(accountID int64, originToken string) ([]byte, bool, error) {
-	rdb, release := d.rdb()
-	defer release()
-	var raw []byte
-	err := rdb.QueryRowContext(
-		context.Background(),
-		`SELECT state_json FROM brc181_allowances WHERE account_id = ? AND origin_token = ?`,
-		accountID, originToken,
-	).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	return raw, true, nil
-}
-
-// SaveBRC181AllowanceState durably persists BRC-181 allowance counters, freeze state, reservations,
-// and supersession high-water marks in SQLite WAL so restarts cannot reset caps or unfreeze breakers.
-func (d *DB) SaveBRC181AllowanceState(accountID int64, originToken string, stateJSON []byte) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	_, err := d.sql.ExecContext(
-		context.Background(),
-		`INSERT OR REPLACE INTO brc181_allowances (account_id, origin_token, state_json, updated_at) VALUES (?, ?, ?, ?)`,
-		accountID, originToken, stateJSON, time.Now().Unix(),
-	)
-	return err
-}
-
-// ListBRC181AllowanceStates returns all persisted BRC-181 allowance state blobs for health inspection.
-func (d *DB) ListBRC181AllowanceStates() ([][]byte, error) {
-	rdb, release := d.rdb()
-	defer release()
-	rows, err := rdb.QueryContext(context.Background(), `SELECT state_json FROM brc181_allowances ORDER BY updated_at DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out [][]byte
-	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		out = append(out, append([]byte(nil), raw...))
-	}
-	return out, rows.Err()
-}
-
-// ClaimBRC181Envelope atomically claims an accepted BRC-181 policy envelope digest so one envelope
-// can never authorize two separate allowance ledgers across restarts (BRC-181 §9).
-// Returns (true, nil) if this exact digest was already claimed previously.
-func (d *DB) ClaimBRC181Envelope(digestHex string, accountID int64, originToken string, issuedAt int64, nonce string) (bool, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	res, err := d.sql.ExecContext(
-		context.Background(),
-		`INSERT OR IGNORE INTO brc181_accepted_envelopes (envelope_sha256, account_id, origin_token, issued_at, nonce, accepted_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		digestHex, accountID, originToken, issuedAt, nonce, time.Now().Unix(),
-	)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	return n == 0, nil
-}
-
-// HasBRC181Envelope reports whether envelope digestHex has already been accepted into a ledger.
-func (d *DB) HasBRC181Envelope(digestHex string) (bool, error) {
-	rdb, release := d.rdb()
-	defer release()
-	var exists int
-	err := rdb.QueryRowContext(
-		context.Background(),
-		`SELECT 1 FROM brc181_accepted_envelopes WHERE envelope_sha256 = ?`,
-		digestHex,
-	).Scan(&exists)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-// BRC181EscalationRecord is one durably held attended BRC-181 §5.2 / Door Gate ESCALATE referral.
-// RequestJSON is NEVER exposed on public list APIs and is scrubbed unconditionally to `{}`
-// upon transitioning to any terminal status so GGM KeyRing seeds or request payloads never linger in SQLite.
+// BRC181EscalationRecord persists an attended operator escalation (Secret Door Top-tier unlock
+// or iLang f_v5 M6/M7 safety gate). RequestJSON is never exposed on list APIs and is scrubbed to `{}`
+// upon transitioning to any terminal status.
 type BRC181EscalationRecord struct {
 	ID               string `json:"id"`
-	Kind             string `json:"kind"`   // vault_cosign | autonomous_action | door_unlock
+	Kind             string `json:"kind"`   // door_unlock | ilang_judge
 	Status           string `json:"status"` // pending | deciding | approved_executed | approved_rejected_on_reentry | denied | uncertain | expired
 	VaultID          string `json:"vaultId,omitempty"`
 	AccountID        int64  `json:"accountId"`
 	OriginToken      string `json:"originToken"`
 	Shard            string `json:"shard,omitempty"`
-	EscalationKind   string `json:"escalationKind"`   // over_per_tx | off_allowlist | over_per_tx_and_off_allowlist
-	EscalationReason string `json:"escalationReason"` // normative BRC-181 reason
+	EscalationKind   string `json:"escalationKind"`
+	EscalationReason string `json:"escalationReason"`
 	AmountSats       int64  `json:"amountSats"`
 	FeeSats          int64  `json:"feeSats"`
 	DestSummary      string `json:"destSummary"`
 	PolicyDigestHex  string `json:"policyDigestHex"`
 	RequestSHA256    string `json:"requestSha256"`
-	RequestJSON      []byte `json:"-"` // NEVER serialized to HTTP JSON!
+	RequestJSON      []byte `json:"-"`
 	ResultTxID       string `json:"resultTxid,omitempty"`
 	ResultError      string `json:"resultError,omitempty"`
 	OperatorNote     string `json:"operatorNote,omitempty"`
@@ -176,7 +69,6 @@ type BRC181EscalationRecord struct {
 	DecidedAt        int64  `json:"decidedAt,omitempty"`
 }
 
-// CreateBRC181Escalation durably holds a new pending BRC-181 ESCALATE referral without signing or debiting.
 func (d *DB) CreateBRC181Escalation(rec BRC181EscalationRecord) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -202,7 +94,6 @@ func (d *DB) CreateBRC181Escalation(rec BRC181EscalationRecord) error {
 	return err
 }
 
-// GetBRC181Escalation loads a single escalation record by ID (internal use; includes RequestJSON while pending).
 func (d *DB) GetBRC181Escalation(id string) (*BRC181EscalationRecord, bool, error) {
 	rdb, release := d.rdb()
 	defer release()
@@ -230,7 +121,6 @@ func (d *DB) GetBRC181Escalation(id string) (*BRC181EscalationRecord, bool, erro
 	return &rec, true, nil
 }
 
-// ListBRC181Escalations returns sanitized escalation summaries (NEVER loading request_json) ordered newest-first.
 func (d *DB) ListBRC181Escalations(status, vaultID string, limit int) ([]BRC181EscalationRecord, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -275,9 +165,6 @@ func (d *DB) ListBRC181Escalations(status, vaultID string, limit int) ([]BRC181E
 	return out, rows.Err()
 }
 
-// ClaimBRC181EscalationForDecision atomically transitions an unexpired 'pending' escalation to
-// 'deciding' (RowsAffected == 1) under d.mu so concurrent double-clicks or multi-tab operator
-// approvals can NEVER execute the same spend twice.
 func (d *DB) ClaimBRC181EscalationForDecision(id string, nowUnix int64) (*BRC181EscalationRecord, bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -314,8 +201,6 @@ func (d *DB) ClaimBRC181EscalationForDecision(id string, nowUnix int64) (*BRC181
 	return &rec, true, nil
 }
 
-// FinalizeBRC181Escalation transitions an escalation to its terminal status and unconditionally
-// scrubs request_json to `{}` so raw KeyRing seeds or agent payloads never persist in history.
 func (d *DB) FinalizeBRC181Escalation(id, status, resultTxID, resultError, note string, decidedAt int64) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -329,7 +214,6 @@ func (d *DB) FinalizeBRC181Escalation(id, status, resultTxID, resultError, note 
 	return err
 }
 
-// ExpireStaleBRC181Escalations transitions expired 'pending' escalations to 'expired' and scrubs request_json.
 func (d *DB) ExpireStaleBRC181Escalations(nowUnix int64) (int64, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -346,8 +230,6 @@ func (d *DB) ExpireStaleBRC181Escalations(nowUnix int64) (int64, error) {
 	return res.RowsAffected()
 }
 
-// RecoverStaleBRC181Escalations sweeps crash-stranded 'deciding' rows and expired 'pending' rows on daemon startup,
-// scrubbing request_json unconditionally so no GGM KeyRing seeds survive crashes or expiries.
 func (d *DB) RecoverStaleBRC181Escalations(nowUnix int64) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -373,7 +255,6 @@ func (d *DB) RecoverStaleBRC181Escalations(nowUnix int64) error {
 	return err
 }
 
-// CountPendingBRC181Escalations returns the count of active unexpired pending escalations.
 func (d *DB) CountPendingBRC181Escalations(nowUnix int64) int {
 	rdb, release := d.rdb()
 	defer release()

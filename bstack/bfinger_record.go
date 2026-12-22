@@ -738,12 +738,9 @@ func (p *BfingerProducer) RotateIdentity(ctx context.Context, successorPubHex st
 }
 
 // RetireProfile mints and publishes a `BfingerKindRetire` (`Kind=4`) terminal transition onto `tm_finger`.
-func (p *BfingerProducer) RetireProfile(ctx context.Context, reason string) (*BfingerPublishResult, error) {
-	body := map[string]string{"retired": "true"}
-	if strings.TrimSpace(reason) != "" {
-		body["reason"] = strings.TrimSpace(reason)
-	}
-	return p.publishTransition(ctx, BfingerKindRetire, nil, body)
+// LightBSV `bfinger` v1 requires an empty body on terminal retirement records.
+func (p *BfingerProducer) RetireProfile(ctx context.Context, _ string) (*BfingerPublishResult, error) {
+	return p.publishTransition(ctx, BfingerKindRetire, nil, nil)
 }
 
 // PublishProfile mints and publishes a `KindCreate` (`seq=1`) or `KindUpdate` (`seq=n+1`) `bfinger`

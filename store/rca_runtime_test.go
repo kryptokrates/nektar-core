@@ -92,8 +92,8 @@ func TestRCA_CorruptKVCountersFailClosed(t *testing.T) {
 	if _, err := db.sql.Exec(`INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)`, "market_daily_spend:"+today, []byte("{corrupt")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ReserveSpendAtomic("op1", 1, 10, 100, 1000); err == nil || !strings.Contains(err.Error(), "corrupt") {
-		t.Fatalf("expected ReserveSpendAtomic to fail closed on corrupt KV JSON, got err=%v", err)
+	if _, err := db.AddDailySpend("market_daily_spend", 10); err == nil || !strings.Contains(err.Error(), "corrupt") {
+		t.Fatalf("expected AddDailySpend to fail closed on corrupt KV JSON, got err=%v", err)
 	}
 }
 

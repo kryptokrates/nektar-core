@@ -34,8 +34,9 @@ type RememberInput struct {
 	Source                  string                  `json:"source,omitempty"`
 	Level                   int                     `json:"level,omitempty"`
 	Class                   string                  `json:"class,omitempty"`
-	Domain                  string                  `json:"domain,omitempty"`    // CLKA domain scope (defaults to "default" when UseGGM is set)
-	UseGGM                  bool                    `json:"useGgm,omitempty"`    // when true, seals under SchemeV4GGM binary-HKDF interval-tree keys
+	Domain                  string                  `json:"domain,omitempty"`       // CLKA domain scope (defaults to "default")
+	UseGGM                  bool                    `json:"useGgm,omitempty"`       // deprecated: GGM v4 is now the default unless LegacyV3CLKA is true
+	LegacyV3CLKA            bool                    `json:"legacyV3Clka,omitempty"` // explicit opt-in to legacy SchemeV3 CLKA
 	Public                  bool                    `json:"public,omitempty"`    // explicit opt-out of CLKA encryption-at-rest
 	BorgGroup               string                  `json:"borgGroup,omitempty"` // if set, seals via BRC-369 keyed under group epoch
 	Modality                *core.Modality          `json:"modality,omitempty"`
@@ -438,7 +439,7 @@ func (s *Service) sealRememberFragment(ctx context.Context, in RememberInput, hd
 		contentKey [32]byte
 		err        error
 	)
-	if in.UseGGM {
+	if !in.LegacyV3CLKA {
 		dom := strings.TrimSpace(in.Domain)
 		if dom == "" {
 			dom = lattice.DefaultDomain
@@ -577,7 +578,7 @@ func (s *Service) buildFullFileTreeBlob(ctx context.Context, in RememberInput, n
 			ck  [32]byte
 			err error
 		)
-		if in.UseGGM {
+		if !in.LegacyV3CLKA {
 			dom := strings.TrimSpace(in.Domain)
 			if dom == "" {
 				dom = lattice.DefaultDomain

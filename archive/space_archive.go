@@ -667,13 +667,13 @@ func verifyArchiveNoteLeaf(f ArchiveFragmentProof, hdpBytes []byte, rep *Archive
 	return wantLeaf, true
 }
 
-func verifyArchiveFragmentLeaf(f ArchiveFragmentProof, data []byte, rep *ArchiveVerifyReport) (string, bool) {
+func verifyArchiveFragmentLeaf(f ArchiveFragmentProof, ref string, data []byte, rep *ArchiveVerifyReport) (string, bool) {
 	hdpBytes, err := hex.DecodeString(strings.TrimSpace(f.HDP))
 	if err != nil || len(hdpBytes) != 32 {
 		failArchive(rep, fmt.Sprintf("record seq=%d invalid 32-byte HDP", f.Seq))
 		return "", false
 	}
-	if f.BorgGroup == "" && f.LatticeEpoch == 0 {
+	if (f.BorgGroup == "" && f.LatticeEpoch == 0) || strings.TrimSpace(ref) != "" || len(f.Data) > 0 {
 		if len(f.Provenance) == 0 || !core.VerifyHDP(data, f.Provenance, hdpBytes) {
 			failArchive(rep, fmt.Sprintf("record seq=%d content/provenance tampering detected", f.Seq))
 			return "", false
@@ -809,7 +809,7 @@ func verifyArchiveFragmentsAndBatches(
 			failArchive(rep, err.Error())
 			return false
 		}
-		wantLeaf, ok := verifyArchiveFragmentLeaf(f, data, rep)
+		wantLeaf, ok := verifyArchiveFragmentLeaf(f, ref, data, rep)
 		if !ok || !recordArchiveBatchLeaf(f, wantLeaf, anchorByN, fragsByBatch, rep) {
 			return false
 		}

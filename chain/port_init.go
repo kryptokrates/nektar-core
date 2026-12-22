@@ -366,6 +366,9 @@ func (p *Port) openEmbeddedWallet(ctx context.Context, cfg Config, dir, walletDi
 		FuelProfile:      &prof,
 		MaxUnprovenDepth: maxUnproven,
 		SpendGuard: func(txid string, feeSats, spendSats uint64, overrideGuard bool) error {
+			if err := p.guard.CheckEmergencyHalt(); err != nil {
+				return err
+			}
 			if overrideGuard {
 				return nil
 			}

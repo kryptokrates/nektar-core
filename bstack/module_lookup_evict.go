@@ -212,8 +212,6 @@ func populateIndexedRecord(rec *indexedRecord, p MarketPayload) error {
 		return populateOfferRecord(rec, p.Body)
 	case KindAttestation:
 		return populateAttestationRecord(rec, p.Body)
-	case KindFeedUpdate:
-		return populateFeedUpdateRecord(rec, p.Body)
 	case KindLawBookRelease:
 		sr, err := DecodeLawBookReleasePayload(p.Body)
 		if err != nil {
@@ -226,31 +224,9 @@ func populateIndexedRecord(rec *indexedRecord, p MarketPayload) error {
 		}
 		rec.exp = sr.Release.Exp
 		return nil
-	case KindAdjudicationHead:
-		sh, err := DecodeAdjudicationHeadPayload(p.Body)
-		if err != nil {
-			return err
-		}
-		rec.pub = sh.Head.Pub
-		rec.domains = []string{strings.ToLower(strings.TrimSpace(sh.Head.Shard))}
-		if rRoot := strings.ToLower(strings.TrimSpace(sh.Head.RulesRoot)); rRoot != "" {
-			rec.ontologyIDs = []string{rRoot}
-		}
-		rec.exp = sh.Head.Exp
-		return nil
 	default:
 		return nil
 	}
-}
-
-func populateFeedUpdateRecord(rec *indexedRecord, body []byte) error {
-	sf, err := DecodeFeedUpdatePayload(body)
-	if err != nil {
-		return err
-	}
-	rec.pub = sf.Feed.Pub
-	rec.exp = sf.Feed.Exp
-	return nil
 }
 
 func populateWantRecord(rec *indexedRecord, body []byte) error {

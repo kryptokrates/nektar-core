@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"github.com/quic-go/quic-go"
 
 	"github.com/kryptokrates/nektar-core/bstack"
+	"github.com/kryptokrates/nektar-core/core"
 )
 
 const (
@@ -207,6 +209,10 @@ func StartMesh(parent context.Context, host HostAdapter, cfg MeshConfig) (*Mesh,
 		cancel:      cancel,
 	}
 
+	if core.IsOfflineEnv() {
+		cfg.DisablePortMap = true
+		cfg.DisableLAN = true
+	}
 	if !cfg.DisablePortMap && port > 0 {
 		m.portMap = StartPortMapper(ctx, port)
 	}
@@ -551,13 +557,49 @@ func (m *Mesh) attachQUICConn(ctx context.Context, qconn *quic.Conn, isInitiator
 		return errors.New("p2pgasp: sync group not configured")
 	}
 	localPub := strings.ToLower(strings.TrimSpace(m.host.LocalPubHex()))
+	epochAuthB64 := ""
+	if strings.TrimSpace(cfg.EpochKeyB64) != "" && localPub != "" {
+		if rawAuth, sErr := cfg.SealSyncOpaque("nektar-brc103-hello-v1", localPub, []byte(strings.ToLower(cfg.GroupTag)+"|"+localPub)); sErr == nil {
+			epochAuthB64 = base64.StdEncoding.EncodeToString(rawAuth)
+		}
+	}
 	ap, err := AuthenticateQUICConn(ctx, qconn, BRC103HandshakeConfig{
-		Wallet:      m.host.Wallet(),
-		GroupTag:    cfg.GroupTag,
-		DeviceID:    cfg.LocalDeviceID,
-		Label:       cfg.LocalLabel,
-		Epoch:       cfg.Epoch,
-		IsInitiator: isInitiator,
+		Wallet:       m.host.Wallet(),
+		GroupTag:     cfg.GroupTag,
+		DeviceID:     cfg.LocalDeviceID,
+		Label:        cfg.LocalLabel,
+		Epoch:        cfg.Epoch,
+		EpochAuthB64: epochAuthB64,
+		IsInitiator:  isInitiator,
+		VerifyEpochAuth: func(peerPub, peerDeviceID, authB64 string) error {
+			cur := m.host.GroupConfig()
+			if cur == nil {
+				return errors.New("sync group unavailable")
+			}
+			if strings.TrimSpace(cur.EpochKeyB64) == "" {
+				return nil
+			}
+			if strings.TrimSpace(authB64) == "" {
+				return errors.New("missing sync group epoch key proof")
+			}
+			wire, dErr := base64.StdEncoding.DecodeString(strings.TrimSpace(authB64))
+			if dErr != nil {
+				return errors.New("malformed sync group epoch key proof")
+			}
+			// Check peer revocation using per-device awareness instead of coarse pubkey-only rejection.
+			if cur.IsPeerRevoked(peerDeviceID, peerPub) {
+				return errors.New("device revoked")
+			}
+			plain, oErr := cur.OpenSyncOpaque("nektar-brc103-hello-v1", peerPub, wire)
+			if oErr != nil {
+				return errors.New("invalid sync group epoch key proof")
+			}
+			want := strings.ToLower(cur.GroupTag) + "|" + strings.ToLower(strings.TrimSpace(peerPub))
+			if string(plain) != want {
+				return errors.New("sync group epoch key proof binding mismatch")
+			}
+			return nil
+		},
 		IsAllowed: func(peerPub, peerDeviceID string) error {
 			cur := m.host.GroupConfig()
 			if cur == nil {

@@ -334,38 +334,6 @@ func (s *Service) ReceiveArtifactViaBeefcat(ctx context.Context, r io.Reader, tr
 	return out.Bytes(), sum, nil
 }
 
-// MintAndPublishMarketCarrier mints an nk\x02 PushDrop carrier and publishes it to the overlay topic.
-func (s *Service) MintAndPublishMarketCarrier(ctx context.Context, topic string, mp bstack.MarketPayload) ([]byte, error) {
-	return s.mintAndPublishMarketCarrier(ctx, topic, mp)
-}
-
-func (s *Service) mintAndPublishMarketCarrier(ctx context.Context, topic string, mp bstack.MarketPayload) ([]byte, error) {
-	payloadBytes, err := bstack.EncodePayload(mp)
-	if err != nil {
-		return nil, err
-	}
-	postage := s.newManagedCarrierPostage(kvMarketCarrierPostage, "nektar-carrier", bstack.MarketCarrierParams, topic, 8, 1)
-	slotTx, slotVout, err := postage.SpendSlot(ctx, s.port.WalletInterface())
-	if err != nil {
-		return nil, err
-	}
-	carrierTx, err := carrier.Mint(ctx, s.port.WalletInterface(), bstack.Originator, bstack.MarketCarrierParams, payloadBytes, slotTx, slotVout)
-	if err != nil {
-		return nil, err
-	}
-	if len(carrierTx.Inputs) > 0 && carrierTx.Inputs[0].SourceTransaction == nil {
-		carrierTx.Inputs[0].SourceTransaction = slotTx
-	}
-	beef, err := carrierTx.AtomicBEEF(false)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.publishOverlayTopic(ctx, topic, beef); err != nil {
-		return nil, err
-	}
-	return beef, nil
-}
-
 func (s *Service) publishOverlayTopic(ctx context.Context, topic string, beef []byte) error {
 	s.auditMu.RLock()
 	pubFn := s.auditPublish

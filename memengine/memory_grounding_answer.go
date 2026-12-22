@@ -193,7 +193,8 @@ func classifyReceiptGroundingTier(report *reasoning.GroundingReport) string {
 func (s *Service) GroundedAnswer(ctx context.Context, in GroundedAnswerInput) (*GroundedAnswerResult, error) {
 	principal := in.Principal
 	if principal.ID == "" {
-		principal = policy.Principal{Type: "Agent", ID: "owner", Level: 100}
+		// Never silently elevate zero-value Principal{} to Locked Vault (80/100): cap at Working Memory (25).
+		principal = policy.Principal{Type: "Agent", ID: "default-agent", Level: DefaultPrivateNoteLevel}
 	}
 	callerPub := in.CallerPub
 	if callerPub == "" && !in.DisallowBorg {

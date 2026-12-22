@@ -48,6 +48,8 @@ var hardSecretRules = []hardSecretRule{
 	{id: "telegram-bot-token", re: regexp.MustCompile(`\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b`)},
 
 	// Protocol tokens, credentials & URIs
+	{id: "nektar-dock-token", re: regexp.MustCompile(`\bnktd1\.[A-Za-z0-9._-]{16,}\b`)},
+	{id: "nektar-sync-pairing-uri", re: regexp.MustCompile(`\bnektarsync1[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=-]{16,}`)},
 	{id: "nektar-proxy-cred", re: regexp.MustCompile(`\bnkt:[^\s:]{4,}:[^\s]{6,}\b`)},
 	{id: "jwt-token", re: regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)},
 	{id: "bearer-secret", re: regexp.MustCompile(`(?i)\bauthorization\s*[:=]\s*bearer\s+[A-Za-z0-9._~+/=-]{16,}`)},

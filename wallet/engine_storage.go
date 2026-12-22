@@ -645,21 +645,8 @@ func (e *Engine) MarkNoSendSubmitted(ctx context.Context, txid string) error {
 		return nil
 	}
 	txObj, _ := e.LoadParsedTx(ctx, txid)
-	if !isOverrideGuard(ctx) {
-		if feeSats <= 0 && txObj != nil {
-			feeSats = int64(ComputeTxFee(txObj))
-		}
-		uFee := uint64(max(feeSats, 0))
-		uSpend := uint64(max(extSpend, 0))
-		if e.cfg.SpendGuard != nil {
-			if err := e.cfg.SpendGuard(txid, uFee, uSpend, false); err != nil {
-				return err
-			}
-		} else if e.cfg.SpendGuardCheck != nil {
-			if err := e.cfg.SpendGuardCheck(uFee, uSpend); err != nil {
-				return err
-			}
-		}
+	if err := e.checkSendSpendGuard(ctx, txid, feeSats, extSpend, txObj); err != nil {
+		return err
 	}
 	newStatus := StatusUnproven
 	var mp *transaction.MerklePath
@@ -874,4 +861,25 @@ func (e *Engine) findTxByLockingScript(ctx context.Context, lockScriptHex string
 	}
 	beef, _ := SafeAtomicBEEF(tx)
 	return txid, vout, beef
+}
+
+func (e *Engine) checkSendSpendGuard(ctx context.Context, txid string, feeSats, extSpend int64, txObj *transaction.Transaction) error {
+	if isOverrideGuard(ctx) {
+		if e.cfg.SpendGuard == nil {
+			return nil
+		}
+		return e.cfg.SpendGuard(txid, 0, 0, true)
+	}
+	uFee := uint64(max(feeSats, 0))
+	if uFee == 0 && txObj != nil {
+		uFee = ComputeTxFee(txObj)
+	}
+	uSpend := uint64(max(extSpend, 0))
+	if e.cfg.SpendGuard != nil {
+		return e.cfg.SpendGuard(txid, uFee, uSpend, false)
+	}
+	if e.cfg.SpendGuardCheck != nil {
+		return e.cfg.SpendGuardCheck(uFee, uSpend)
+	}
+	return nil
 }

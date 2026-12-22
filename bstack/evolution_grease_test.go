@@ -237,7 +237,7 @@ func TestBoxrecAndStorerecEvolutionInterop(t *testing.T) {
 	}
 
 	// 2. storerec.Entry preserves unknown Kind (3..255) in Unknown and keys >= 16 in Extra verbatim.
-	bucket := NormalizeBstoreBucket("nektar")
+	bucket := "nektar_" + deterministicLetters10("bstore:nektar")
 	entry := &storerec.Entry{
 		Bucket:  bucket,
 		ID:      storerec.BucketID([32]byte{0x42}, 0),

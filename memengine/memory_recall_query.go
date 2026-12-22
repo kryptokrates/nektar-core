@@ -510,41 +510,8 @@ func (s *Service) recallKeywordQuery(ctx context.Context, in RecallInput, qctx r
 		}
 		items = append(items, it)
 		s.logAccessEvent(ctx, qctx.action, ar.rec.Shard, ar.rec.Seq, qctx.principal, true)
-		s.recordConsumedDealFromFragment(ar.rec)
 	}
 	return items
-}
-
-func (s *Service) recordConsumedDealFromFragment(rec store.FragmentRecord) {
-	if s == nil || s.db == nil {
-		return
-	}
-	dealID := ""
-	sellerPub := ""
-	if len(rec.Provenance) > 0 {
-		if prov, err := core.ParseProvenance(rec.Provenance); err == nil {
-			sellerPub = prov.SignerPub
-			if after, ok := strings.CutPrefix(prov.Source, "market:"); ok {
-				dealID = strings.TrimSpace(after)
-			} else if after, ok := strings.CutPrefix(prov.Source, "deal:"); ok {
-				dealID = strings.TrimSpace(after)
-			}
-		}
-	}
-	fragKey := fmt.Sprintf("%s:%d", rec.Shard, rec.Seq)
-	if dealID == "" {
-		if kvDeal, ok, _ := s.db.GetKV("frag_deal:" + fragKey); ok && strings.TrimSpace(kvDeal) != "" {
-			dealID = strings.TrimSpace(kvDeal)
-		}
-	}
-	if kvSeller, ok, _ := s.db.GetKV("frag_seller:" + fragKey); ok && strings.TrimSpace(kvSeller) != "" {
-		sellerPub = strings.TrimSpace(kvSeller)
-	}
-	if dealID == "" {
-		return
-	}
-	_ = dealID
-	_ = sellerPub
 }
 
 // Prove constructs a self-contained ProofBundle for (shard, seq) and runs full offline SPV verification.

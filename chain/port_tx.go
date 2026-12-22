@@ -15,6 +15,7 @@ import (
 	"github.com/lightwebinc/bcommon/guard"
 	"github.com/lightwebinc/bcommon/purse"
 
+	"github.com/kryptokrates/nektar-core/core"
 	nwallet "github.com/kryptokrates/nektar-core/wallet"
 )
 
@@ -277,6 +278,14 @@ func (p *Port) Broadcast(ctx context.Context, tx *transaction.Transaction, feeSa
 		return "", err
 	}
 
+	if p.isOffline() {
+		return "", core.ErrOfflineMode
+	}
+	if p.guard != nil {
+		if err := p.guard.CheckEmergencyHalt(); err != nil {
+			return "", err
+		}
+	}
 	if !nwallet.IsOverrideGuard(ctx) {
 		if err := p.guard.CheckAndRecord(txid, feeSats, spendSats); err != nil {
 			return "", err

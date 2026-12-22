@@ -191,6 +191,14 @@ func (p *Port) SubmitCovenantTx(ctx context.Context, tx *transaction.Transaction
 	if tx == nil {
 		return "", errors.New("chain: nil covenant transaction")
 	}
+	if p.isOffline() {
+		return "", core.ErrOfflineMode
+	}
+	if p.guard != nil {
+		if err := p.guard.CheckEmergencyHalt(); err != nil {
+			return "", err
+		}
+	}
 	txid := tx.TxID().String()
 	if p.testChain != nil {
 		return p.submitCovenantTestChain(ctx, tx, txid)

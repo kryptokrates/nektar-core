@@ -115,9 +115,7 @@ func (a *Artifact) ID() CovenantID {
 func ListArtifacts() []string {
 	return []string{
 		"NektarAnchor",
-		"NektarAutomaton",
 		"NektarRelayBounty",
-		"DisclosureSale",
 	}
 }
 

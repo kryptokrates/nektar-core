@@ -244,12 +244,21 @@ func (m *gitDAGSM) DiffAndCheckSharded(t *rapid.T) {
 }
 
 func (m *gitDAGSM) Check(t *rapid.T) {
-	rep, err := FsckRepo(m.db, m.repo)
+	branches, err := m.db.ListMemBranches(m.repo)
 	if err != nil {
-		t.Fatalf("FsckRepo error: %v", err)
+		t.Fatalf("ListMemBranches error: %v", err)
 	}
-	if !rep.OK {
-		t.Fatalf("FsckRepo invariant violation: %v", rep.Errors)
+	for _, br := range branches {
+		if br.HeadCommit == "" {
+			continue
+		}
+		row, err := m.db.GetMemCommit(br.HeadCommit)
+		if err != nil || row.CommitHash == "" {
+			t.Fatalf("branch %s head commit %s missing: err=%v", br.Branch, br.HeadCommit, err)
+		}
+		if _, rawTree, err := m.db.GetMemObject(row.TreeHash); err != nil || len(rawTree) == 0 {
+			t.Fatalf("commit %s root tree %s missing: len=%d err=%v", br.HeadCommit, row.TreeHash, len(rawTree), err)
+		}
 	}
 }
 

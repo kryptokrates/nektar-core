@@ -11,8 +11,9 @@ import (
 	"time"
 
 	"github.com/kryptokrates/nektar-core/core"
-	"github.com/kryptokrates/nektar-core/memrepo"
 	policy "github.com/kryptokrates/nektar-core/guard"
+	"github.com/kryptokrates/nektar-core/lattice"
+	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/store"
 )
 
@@ -94,7 +95,15 @@ func (s *Service) buildEncryptedSnapshotEntry(
 		cls = "general"
 	}
 	sctx := s.buildLatticeSealContext(repo, "gitblob:"+normP, time.Now().Unix())
-	env, ck, sErr := s.lattice.SealFragmentWithContext(ctx, repo, prev.Level, cls, sctx, sum, raw)
+	dom := s.resolveSnapshotBlobDomain(prev.BlobHash)
+	env, ck, sErr := s.lattice.SealFragmentGGM(ctx, lattice.GGMSealInput{
+		Shard:       repo,
+		Level:       prev.Level,
+		Domain:      dom,
+		SealContext: sctx,
+		ContentID:   sum,
+		Plaintext:   raw,
+	})
 	core.Zero32Array(&ck)
 	if sErr != nil {
 		return nil, memrepo.TreeEntry{}, fmt.Errorf("memory: re-seal merged file %q: %w", normP, sErr)
@@ -105,6 +114,28 @@ func (s *Service) buildEncryptedSnapshotEntry(
 		return nil, memrepo.TreeEntry{}, err
 	}
 	return b, treeEntryFromBlob(b), nil
+}
+
+func (s *Service) resolveSnapshotBlobDomain(blobHash string) string {
+	if blobHash == "" || s.db == nil {
+		return lattice.DefaultDomain
+	}
+	_, rawObj, gErr := s.db.GetMemObject(blobHash)
+	if gErr != nil || len(rawObj) == 0 {
+		return lattice.DefaultDomain
+	}
+	var prevBlob memrepo.BlobObject
+	if json.Unmarshal(rawObj, &prevBlob) != nil || len(prevBlob.KeyedMeta) == 0 {
+		return lattice.DefaultDomain
+	}
+	var prevEnv lattice.SealedEnvelope
+	if json.Unmarshal(prevBlob.KeyedMeta, &prevEnv) != nil {
+		return lattice.DefaultDomain
+	}
+	if dom := strings.TrimSpace(prevEnv.Domain); dom != "" {
+		return dom
+	}
+	return lattice.DefaultDomain
 }
 
 func (s *Service) buildSnapshotFileEntry(

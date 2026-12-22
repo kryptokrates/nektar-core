@@ -124,6 +124,14 @@ func (p *Port) clientCreateActionWithLabels(ctx context.Context, outputs []*tran
 }
 
 func (p *Port) reserveClientSpend(ctx context.Context, outTotal uint64, numOutputs int, extraInputBytes int, overrideGuard bool) (string, uint64, error) {
+	if p.isOffline() {
+		return "", 0, core.ErrOfflineMode
+	}
+	if p.guard != nil {
+		if err := p.guard.CheckEmergencyHalt(); err != nil {
+			return "", 0, err
+		}
+	}
 	estBytes := 250 + numOutputs*34 + max(0, extraInputBytes)
 	estFee := uint64(max(200, (estBytes+9)/10))
 	if p.feeSource != nil {

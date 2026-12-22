@@ -2,7 +2,6 @@ package contracts
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 )
 
@@ -14,19 +13,6 @@ func FuzzDecodeNektarAnchor(f *testing.F) {
 			return
 		}
 		_, _ = DecodeNektarAnchor(scriptBytes)
-	})
-}
-
-func FuzzVerifySaleOfferV2V3(f *testing.F) {
-	f.Add([]byte(`{"version":2,"priceSats":10,"expiresAt":1}`))
-	f.Fuzz(func(t *testing.T, data []byte) {
-		if len(data) > 8192 {
-			return
-		}
-		var offer KeyedSaleOffer
-		if err := json.Unmarshal(data, &offer); err == nil {
-			_ = VerifySaleOffer(&offer, "", "")
-		}
 	})
 }
 

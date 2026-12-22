@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,6 +45,9 @@ func (s *Service) RequestSponsoredPostage(
 ) (*transaction.Transaction, *transaction.MerklePath, uint32, error) {
 	if s == nil || fundLock == nil || len(*fundLock) == 0 {
 		return nil, nil, 0, errors.New("discovery: sponsor postage requires funding script")
+	}
+	if s.isOffline() {
+		return nil, nil, 0, core.ErrOfflineMode
 	}
 	pubHex := s.AnnouncePubHex()
 	if pubHex == "" {
@@ -384,4 +389,53 @@ func requestStarterFuelOnce(
 		return "", 0, fmt.Errorf("faucet %s import BEEF failed: %w", base, impErr)
 	}
 	return parsed.TxID, gotSats, nil
+}
+
+func normalizeHostURL(raw string) string {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return ""
+	}
+	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		u = "https://" + u
+	}
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return ""
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	parsed.Scheme = scheme
+	return strings.TrimRight(parsed.String(), "/")
+}
+
+func normalizeHosts(in []string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	for _, h := range in {
+		u := normalizeHostURL(h)
+		if u != "" && !seen[u] {
+			seen[u] = true
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+func appendUnique(list []string, item string) []string {
+	if slices.Contains(list, item) {
+		return list
+	}
+	return append(list, item)
+}
+
+func packMatches(doms []string, want map[string]bool) bool {
+	for _, d := range doms {
+		if want[strings.ToLower(strings.TrimSpace(d))] {
+			return true
+		}
+	}
+	return false
 }

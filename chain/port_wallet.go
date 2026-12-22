@@ -205,6 +205,14 @@ func (p *Port) ImportTxID(ctx context.Context, txid string) (*nwallet.ImportResu
 
 // FundFromDesktop performs 1-click BRC-29 funding from local BSV Desktop / BRC-100 wire into Nektar.
 func (p *Port) FundFromDesktop(ctx context.Context, wireURL string, sats uint64) (*nwallet.DesktopFundResult, error) {
+	if p.isOffline() {
+		return nil, core.ErrOfflineMode
+	}
+	if p.guard != nil {
+		if err := p.guard.CheckEmergencyHalt(); err != nil {
+			return nil, err
+		}
+	}
 	if p.engine == nil {
 		return nil, errors.New("chain: fund-from-desktop is for embedded wallet mode (already using client wallet)")
 	}
@@ -216,6 +224,14 @@ func (p *Port) FundFromDesktop(ctx context.Context, wireURL string, sats uint64)
 
 // SweepToDesktop sweeps 100% of spendable funds from Nektar into local BSV Desktop via BRC-29 + InternalizeAction.
 func (p *Port) SweepToDesktop(ctx context.Context, wireURL string, overrideGuard bool) (*nwallet.DesktopSweepResult, error) {
+	if p.isOffline() {
+		return nil, core.ErrOfflineMode
+	}
+	if p.guard != nil {
+		if err := p.guard.CheckEmergencyHalt(); err != nil {
+			return nil, err
+		}
+	}
 	if p.engine == nil {
 		return nil, errors.New("chain: sweep-to-desktop is for embedded wallet mode")
 	}
@@ -225,13 +241,10 @@ func (p *Port) SweepToDesktop(ctx context.Context, wireURL string, overrideGuard
 	return nwallet.SweepToWireWallet(ctx, wireURL, p.engine, overrideGuard)
 }
 
-// BRC100Wallet returns the BRC-100 sdkwallet.Interface (embedded engine or loopback BSV Desktop wirewallet)
+// BRC100Wallet returns the BRC-100 sdkwallet.Interface (embedded engine or guarded loopback BSV Desktop wirewallet)
 // for protocol-derived signing and encryption (bsecret, borg, bdns, bweb) without exposing raw private keys.
 func (p *Port) BRC100Wallet() sdkwallet.Interface {
-	if p == nil {
-		return nil
-	}
-	return p.wallet
+	return p.guardedWalletInterface()
 }
 
 // MarketSigner returns a unified BRC-100 MarketSigner backed by the embedded wallet's identity key

@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -249,8 +247,25 @@ func (s *Service) Withholdings() []WithholdingWarning {
 	return append([]WithholdingWarning(nil), s.withholdings...)
 }
 
+func (s *Service) isOffline() bool {
+	if s == nil {
+		return core.IsOfflineEnv()
+	}
+	if s.network == "memory" {
+		return false
+	}
+	dataDir := ""
+	if s.mem != nil && s.mem.Chain() != nil {
+		dataDir = s.mem.Chain().DataDir()
+	}
+	return core.IsOfflineMode(dataDir)
+}
+
 // ActiveHosts merges env/seed hosts + persisted joined hosts minus explicitly blocked hosts.
 func (s *Service) ActiveHosts() []string {
+	if s.isOffline() {
+		return nil
+	}
 	s.mu.RLock()
 	if !s.activeHostsCacheAt.IsZero() && time.Since(s.activeHostsCacheAt) < 2*time.Second {
 		cp := append([]string(nil), s.activeHostsCache...)
@@ -694,53 +709,4 @@ func (s *Service) getJSON(ctx context.Context, u string, out any) (int, error) {
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(out)
 	}
 	return resp.StatusCode, nil
-}
-
-func normalizeHostURL(raw string) string {
-	u := strings.TrimSpace(raw)
-	if u == "" {
-		return ""
-	}
-	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
-		u = "https://" + u
-	}
-	parsed, err := url.Parse(u)
-	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return ""
-	}
-	scheme := strings.ToLower(parsed.Scheme)
-	if scheme != "http" && scheme != "https" {
-		return ""
-	}
-	parsed.Scheme = scheme
-	return strings.TrimRight(parsed.String(), "/")
-}
-
-func normalizeHosts(in []string) []string {
-	var out []string
-	seen := make(map[string]bool)
-	for _, h := range in {
-		u := normalizeHostURL(h)
-		if u != "" && !seen[u] {
-			seen[u] = true
-			out = append(out, u)
-		}
-	}
-	return out
-}
-
-func appendUnique(list []string, item string) []string {
-	if slices.Contains(list, item) {
-		return list
-	}
-	return append(list, item)
-}
-
-func packMatches(doms []string, want map[string]bool) bool {
-	for _, d := range doms {
-		if want[strings.ToLower(strings.TrimSpace(d))] {
-			return true
-		}
-	}
-	return false
 }

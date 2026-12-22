@@ -63,20 +63,15 @@ func TestBboxRelaySecretRoundTripAndReceiptExtraReveal(t *testing.T) {
 	_, _ = rand.Read(secret[:])
 	secretHex := hex.EncodeToString(secret[:])
 
-	// 1. Seal a Cascade notice carrying RelaySecretHex inside encrypted BRC-78 boxrec.Plaintext.
-	_, envCBOR, _, err := SealNativeBboxCascadeNotice(ctx, aliceW, office, alicePub, bobPub, BboxCascadeNoticeSpec{
-		Status:         "updated",
-		HopDepth:       1,
-		PremiseShard:   "fitness",
-		OldPremiseSeq:  1,
-		NewPremiseSeq:  2,
-		OldEntity:      "pushups",
-		NewEntity:      "benchpress",
-		Summary:        "Benchpress is best for building chest.",
-		RelaySecretHex: secretHex,
-	}, 1700000000, 1700003600)
+	// 1. Seal a native bbox envelope carrying RelaySecretHex inside encrypted BRC-78 boxrec.Plaintext.
+	aad := BboxAAD(office, alicePub, bobPub, "relay-1", "sync")
+	plainMsg := []byte("encrypted-sync-notice")
+	envObj, envCBOR, err := SealNativeBboxEnvelopeWithRelaySecret(
+		ctx, aliceW, office, "sync", alicePub, bobPub,
+		aad, plainMsg, secretHex, 1700000000, 1700003600,
+	)
 	if err != nil {
-		t.Fatalf("SealNativeBboxCascadeNotice: %v", err)
+		t.Fatalf("SealNativeBboxEnvelopeWithRelaySecret: %v", err)
 	}
 
 	// Mint actual bbe\x01 carrier from Alice's funding tree.
@@ -95,12 +90,15 @@ func TestBboxRelaySecretRoundTripAndReceiptExtraReveal(t *testing.T) {
 	}
 
 	// 2. Bob decrypts envelope and recovers RelaySecretHex.
-	openedSpec, openedEnv, _, err := OpenNativeBboxCascadeNotice(ctx, bobW, bobPub, envCBOR)
-	if err != nil || openedEnv == nil {
-		t.Fatalf("OpenNativeBboxCascadeNotice: %v", err)
+	openedPlain, gotRelaySec, hasSec, err := OpenNativeBboxContentWithRelaySecret(
+		ctx, bobW, office, "sync", alicePub, bobPub,
+		1700000000, 1700003600, aad, envObj.Content,
+	)
+	if err != nil || !hasSec {
+		t.Fatalf("OpenNativeBboxContentWithRelaySecret: hasSec=%v err=%v", hasSec, err)
 	}
-	if openedSpec.RelaySecretHex != secretHex {
-		t.Fatalf("recovered RelaySecretHex=%q != %q", openedSpec.RelaySecretHex, secretHex)
+	if string(openedPlain) != string(plainMsg) || gotRelaySec != secret {
+		t.Fatalf("recovered payload/secret mismatch: plain=%q sec=%x want=%x", string(openedPlain), gotRelaySec, secret)
 	}
 
 	// 3. Bob mints a standard bbr\x01 receipt carrier echoing secret in Receipt.Extra[5]

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strconv"
 	"strings"
 
 	verifycore "github.com/kryptokrates/nektar-core/archive"
@@ -26,22 +25,6 @@ const ClassAdjudicationCheckpoint = "adjudication_checkpoint"
 // CombinedPolicyCommitmentHash returns the active combined policy commitment hash.
 func (s *Service) CombinedPolicyCommitmentHash() string {
 	return s.combinedPolicyCommitmentHash()
-}
-
-// AuthorizeSell evaluates Action="sell" enforcing resource.Distilled == true and blocking private
-// code-*/repo-* shards unless explicit operator allowRawOverride is supplied.
-func (s *Service) AuthorizeSell(principal policy.Principal, resource policy.Resource, allowRawOverride bool) (policy.Decision, error) {
-	if !allowRawOverride {
-		sh := strings.ToLower(strings.TrimSpace(resource.Shard))
-		if strings.HasPrefix(sh, "code-") || strings.HasPrefix(sh, "repo-") {
-			return policy.Decision{Allow: false, Reasons: []string{"private-code-shard-sell-forbidden"}}, nil
-		}
-		if !resource.Distilled {
-			return policy.Decision{Allow: false, Reasons: []string{"undistilled-fragment-sell-forbidden"}}, nil
-		}
-	}
-	ctxAttrs := map[string]string{"allowRawOverride": strconv.FormatBool(allowRawOverride)}
-	return s.AuthorizeActionWithContext(principal, "sell", resource, ctxAttrs)
 }
 
 func (s *Service) matchesCommittedPolicyHash(committedHash, candidateHash string) bool {
@@ -95,6 +78,7 @@ type Hooks struct {
 	PolicyDAGRoot            func() string
 	CommittedRules           func() []reasoning.CommittedRule
 	CheckRememberConsistency func(ctx context.Context, in RememberInput, resolvedRefines []core.RefinementEdge) error
+	TransformRememberInput   func(ctx context.Context, in *RememberInput, resolvedRefines []core.RefinementEdge) error
 	AfterRemember            func(ctx context.Context, rec store.FragmentRecord, plaintext []byte)
 	SanitizeForEntailment    func(raw string, quarantineLogicalFacts bool) string
 	AppendConsensusTime      func(ref reasoning.FragmentRef, blockHeight, consensusUnix int64, text string) string

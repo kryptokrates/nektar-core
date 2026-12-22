@@ -12,6 +12,7 @@ import (
 	"time"
 
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
+	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/lightwebinc/bcommon/guard"
 
 	verifycore "github.com/kryptokrates/nektar-core/archive"
@@ -93,7 +94,7 @@ func (s *Service) SetSponsorNotarizeRelays(urls []string, hc *http.Client) {
 }
 
 func (s *Service) activeSponsorRelays() ([]string, *http.Client) {
-	if s == nil {
+	if s == nil || s.isOffline() {
 		return nil, nil
 	}
 	s.sponsorMu.RLock()
@@ -159,7 +160,22 @@ func (e *sponsorHTTPError) Error() string {
 	return fmt.Sprintf("sponsor notarize HTTP %d: %s", e.StatusCode, e.Body)
 }
 
+type noPayBRC104Wallet struct {
+	sdkwallet.Interface
+}
+
+func (n noPayBRC104Wallet) CreateAction(_ context.Context, _ sdkwallet.CreateActionArgs, _ string) (*sdkwallet.CreateActionResult, error) {
+	return nil, errors.New("sponsor notarize refuses HTTP 402 payment requests on 0-sat sponsored notarization")
+}
+
+func (n noPayBRC104Wallet) SignAction(_ context.Context, _ sdkwallet.SignActionArgs, _ string) (*sdkwallet.SignActionResult, error) {
+	return nil, errors.New("sponsor notarize refuses HTTP 402 sign-action requests on 0-sat sponsored notarization")
+}
+
 func (s *Service) postSponsorNotarizeBRC104(ctx context.Context, targetURL string, hc *http.Client, payload []byte) ([]byte, error) {
+	if s.isOffline() {
+		return nil, core.ErrOfflineMode
+	}
 	if hc == nil {
 		netName := "main"
 		if s.port != nil && s.port.Network() != "" {
@@ -170,7 +186,7 @@ func (s *Service) postSponsorNotarizeBRC104(ctx context.Context, targetURL strin
 	if s.port == nil || s.port.WalletInterface() == nil {
 		return nil, errors.New("sponsor notarize: BRC-100 identity wallet unavailable")
 	}
-	af := authhttp.New(s.port.WalletInterface(), authhttp.WithHttpClient(hc), authhttp.WithoutLogging())
+	af := authhttp.New(noPayBRC104Wallet{Interface: s.port.WalletInterface()}, authhttp.WithHttpClient(hc), authhttp.WithoutLogging())
 	resp, err := af.Fetch(ctx, targetURL, &authhttp.SimplifiedFetchRequestOptions{
 		Method:  http.MethodPost,
 		Headers: map[string]string{"content-type": "application/json"},

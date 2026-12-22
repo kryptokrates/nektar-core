@@ -55,7 +55,11 @@ func TestBuildFullFileTreeBlobUsesGGMAndOpensWithKeyRing(t *testing.T) {
 		if sErr != nil {
 			return "", "", sErr
 		}
-		return hex.EncodeToString(sig), svc.Chain().IdentityPubHex(), nil
+		pubHex, pErr := svc.Chain().SigningPubKeyHex(ctx)
+		if pErr != nil {
+			return "", "", pErr
+		}
+		return hex.EncodeToString(sig), pubHex, nil
 	}
 	kr, err := svc.Lattice().IssueKeyRing(ctx, lattice.KeyRingRequest{
 		PrincipalPubHex: svc.Chain().IdentityPubHex(),

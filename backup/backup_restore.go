@@ -156,9 +156,14 @@ func extractTarStreamToDir(
 
 	const (
 		maxArchiveFiles           = 16_384
-		maxSingleArchiveFileBytes = 8 << 30 // 8 GiB hard per-file tar decompression cap
+		maxSingleArchiveFileBytes = 8 << 30  // 8 GiB hard per-file tar decompression cap
+		maxTotalArchiveBytes      = 16 << 30 // 16 GiB aggregate tar decompression cap
 	)
+	if err := core.CheckDiskCircuitBreaker(outDir, 256<<20, 0); err != nil {
+		return nil, nil, fmt.Errorf("backup: unpack disk check: %w", err)
+	}
 	fileCount := 0
+	var totalBytes int64
 	for {
 		th, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -177,9 +182,17 @@ func extractTarStreamToDir(
 		if fileCount > maxArchiveFiles {
 			return nil, nil, fmt.Errorf("backup: archive exceeds %d-file safety cap", maxArchiveFiles)
 		}
-		cleanName, dst, cs, err := extractTarEntry(io.LimitReader(tr, maxSingleArchiveFileBytes+1), th.Name, outDir, copyBuf, maxSingleArchiveFileBytes)
+		remCap := min(maxSingleArchiveFileBytes, maxTotalArchiveBytes-totalBytes)
+		if remCap < 0 {
+			remCap = 0
+		}
+		cleanName, dst, cs, err := extractTarEntry(io.LimitReader(tr, remCap+1), th.Name, outDir, copyBuf, remCap)
 		if err != nil {
 			return nil, nil, err
+		}
+		totalBytes += cs.Size
+		if totalBytes > maxTotalArchiveBytes {
+			return nil, nil, fmt.Errorf("backup: archive exceeds %d-byte aggregate extraction cap", maxTotalArchiveBytes)
 		}
 		actualSums[cleanName] = cs
 		extractedPaths[cleanName] = dst
@@ -397,9 +410,11 @@ func RestoreArchiveFileWithPassphrase(ctx context.Context, archivePath, targetDa
 	if err := os.MkdirAll(filepath.Join(keyDir, "wallet"), 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(keyDir, "wallet", "identity.json"), normID, 0o600); err != nil {
+	keyIDPath := filepath.Join(keyDir, "wallet", "identity.json")
+	if err := os.WriteFile(keyIDPath, normID, 0o600); err != nil {
 		return nil, err
 	}
+	_ = core.HardenSecretFileACL(keyIDPath)
 	port, err := chain.Open(ctx, chain.Config{
 		Network:     core.NormalizeNetworkDefault(targetNet),
 		DataDir:     keyDir,
@@ -419,8 +434,12 @@ func RestoreArchiveFileWithPassphrase(ctx context.Context, archivePath, targetDa
 	if err := os.MkdirAll(walletDir, 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(walletDir, "identity.json"), normID, 0o600); err != nil {
+	idPath := filepath.Join(walletDir, "identity.json")
+	if err := os.WriteFile(idPath, normID, 0o600); err != nil {
 		return nil, err
+	}
+	if err := core.HardenSecretFileACL(idPath); err != nil {
+		return nil, fmt.Errorf("backup: harden restored identity.json ACL: %w", err)
 	}
 	return manifest, nil
 }
@@ -533,6 +552,7 @@ func RestoreArchiveReaderForNetwork(ctx context.Context, wallet sdkwallet.Interf
 		if err := atomicCopyFromStaged(staged, dst, 0o600); err != nil {
 			return nil, fmt.Errorf("backup: write %s: %w", rel, err)
 		}
+		_ = core.HardenSecretFileACL(dst)
 		if strings.HasSuffix(rel, ".sqlite") {
 			_ = os.Remove(dst + "-wal")
 			_ = os.Remove(dst + "-shm")

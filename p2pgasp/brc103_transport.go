@@ -33,11 +33,12 @@ type AuthenticatedPeer struct {
 }
 
 type brc103Hello struct {
-	V        int    `json:"v"`
-	GroupTag string `json:"groupTag"`
-	DeviceID string `json:"deviceId"`
-	Label    string `json:"label,omitempty"`
-	Epoch    uint64 `json:"epoch"`
+	V            int    `json:"v"`
+	GroupTag     string `json:"groupTag"`
+	DeviceID     string `json:"deviceId"`
+	Label        string `json:"label,omitempty"`
+	Epoch        uint64 `json:"epoch"`
+	EpochAuthB64 string `json:"epochAuthB64,omitempty"`
 }
 
 // quicAuthTransport adapts a bidirectional QUIC stream into a BRC-103 auth.Transport
@@ -157,13 +158,15 @@ func silentSlogLogger() *slog.Logger {
 
 // BRC103HandshakeConfig supplies local credentials and peer authorization policy for a P2P handshake.
 type BRC103HandshakeConfig struct {
-	Wallet      sdkwallet.Interface
-	GroupTag    string
-	DeviceID    string
-	Label       string
-	Epoch       uint64
-	IsAllowed   func(peerPubHex, peerDeviceID string) error
-	IsInitiator bool
+	Wallet          sdkwallet.Interface
+	GroupTag        string
+	DeviceID        string
+	Label           string
+	Epoch           uint64
+	EpochAuthB64    string
+	VerifyEpochAuth func(peerPubHex, peerDeviceID, epochAuthB64 string) error
+	IsAllowed       func(peerPubHex, peerDeviceID string) error
+	IsInitiator     bool
 }
 
 // AuthenticateQUICConn performs official BRC-103 mutual authentication (go-sdk/auth.Peer)
@@ -198,11 +201,12 @@ func AuthenticateQUICConn(ctx context.Context, conn *quic.Conn, cfg BRC103Handsh
 	defer func() { _ = peer.Stop() }()
 
 	localHelloBytes, err := json.Marshal(brc103Hello{
-		V:        1,
-		GroupTag: cfg.GroupTag,
-		DeviceID: cfg.DeviceID,
-		Label:    cfg.Label,
-		Epoch:    cfg.Epoch,
+		V:            1,
+		GroupTag:     cfg.GroupTag,
+		DeviceID:     cfg.DeviceID,
+		Label:        cfg.Label,
+		Epoch:        cfg.Epoch,
+		EpochAuthB64: cfg.EpochAuthB64,
 	})
 	if err != nil {
 		return AuthenticatedPeer{}, err
@@ -288,6 +292,11 @@ func verifyIncomingHello(senderPub *ec.PublicKey, payload []byte, cfg BRC103Hand
 	if cfg.IsAllowed != nil {
 		if err := cfg.IsAllowed(pubHex, h.DeviceID); err != nil {
 			return AuthenticatedPeer{}, fmt.Errorf("brc103: unauthorized peer %s: %w", pubHex, err)
+		}
+	}
+	if cfg.VerifyEpochAuth != nil {
+		if err := cfg.VerifyEpochAuth(pubHex, h.DeviceID, h.EpochAuthB64); err != nil {
+			return AuthenticatedPeer{}, fmt.Errorf("brc103: epoch key proof failed for %s: %w", pubHex, err)
 		}
 	}
 	return AuthenticatedPeer{

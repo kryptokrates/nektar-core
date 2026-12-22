@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -737,7 +738,8 @@ func ParseBsecretURI(raw string) (vaultName, secretName string, ok bool) {
 	vault, name, hasSlash := strings.Cut(rest, "/")
 	vault = strings.ToLower(strings.TrimSpace(vault))
 	name = strings.TrimSpace(name)
-	if !hasSlash || vault == "" || name == "" || strings.Contains(name, "..") {
+	if !hasSlash || vault == "" || name == "" || strings.Contains(vault, "..") || strings.ContainsAny(vault, "?#\\@") ||
+		strings.Contains(name, "..") || strings.ContainsAny(name, "?#\\") {
 		return "", "", false
 	}
 	return vault, name, true
@@ -780,12 +782,18 @@ func ResolveBsecretURI(
 	if serveBase == "" {
 		serveBase = "http://127.0.0.1:8250"
 	}
-	if !strings.HasPrefix(serveBase, "http://127.0.0.1:") && !strings.HasPrefix(serveBase, "http://[::1]:") && !strings.HasPrefix(serveBase, "http://localhost:") {
+	parsedServe, uErr := url.Parse(serveBase)
+	if uErr != nil || parsedServe.Scheme != "http" || parsedServe.User != nil || parsedServe.RawQuery != "" || parsedServe.Fragment != "" {
+		return nil, errors.New("bsecret: BSECRET_SERVE_URL must be a strict loopback http:// URL without userinfo")
+	}
+	switch strings.ToLower(parsedServe.Hostname()) {
+	case "127.0.0.1", "::1", "localhost":
+	default:
 		return nil, errors.New("bsecret: BSECRET_SERVE_URL must be loopback")
 	}
 	hc := httpClient
 	if hc == nil {
-		hc = &http.Client{Timeout: 3 * time.Second}
+		hc = core.SafeHTTPClientForNetwork("local", 3*time.Second)
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()

@@ -1,65 +1,76 @@
 package store
 
 import (
+	"context"
 	"testing"
-	"time"
 )
 
-func TestReleaseSpendReservationCrossMidnight(t *testing.T) {
+func TestForgetFragmentClearsFTSAndV22DropsRetiredTables(t *testing.T) {
 	db, err := Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 
-	// Insert a reservation from yesterday UTC + today UTC in kv.
-	yesterday := time.Now().UTC().Add(-25 * time.Hour)
-	yKey := "market_daily_spend:" + yesterday.Format("2006-01-02")
-	tKey := "market_daily_spend:" + time.Now().UTC().Format("2006-01-02")
-	if err := db.SetJSON(yKey, uint64(500)); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetJSON(tKey, uint64(400)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.sql.Exec(`INSERT INTO spend_reservations (op_id, attempt, amount_sats, status, created_at) VALUES ('res-y', 1, 500, 'reserved', ?)`, yesterday.Unix()); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.ReleaseSpendReservation("res-y", 1); err != nil {
-		t.Fatalf("ReleaseSpendReservation: %v", err)
-	}
-	var ySpent, tSpent uint64
-	_, _ = db.GetJSON(yKey, &ySpent)
-	_, _ = db.GetJSON(tKey, &tSpent)
-	if ySpent != 0 || tSpent != 400 {
-		t.Fatalf("cross-midnight release decremented wrong day: yesterday=%d (want 0), today=%d (want 400)", ySpent, tSpent)
-	}
-}
-
-func TestApprovalAwakeableSingleUse(t *testing.T) {
-	db, err := Open(":memory:")
+	// H-08: ForgetFragmentRow MUST delete the plaintext row from fragments_fts so forgotten notes cannot leak via FTS5.
+	rec, _, err := db.AppendFragment(FragmentRecord{
+		Shard:      "private",
+		HDP:        "hdp-fts-1",
+		Leaf:       "leaf-fts-1",
+		Data:       []byte("uniqueforgottentokenxyz confidential note"),
+		Provenance: []byte(`{"test":true}`),
+	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("AppendFragment: %v", err)
 	}
-	defer db.Close()
+	if _, err := db.sql.ExecContext(context.Background(),
+		`INSERT INTO fragments_fts (shard, seq, title, tags, text) VALUES (?, ?, ?, ?, ?)`,
+		"private", rec.Seq, "note", "", "uniqueforgottentokenxyz confidential note"); err != nil {
+		t.Fatalf("seed fragments_fts: %v", err)
+	}
+	var countBefore int
+	if err := db.sql.QueryRowContext(context.Background(),
+		`SELECT COUNT(*) FROM fragments_fts WHERE fragments_fts MATCH 'uniqueforgottentokenxyz'`).Scan(&countBefore); err != nil {
+		t.Fatalf("query fragments_fts before forget: %v", err)
+	}
+	if countBefore != 1 {
+		t.Fatalf("expected 1 FTS row before forget, got %d", countBefore)
+	}
+	if err := db.RunRepoTx(func(rtx *RepoTx) error { return rtx.ForgetFragmentRow("private", rec.Seq) }); err != nil {
+		t.Fatalf("ForgetFragmentRow: %v", err)
+	}
+	var countAfter int
+	if err := db.sql.QueryRowContext(context.Background(),
+		`SELECT COUNT(*) FROM fragments_fts WHERE fragments_fts MATCH 'uniqueforgottentokenxyz'`).Scan(&countAfter); err != nil {
+		t.Fatalf("query fragments_fts after forget: %v", err)
+	}
+	if countAfter != 0 {
+		t.Fatalf("H-08 regression: expected 0 FTS rows after ForgetFragmentRow, got %d", countAfter)
+	}
 
-	now := time.Now().Unix()
-	if err := db.SaveApproval(ApprovalRecord{
-		ID:          "appr-awk-1",
-		DealID:      "deal-1",
-		Reason:      "over cap",
-		Status:      "pending",
-		AwakeableID: "awk_123",
-		ExpiresAt:   now + 600,
-		CreatedAt:   now,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	appr, err := db.MarkApprovalResolvedAwakeable("appr-awk-1", true)
-	if err != nil || appr.Status != "consumed" {
-		t.Fatalf("expected consumed status, got %+v err=%v", appr, err)
-	}
-	if err := db.ConsumeApprovalOverride("appr-awk-1"); err == nil {
-		t.Fatal("consumed awakeable approval was replayed via ConsumeApprovalOverride!")
+	// Verify v22 migration dropped all retired off-spec tables.
+	for _, retired := range []string{
+		"economics_events",
+		"subscriptions",
+		"subscription_events",
+		"deals",
+		"approvals",
+		"obligations",
+		"pending_sales",
+		"unmatched_wants",
+		"spend_reservations",
+		"muted_sellers",
+		"spend_ledger",
+		"brc181_allowances",
+		"brc181_accepted_envelopes",
+	} {
+		var n int
+		if err := db.sql.QueryRowContext(context.Background(),
+			`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, retired).Scan(&n); err != nil {
+			t.Fatalf("check retired table %s: %v", retired, err)
+		}
+		if n != 0 {
+			t.Fatalf("expected retired table %q to be dropped in v22, still exists", retired)
+		}
 	}
 }

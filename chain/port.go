@@ -339,6 +339,9 @@ func (p *Port) FundTestChainCoins(ctx context.Context) error {
 
 // StartBackground starts the FuelKeeper, Monitor, and WitnessedTracker active tip/reorg poller.
 func (p *Port) StartBackground(ctx context.Context) {
+	if p == nil || p.isOffline() {
+		return
+	}
 	if p.engine != nil {
 		p.engine.StartBackground(ctx)
 	}
@@ -403,9 +406,7 @@ func (p *Port) ZeroConfMaxAggregateSats() uint64         { return p.zeroConfAgg 
 func (p *Port) MaxUnconfirmedAncestors() int             { return p.maxUnconfAnc }
 func (p *Port) SpendGuard() *core.SpendGuard             { return p.guard }
 func (p *Port) WalletInterface() sdkwallet.Interface {
-	p.walletMu.RLock()
-	defer p.walletMu.RUnlock()
-	return p.wallet
+	return p.guardedWalletInterface()
 }
 func (p *Port) Engine() *nwallet.Engine {
 	p.walletMu.RLock()

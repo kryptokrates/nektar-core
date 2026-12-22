@@ -10,21 +10,16 @@ import (
 	"strings"
 )
 
-// Linker-injectable build metadata (`-ldflags "-X github.com/kryptokrates/nektar/internal/buildinfo.Version=..."`).
+// Linker-injectable build metadata (`-ldflags "-X github.com/kryptokrates/nektar-core/buildinfo.Version=..."`).
 // Must remain `var` (never `const`) so the Go linker applies `-X` overrides on release builds.
 var (
-	Version = "1.0.0"
+	Version = "0.8.0-dev"
 	Commit  = "dev"
 	Date    = "unknown"
 
 	// ReleasePubKeyHex holds the hex-encoded 32-byte Ed25519 public key used by `nektar upgrade`
 	// and offline release verification (`SHA256SUMS.ed25519`). Overrideable at link time.
 	ReleasePubKeyHex = "7864b0939e60fa6e2c960caa779a1b917dcc362931e00a8e292d1ac8f8aa1bb8"
-
-	// BRC-179 build-pinned SHA-256 capability manifest fingerprints (linker-injectable on release builds).
-	PinnedCapabilityManifestStrictReadOnly = "7244ab33b6cb00cdcdfca815c7f30526c6665d265fd3e2a70f5350d75f9db795"
-	PinnedCapabilityManifestJudge          = "305c32f6d0e2a02c06751c1ffd0c5fff84659129b9ef671a2f5c586e6037b803"
-	PinnedCapabilityManifestOperator       = "b47dedfae1399438c5a0496d554f0cada9ffb56bc412f25d9ae2688708e756d1"
 )
 
 const (
@@ -50,7 +45,7 @@ var (
 func CleanVersion() string {
 	v := strings.TrimPrefix(strings.TrimSpace(Version), "v")
 	if v == "" {
-		return "1.0.0"
+		return "0.8.0-dev"
 	}
 	return v
 }
@@ -66,12 +61,9 @@ func Summary() map[string]any {
 		"arch":                runtime.GOARCH,
 		"protocolVersion":     APIProtocolVersion,
 		"minSupportedVersion": MinSupportedAPIVersion,
-		"wireVersion":                   MarketWireVersion,
-		"minWireVersion":                MinSupportedWireVersion,
-		"capsuleVersion":                CapsuleFormatVersion,
-		"capabilityManifestPinJudge":    PinnedCapabilityManifestJudge,
-		"capabilityManifestPinReadOnly": PinnedCapabilityManifestStrictReadOnly,
-		"capabilityManifestPinOperator": PinnedCapabilityManifestOperator,
+		"wireVersion":         MarketWireVersion,
+		"minWireVersion":      MinSupportedWireVersion,
+		"capsuleVersion":      CapsuleFormatVersion,
 	}
 }
 

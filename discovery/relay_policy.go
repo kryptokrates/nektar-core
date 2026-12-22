@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -138,10 +139,10 @@ func (s *Service) ApproveRelayFee(action string, sats uint64) error {
 	s.mu.RLock()
 	approver := s.feeApprover
 	s.mu.RUnlock()
-	if approver != nil {
-		return approver(action, sats)
+	if approver == nil {
+		return errors.New("discovery: paid relay fee blocked (no HubFeePolicy configured)")
 	}
-	return nil
+	return approver(action, sats)
 }
 
 // RecordRelayFee records funded NektarRelayBounty satoshis against operator HubFeePolicy.

@@ -597,6 +597,10 @@ func (n *Node) handleNotarizeRoot(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "sponsored notarization not enabled on this Hub"})
 		return
 	}
+	if n.submitLimiter != nil && !n.submitLimiter.AllowRequest(r) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "sponsored notarization IP rate limit exceeded"})
+		return
+	}
 	callerPub, hasBRC104 := n.BRC104Caller(r)
 	if n.auth104 != nil && !hasBRC104 {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "BRC-104 mutual authentication required"})

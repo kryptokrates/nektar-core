@@ -56,11 +56,8 @@ func (e *Engine) Sweep(ctx context.Context, args SweepArgs) (res *SweepResult, r
 	if !args.IncludeCarriers && !args.RevokeCarriers && (bal.SpendableCount == 0 || bal.SpendableSats == 0) {
 		return nil, ErrInsufficient
 	}
-	if e.cfg.SpendGuardCheck != nil && !args.OverrideGuard {
-		estFee := e.estimateFeeSats(ctx, bal.SpendableCount, 1)
-		if err := e.cfg.SpendGuardCheck(estFee, bal.SpendableSats); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrSpendRejected, err)
-		}
+	if err := e.checkSweepSpendGuard(ctx, args.OverrideGuard, bal.SpendableCount, bal.SpendableSats); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSpendRejected, err)
 	}
 	if args.OverrideGuard {
 		ctx = WithOverrideGuard(ctx)
@@ -435,4 +432,18 @@ func (e *Engine) executeSweepChunk(ctx context.Context, sess *sweepSession, batc
 		})
 	}
 	return nil
+}
+
+func (e *Engine) checkSweepSpendGuard(ctx context.Context, override bool, spendableCount int, spendableSats uint64) error {
+	if override {
+		if e.cfg.SpendGuard == nil {
+			return nil
+		}
+		return e.cfg.SpendGuard("", 0, 0, true)
+	}
+	if e.cfg.SpendGuardCheck == nil {
+		return nil
+	}
+	estFee := e.estimateFeeSats(ctx, spendableCount, 1)
+	return e.cfg.SpendGuardCheck(estFee, spendableSats)
 }

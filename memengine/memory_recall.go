@@ -93,8 +93,11 @@ func (s *Service) openLatticeEnvelope(ctx context.Context, env *lattice.SealedEn
 	case opts.keyRing != nil:
 		var manifests map[string]*lattice.Manifest
 		if s.lattice != nil {
-			if man, err := s.lattice.BuildManifest(ctx, env.Shard, env.Epoch); err == nil && man != nil {
-				manifests = map[string]*lattice.Manifest{env.Shard: man}
+			if man, err := s.lattice.BuildManifestGGM(ctx, env.Shard, env.Epoch); err == nil && man != nil {
+				manifests = map[string]*lattice.Manifest{
+					lattice.ManifestEpochKey(env.Shard, env.Epoch): man,
+					env.Shard: man,
+				}
 			}
 		}
 		plain, ok, err := lattice.OpenWithKeyRing(env, opts.keyRing, manifests)

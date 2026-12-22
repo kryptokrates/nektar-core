@@ -263,8 +263,8 @@ func VerifyAdjudicationTransition(t AdjudicationTransition, expectedPubHex strin
 	if t.Verdict == VerdictUnprovable && t.DerivationDigest != zero64 {
 		return errors.New("adjudication: UNPROVABLE verdict must carry 64-zero derivationDigest")
 	}
-	if t.Verdict == VerdictProven && t.DerivationDigest == zero64 {
-		return errors.New("adjudication: PROVEN verdict cannot carry 64-zero derivationDigest")
+	if (t.Verdict == VerdictProven || t.Verdict == VerdictDenied) && t.DerivationDigest == zero64 {
+		return fmt.Errorf("adjudication: %s verdict cannot carry 64-zero derivationDigest", t.Verdict)
 	}
 	wantPost, err := ComputeAdjudicationPostStateRoot(t)
 	if err != nil {
@@ -340,7 +340,10 @@ func VerifyTraceRecordPayload(data []byte, class string, expectedTransHash []byt
 		if err := json.Unmarshal(trimmed, &tr); err != nil {
 			return fmt.Errorf("invalid AdjudicationTransition JSON: %w", err)
 		}
-		if err := VerifyAdjudicationTransition(tr, ""); err != nil {
+		if strings.TrimSpace(tr.SignerPub) == "" || strings.TrimSpace(tr.SignatureHex) == "" {
+			return errors.New("invalid AdjudicationTransition: missing signerPub or signatureHex")
+		}
+		if err := VerifyAdjudicationTransition(tr, tr.SignerPub); err != nil {
 			return fmt.Errorf("invalid AdjudicationTransition: %w", err)
 		}
 		if !strings.EqualFold(strings.TrimSpace(tr.PostStateRoot), hex.EncodeToString(expectedTransHash)) {

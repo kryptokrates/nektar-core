@@ -30,9 +30,10 @@ func (l *dbLatticeStore) LoadLatticeStates() ([]lattice.ShardState, error) {
 			edges[j] = lattice.DomainEdge{Parent: e.Parent, Child: e.Child}
 		}
 		out[i] = lattice.ShardState{
-			Shard:       r.Shard,
-			Epoch:       r.Epoch,
-			DomainEdges: edges,
+			Shard:              r.Shard,
+			Epoch:              r.Epoch,
+			CounterpartyPubHex: r.CounterpartyPubHex,
+			DomainEdges:        edges,
 		}
 	}
 	return out, nil
@@ -44,9 +45,10 @@ func (l *dbLatticeStore) SaveLatticeState(st lattice.ShardState) error {
 		edges[i] = store.LatticeDomainEdge{Parent: e.Parent, Child: e.Child}
 	}
 	return l.db.SaveLatticeState(store.LatticeShardState{
-		Shard:       st.Shard,
-		Epoch:       st.Epoch,
-		DomainEdges: edges,
+		Shard:              st.Shard,
+		Epoch:              st.Epoch,
+		CounterpartyPubHex: st.CounterpartyPubHex,
+		DomainEdges:        edges,
 	})
 }
 
