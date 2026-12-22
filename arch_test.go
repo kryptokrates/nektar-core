@@ -332,3 +332,102 @@ func TestArchPackageSizeRatchet(t *testing.T) {
 		}
 	}
 }
+
+// TestArchAllowedDependencies enforces a strict dependency-cruiser-style package import allowlist
+// across nektar-core packages so horizontal same-layer tangles cannot silently form.
+func TestArchAllowedDependencies(t *testing.T) {
+	allowed := map[string]map[string]bool{
+		"core":        {},
+		"buildinfo":   {},
+		"eventbus":    {},
+		"telemetry":   {},
+		"artifactsig": {"core": true},
+		"autonomy":    {"core": true},
+		"contracts":   {"core": true},
+		"guard":       {"core": true},
+		"ilangcore":   {"core": true},
+		"receipt":     {"core": true},
+		"store":       {"core": true},
+		"wallet":      {"core": true},
+		"fabric":      {"eventbus": true},
+		"archive":     {"contracts": true, "core": true},
+		"bstack":      {"artifactsig": true, "core": true, "guard": true},
+		"chain":       {"contracts": true, "core": true, "wallet": true},
+		"lattice":     {"bstack": true, "core": true},
+		"module":      {"bstack": true, "buildinfo": true, "core": true},
+		"p2pgasp":     {"bstack": true, "core": true},
+		"testkit":     {"bstack": true, "module": true},
+		"backup":      {"bstack": true, "chain": true, "core": true, "store": true, "wallet": true},
+		"memrepo":     {"archive": true, "bstack": true, "chain": true, "contracts": true, "core": true, "store": true},
+		"memengine":   {"archive": true, "bstack": true, "chain": true, "contracts": true, "core": true, "eventbus": true, "guard": true, "lattice": true, "memrepo": true, "receipt": true, "store": true, "wallet": true},
+		"discovery":   {"bstack": true, "buildinfo": true, "chain": true, "core": true, "fabric": true, "memengine": true, "memrepo": true, "store": true, "wallet": true},
+		"hub":         {"bstack": true, "buildinfo": true, "chain": true, "contracts": true, "core": true, "eventbus": true, "fabric": true, "guard": true, "module": true, "p2pgasp": true, "telemetry": true, "wallet": true},
+	}
+
+	walkProdGoFiles(t, func(relPath string, f *ast.File) {
+		src := topPkgName(relPath)
+		if src == "" {
+			return
+		}
+		allowSet, ok := allowed[src]
+		if !ok {
+			t.Errorf("%s: package %s missing from TestArchAllowedDependencies allowlist", relPath, src)
+			return
+		}
+		for _, imp := range f.Imports {
+			dst, isMod := strings.CutPrefix(strings.Trim(imp.Path.Value, `"`), modulePrefix)
+			if !isMod {
+				continue
+			}
+			dst, _, _ = strings.Cut(dst, "/")
+			if dst == src {
+				continue
+			}
+			if !allowSet[dst] {
+				t.Errorf("%s: forbidden horizontal/spaghetti import %s -> %s (not in TestArchAllowedDependencies allowlist)", relPath, src, dst)
+			}
+		}
+	})
+}
+
+// TestArchFileFanOutAndNoInitSpaghetti prevents high-fan-out glue files and new hidden func init() side effects.
+func TestArchFileFanOutAndNoInitSpaghetti(t *testing.T) {
+	const defaultMaxFanOut = 8
+	pinnedFanOut := map[string]int{
+		"memengine/memory.go": 10,
+	}
+	allowedLegacyInits := map[string]bool{
+		"chain/spv_verify.go": true,
+		"core/ecverify.go":    true,
+		"core/schema.go":      true,
+		"core/smt.go":         true,
+		"hub/hub.go":          true,
+		"ilangcore/verbs.go":  true,
+	}
+	walkProdGoFiles(t, func(relPath string, f *ast.File) {
+		src := topPkgName(relPath)
+		seen := make(map[string]bool)
+		for _, imp := range f.Imports {
+			dst, ok := strings.CutPrefix(strings.Trim(imp.Path.Value, `"`), modulePrefix)
+			if !ok {
+				continue
+			}
+			dst, _, _ = strings.Cut(dst, "/")
+			if dst != src {
+				seen[dst] = true
+			}
+		}
+		limit := defaultMaxFanOut
+		if pinned, ok := pinnedFanOut[relPath]; ok {
+			limit = pinned
+		}
+		if len(seen) > limit {
+			t.Errorf("%s: imports %d module packages (max %d) — split orchestration to avoid spaghetti coupling", relPath, len(seen), limit)
+		}
+		for _, decl := range f.Decls {
+			if fd, ok := decl.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == "init" && !allowedLegacyInits[relPath] {
+				t.Errorf("%s: forbidden hidden func init() side effect — use explicit initialization instead", relPath)
+			}
+		}
+	})
+}
