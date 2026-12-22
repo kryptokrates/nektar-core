@@ -243,7 +243,7 @@ func (m *Monitor) SyncAll(ctx context.Context) (SyncReport, error) {
 	}
 	m.engine.refreshUnprovenOutputDepths(ctx)
 
-	if n, err := m.UnFail(ctx); err == nil {
+	if n, err := m.unFail(ctx, true); err == nil {
 		rep.ProvedTxs += n
 	} else if firstErr == nil {
 		firstErr = err
