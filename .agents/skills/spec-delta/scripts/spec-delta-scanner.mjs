@@ -31,7 +31,7 @@ const SKIP_DIRS = new Set([
 
 const CODE_EXTS = new Set(['.go', '.ts', '.tsx', '.js', '.mjs', '.py', '.rs']);
 
-const DEFAULT_FROZEN_PKGS = [
+const DEFAULT_BANNED_OFF_THESIS_PKGS = [
   'internal/vault',
   'internal/spendpolicy',
   'internal/capmanifest',
@@ -526,7 +526,7 @@ function auditFrozenBoundaries(primaryRepo, allFiles, archTestTexts, days) {
   const results = [];
   const archCombined = archTestTexts.join('\n');
 
-  for (const pkgRel of DEFAULT_FROZEN_PKGS) {
+  for (const pkgRel of DEFAULT_BANNED_OFF_THESIS_PKGS) {
     const pkgFiles = allFiles.filter(
       (f) => f.repo === primaryRepo.name && f.relPath.startsWith(`${pkgRel}/`) && f.ext === '.go'
     );
@@ -550,10 +550,21 @@ function auditFrozenBoundaries(primaryRepo, allFiles, archTestTexts, days) {
     ]);
     const recentCommits = recentCommitsRaw ? recentCommitsRaw.split(/\r?\n/).filter(Boolean) : [];
 
-    // Check if arch_test.go specifically freezes LOC or exports of this frozen package
+    // Check if arch_test.go mechanically bans reintroduction (TestArchNoOffThesisPackagesReintroduced) or freezes this package
     const baseName = path.basename(pkgRel);
-    const freezeRe = new RegExp(`(Frozen|Freeze|OffThesis)[\\s\\S]{0,600}"${baseName}"`, 'i');
+    const freezeRe = new RegExp(`(NoOffThesis|OffThesis|Frozen|Freeze)[\\s\\S]{0,600}"${baseName}"`, 'i');
     const mechanicallyFrozenInArchTest = freezeRe.test(archCombined);
+
+    let status;
+    if (prodFiles.length > 0) {
+      status = 'REINTRODUCED_OFF_THESIS_PKG';
+    } else if (!mechanicallyFrozenInArchTest) {
+      status = 'ABSENT_PROSE_ONLY';
+    } else if (dirtyRaw.length > 0) {
+      status = 'ABSENT_BANNED_WITH_LOCAL_DIFF';
+    } else {
+      status = 'ABSENT_BANNED_LOCKED';
+    }
 
     results.push({
       package: `${primaryRepo.name}/${pkgRel}`,
@@ -563,11 +574,7 @@ function auditFrozenBoundaries(primaryRepo, allFiles, archTestTexts, days) {
       dirtyWorkingTree: dirtyRaw.length > 0,
       commitsLastNDays: recentCommits.length,
       mechanicallyFrozenInArchTest,
-      status: !mechanicallyFrozenInArchTest
-        ? 'PROSE_ONLY_FREEZE'
-        : dirtyRaw.length > 0
-          ? 'RATCHETED_WITH_LOCAL_DIFF'
-          : 'LOCKED',
+      status,
     });
   }
   return results;
@@ -618,6 +625,11 @@ function auditSurfaceTerminology(repos, allFiles) {
       id: 'OFF_THESIS_ROBOT_JUDGE_FRAMING',
       re: /\bRobot Judge\b/,
       negationRe: /never|retired|formerly|not\b|avoid|ban/i,
+    },
+    {
+      id: 'RETIRED_OFF_THESIS_OR_ZIP_SALE',
+      re: /\b(DisclosureSale|NektarAutomaton|NektarAgentVault|brc181_escalate|spend_vault|CompleteOrderAndUnlock)\b/,
+      negationRe: /never|retired|removed|deleted|banned|no longer|forbid|not\b|avoid|git\s+grep/i,
     },
   ];
 
@@ -872,9 +884,10 @@ function main() {
     0,
     Math.round(30 * (1 - (brokenCites * 1.0 + driftedLines * 0.35) / totalCites))
   );
+  const frozenReintroduced = frozenBoundaryDelta.filter((f) => f.status === 'REINTRODUCED_OFF_THESIS_PKG').length;
   const frozenUnratcheted = frozenBoundaryDelta.filter((f) => !f.mechanicallyFrozenInArchTest).length;
   const frozenDirtyUnratcheted = frozenBoundaryDelta.filter((f) => f.dirtyWorkingTree && !f.mechanicallyFrozenInArchTest).length;
-  const boundaryScore = Math.max(0, 20 - frozenUnratcheted * 4 - frozenDirtyUnratcheted * 3);
+  const boundaryScore = Math.max(0, 20 - frozenReintroduced * 8 - frozenUnratcheted * 4 - frozenDirtyUnratcheted * 3);
   const surfaceScore = Math.max(0, 20 - terminologyAndSurfaceDelta.length * 3);
   const weakNegSpecs = fitness.perSpecTestHealth.filter((p) => p.adversarialOrNegativeTests < p.invariantsDeclared).length;
   const fitnessScore = Math.max(0, 30 - weakNegSpecs * 6);
@@ -896,7 +909,7 @@ function main() {
         surfaceAndTerminologyAlignment: `${surfaceScore}/20`,
         fitnessAndAdversarialTestCoverage: `${fitnessScore}/30`,
       },
-      note: 'Mechanical pre-scan score (max 100). Combine with Phase 2 semantic entrypoint & default-wiring audit.',
+      note: 'Mechanical pre-scan score (max 100) checks citations, terminology, and banned-directory absence ONLY — NOT semantic compliance. Always run Phase 2 entrypoint, default-wiring, and adversarial mutation checks.',
     },
     citationSummary: {
       total: allCitations.length,

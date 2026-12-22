@@ -22,7 +22,8 @@ Measures the exact gap between **what the specs promise** (`docs/specs/*.md`, `A
 ## Operating Rules
 
 1. **Audit read-only first.** Never mutate source code, tests, `docs/specs/`, `AGENTS.md`, or `.agents/spec-baseline.json` during measurement. Present the ranked Delta & Root-Cause Ledger first unless the user explicitly asks to apply fixes.
-2. **Measure mechanically before reading prose (`<2s`).** Always run [scripts/spec-delta-scanner.mjs](./scripts/spec-delta-scanner.mjs) first (`--with-siblings` in multi-repo workspaces) so `file:line` citations, symbol/constant values, frozen-package creep, surface vocabulary, subsystem churn, and fitness ratchets are measured deterministically before spending context on deep semantic traces.
+2. **Measure mechanically before reading prose (`<2s`).** Always run [scripts/spec-delta-scanner.mjs](./scripts/spec-delta-scanner.mjs) first (`--with-siblings` in multi-repo workspaces covering `nektar`, `nektar-core`, `nektar-memory`, `nektar-hermes`, and `nektar-obsidian`) so `file:line` citations, symbol/constant values, banned off-thesis package absence, surface vocabulary, subsystem churn, and fitness ratchets are measured deterministically before spending context on deep semantic traces.
+   - **False-green warning:** A **`100/100`** mechanical score verifies citation syntax, terminology hygiene, and directory absence — **never** semantic compliance. Phase 2 caller, default-wiring, and adversarial mutation traces are mandatory before calling a codebase spec-compliant.
 3. **Never confuse primitive existence with production enforcement.** A helper function passing a unit test is **still a `HIGH` delta** if any production entrypoint (CLI, HTTP, MCP, background worker, batch publisher) bypasses it or passes a zero-value options struct that leaves it disabled.
 4. **Never prescribe symptom band-aids.** Every finding must carry a **Directionality tag** and one of the **6 Structural Root-Cause Archetypes (`RC1–RC6`)** from [references/root-cause-taxonomy.md](./references/root-cause-taxonomy.md).
 
@@ -32,7 +33,7 @@ Measures the exact gap between **what the specs promise** (`docs/specs/*.md`, `A
 
 ### Phase 1 — Deterministic Pre-Scan (`<2s`)
 
-Run the zero-dependency Node scanner from the primary repo root (pass `--with-siblings` when `../nektar-core` and `../nektar-memory` exist):
+Run the zero-dependency Node scanner from the primary repo root (pass `--with-siblings` when sibling repos `../nektar-core`, `../nektar-memory`, `../nektar-hermes`, and `../nektar-obsidian` exist):
 
 ```bash
 node .agents/skills/spec-delta/scripts/spec-delta-scanner.mjs . --with-siblings --pretty
@@ -40,7 +41,7 @@ node .agents/skills/spec-delta/scripts/spec-delta-scanner.mjs . --with-siblings 
 
 The scanner parses every `docs/specs/*.md` card + `AGENTS.md` across repos and emits 6 measured JSON signals:
 1. **`citationDelta`** — Exact verification of every `file:line` reference, backticked symbol, and `Const = Value` literal (`EXACT`, `LINE_DRIFT`, `MOVED_SYMBOL`, `MISSING_SYMBOL`, `MISSING_FILE`, `VALUE_MISMATCH`).
-2. **`frozenBoundaryDelta`** — LOC, exported-symbol count, uncommitted/recent git churn in declared frozen/off-thesis packages (e.g., `internal/{vault,spendpolicy,capmanifest,automaton}`), plus whether `arch_test.go` mechanically locks them or leaves them **prose-only**.
+2. **`frozenBoundaryDelta`** — Verifies deleted/banned off-thesis packages (`internal/{vault,spendpolicy,capmanifest,automaton}`) remain **absent** (`ABSENT_BANNED_LOCKED`) and mechanically locked by `TestArchNoOffThesisPackagesReintroduced` (flagging any reappearance as `REINTRODUCED_OFF_THESIS_PKG`).
 3. **`terminologyAndSurfaceDelta`** — Scans READMEs, `site/`, `docs/`, `cmd/`, templates, and skills for banned/retired spec terms (raw `Level 25`/`Level 80` in user UX, retired `site/verify/` or `nektar.run/verify` refs, off-thesis `"Robot Judge"` framing).
 4. **`fitnessGateDelta`** — Cross-checks spec invariants and `AGENTS.md` rules against `arch_test.go` (`TestArch*`) and adversarial/negative tests (`Reject`/`Deny`/`Replay`/`Tamper`/`Contradict`).
 5. **`subsystemCoverageDelta`** — Expands each spec's `subsystem:` frontmatter globs, flagging uncited `>=150`-LOC production files (*shadow code*) and post-spec git churn.
@@ -52,7 +53,7 @@ The scanner parses every `docs/specs/*.md` card + `AGENTS.md` across repos and e
 
 Scripts catch structural and citation drift; you must verify **4 semantic deltas** directly in code for each spec (`00..0N`):
 
-1. **All-Entrypoint Chokepoint Check:** For each Hard Invariant (`I1..In`), list *every* production caller/route (CLI command, loopback HTTP handler, MCP tool, Hub/marketplace publisher, background sync). Can any entrypoint reach durable state or network I/O without passing the invariant gate?
+1. **All-Entrypoint Chokepoint Check:** For each Hard Invariant (`I1..In`), list *every* production caller/route (CLI command, loopback HTTP handler, MCP tool, Hub/marketplace publisher, background sync). Can any entrypoint reach durable state or network I/O without passing the invariant gate? Watch specifically for high-frequency semantic defect classes: empty-list guard skips (`len(Derivations) == 0`), empty `Principal{}` elevating to `Owner`, missing `withAuth` on sync/wallet/key endpoints, `NEKTAR_OFFLINE=1` bypasses, non-loopback `server_url` fallbacks, and `os.Environ()` token leakage into child daemons.
 2. **Default / Zero-Value Wiring Check:** When a spec promises automatic behavior (e.g., *"recalled notes check workspace freshness automatically"*, *"scoped exports omit global policies"*), inspect what CLI, MCP, and HTTP handlers pass by default. Does Go's zero-value `Options{}` silently turn the feature off?
 3. **Mutation / Fail-Closed Verification Check:** Pick the highest-blast-radius `if` check for each spec. If an agent commented out that check tomorrow, which exact named test fails — across **both** native Go and `verifycore.wasm` (for L1–L2 formal packages)?
 4. **Silent Trade-Off & Shadow-Behavior Check:** Inspect `uncitedSubsystemFiles` and dirty/recent diffs from Phase 1. Did code introduce magic thresholds, silent fallbacks, or new public flags/endpoints not ratified in `docs/specs/`?

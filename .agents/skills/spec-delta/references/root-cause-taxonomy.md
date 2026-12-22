@@ -22,7 +22,7 @@ When a spec and codebase diverge, patching the immediate line you noticed almost
   2. Assert the default behavior through the outermost public transport (MCP tool / HTTP handler / CLI E2E test) with an empty request payload.
 
 ### `RC3` — Prose-Only Boundary (Missing Mechanical Ratchet)
-- **Diagnostic signature:** `docs/specs/00-product-thesis.md` or `AGENTS.md` declares a hard boundary (*"Frozen off-thesis surface (`internal/{vault,spendpolicy,capmanifest,automaton}`): do not expand"*, *"Use plain-English Access Zones in user UX"*, *"Never recreate `site/verify/`"*), yet no `TestArch*` or CI check fails when an agent violates it.
+- **Diagnostic signature:** `docs/specs/00-product-thesis.md` or `AGENTS.md` declares a hard boundary (*"Deleted/banned off-thesis packages (`internal/{vault,spendpolicy,capmanifest,automaton}`): do not reintroduce"*, *"Use plain-English Access Zones in user UX"*, *"Never recreate `site/verify/`"*), yet no `TestArch*` or CI check fails when an agent violates it.
 - **Why symptom band-aids fail:** Context windows compress, agents optimize locally for user prompts, and prose warnings decay under token pressure.
 - **Root-cause fix:**
   1. Convert the prose rule into a `<100 ms` deterministic test in `arch_test.go` (e.g., frozen-package file/LOC/exported-symbol ceiling ratchet, AST import ban, or user-surface terminology scan).
@@ -59,26 +59,35 @@ Rank deltas by **Blast Radius × Exploitability / User Impact**:
 |---|---|---|
 | **`CRITICAL`** | Production entrypoint bypasses a Satoshi, custody, formal-soundness (`PROVEN`/`DENIED`/`UNPROVABLE`), or `Locked Vault` secret-isolation invariant (`RC1`/`RC2`). | Scoped export leaking global policies or tier-80 ciphertexts; offline `.zip` verifier accepting signed contradictory rules; `guard.ParseBEEF` bypass on untrusted input. |
 | **`HIGH`** | Spec's headline user promise is disabled by default in CLI/MCP/HTTP (`RC2`), OR a high-blast-radius invariant has zero negative/adversarial test (`RC5`), OR cross-repo wire/compile parity (`GOWORK=off`) is broken (`RC4`). | Recall freshness bypassed because default `RecallOptions{}` leaves `AnnotateDrift: false`; sibling repo fails `GOWORK=off go vet`. |
-| **`MEDIUM`** | Frozen off-thesis packages lack an `arch_test.go` freeze ratchet (`RC3`), shadow behavior grew in a calibrated subsystem without spec coverage (`RC6`), or internal skills/docs steer agents toward retired architecture (`RC4`/`RC6`). | `internal/{vault,spendpolicy,capmanifest,automaton}` freeze enforced only in prose; internal skill still instructs rebuilding removed `site/verify/` or pitching `"Robot Judge"`. |
+| **`MEDIUM`** | Deleted/banned off-thesis packages lack an `arch_test.go` absence ratchet (`RC3`), shadow behavior grew in a calibrated subsystem without spec coverage (`RC6`), or internal skills/docs steer agents toward retired architecture (`RC4`/`RC6`). | `internal/{vault,spendpolicy,capmanifest,automaton}` ban enforced only in prose; internal skill still instructs rebuilding removed `site/verify/` or pitching `"Robot Judge"`. |
 | **`LOW`** | Pure `file:line` offset drift (`> ±25` lines) where the symbol and invariant enforcement remain intact in the same file (`RC6`). | `App.Remember` shifted from `:399` to `:412` after unrelated edits above it. |
 
 ---
 
-## 3. Nektar 3-Repo High-Value Checkpoints
+## 3. Nektar 5-Repo High-Value Checkpoints (`00–07`)
 
-When running `spec-delta` across `nektar` + `../nektar-core` + `../nektar-memory`, always verify these 5 cross-cutting contracts in Phase 2:
+> **Important:** A `100/100` mechanical score from `spec-delta-scanner.mjs` verifies citations, terminology, and banned-directory absence — **not** semantic compliance. Trace all 8 checkpoints below directly in source. On Windows zero-CGO (`CGO_ENABLED=0`), run `go test -count=1` + `go vet` (`-race` requires `CGO_ENABLED=1` on Linux/CI).
+
+When running `spec-delta` across `nektar` + `../nektar-core` + `../nektar-memory` + `../nektar-hermes` + `../nektar-obsidian`, always verify these 8 cross-cutting contracts in Phase 2:
 
 1. **Pillar 1 (`01-living-memory-and-drift.md`):**
    - Do MCP `recall`, HTTP `/v1/recall`, and CLI `recall` enable `AnnotateDrift` by default, or does `RecallOptions{}` zero-value silently skip `EvaluateNoteFreshness`?
    - Does `siphonInlineLocksOnRemember` run on *every* write path (MCP `remember`, HTTP `/v1/remember`, `mdsync` file-watcher ingest, `importer`), or can a synced Markdown file with `> [!LOCK]` land in FTS5 unsiphoned?
 2. **Pillar 2 (`02-immune-system-and-zip-proof.md`):**
    - Do all `.zip` export callers (`cli`, HTTP export, `PublishLawBook`, `PublishDefaultPackToHub`) omit node-global `PolicyDAG` rules on non-owner/public exports?
-   - Do `VerifyLawBookZip` (native Go) and `cmd/verifywasm` (`-tags nektar_lite`) run identical monotonicity + consistency checks?
+   - Do `VerifyLawBookZip` (native Go) and `cmd/verifywasm` (`-tags nektar_lite`) run identical monotonicity, consistency, and **non-empty canonical derivation equality** checks (`len(Derivations) == 0` must not skip validation)?
 3. **Pillar 3 (`03-scoped-handoff-keyrings.md`):**
-   - Do `OpenWithKeyRing` and `EvaluateLawBookWithKeyRing` hold zero master-key / wallet reference, and are all intermediate 32-byte key buffers zeroized via `defer core.Zero32Array(...)`?
+   - Do `OpenWithKeyRing` and `EvaluateLawBookWithKeyRing` default to **`SchemeV4GGM` (`clka-ggm-brc369-v4`)** (distinct from legacy `SchemeV3`), hold zero master-key / wallet reference, enforce `ExpiresAt` + `AllowOwnerVaultInternal` gating, and zeroize intermediate 32-byte key buffers via `defer core.Zero32Array(...)`?
 4. **Pillar 4 (`04-bsv-brain-pack-exchange.md`):**
    - Does `BRC105RequestValidator` run *before* spending/recording `x-bsv-payment` on every paid HTTP endpoint?
-   - Does `CompleteOrderAndUnlock` fail closed if either SPV payment proof or `VerifyLawBookZip` root match fails?
-5. **Product Thesis & Guardrails (`00-product-thesis.md` + `AGENTS.md`):**
-   - Are frozen packages (`internal/{vault,spendpolicy,capmanifest,automaton}`) mechanically ratcheted in `arch_test.go` against silent LOC/export expansion?
-   - Does `GOWORK=off` pass `go vet` and `arch_test.go` across all 3 sibling repos independently?
+   - Do `BRC-105` Live Oracle & 3-Payer Anti-Poisoning Community Pool checkouts bind payment proof, checkout token, and query hash (commercial `.zip` / `DisclosureSale` selling is intentionally removed)?
+5. **Hooks, Doors & `shellcanon` (`05-hooks-secret-doors-and-shellcanon.md`):**
+   - Do PreToolUse hooks fail closed on parse/daemon ambiguity, isolate `Locked Vault` secret doors, and route shell commands through canonical `shellcanon` parsing?
+6. **Companion Bridge & Daemon Lifecycle (`06-companion-bridge-and-daemon-lifecycle.md`):**
+   - Does `judgebridge` reject non-loopback `server_url` fallbacks, require `withAuth` on sync/wallet/key endpoints, block `NEKTAR_OFFLINE=1` bypasses where unsafe, and scrub `NEKTAR_OPERATOR_TOKEN`/`API_TOKEN`/`DOCK_TOKEN` from child-process `os.Environ()`?
+   - Are `nektar-hermes` and `nektar-obsidian` aligned with loopback auth, Access Zones, and daemon routing contracts?
+7. **SQLite WAL, Anchoring & `SpendGuard` (`07-sqlite-wal-anchoring-and-spendguard.md`):**
+   - Do WAL limits, anchor flusher durability, and `SpendGuard` hold fail-closed — specifically checking the **kill-switch before `overrideGuard`** so overrides can never bypass a halted guard?
+8. **Product Thesis & Guardrails (`00-product-thesis.md` + `AGENTS.md`):**
+   - Are deleted off-thesis packages (`internal/{vault,spendpolicy,capmanifest,automaton}`) absent and locked by `TestArchNoOffThesisPackagesReintroduced` (`nektar/arch_test.go`)?
+   - Does `GOWORK=off` pass `go vet` and `arch_test.go` across all 3 Go sibling repos independently (plus `nektar-hermes` unit tests and `nektar-obsidian` `npm test`/`npm run build`)?
