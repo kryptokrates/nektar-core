@@ -50,6 +50,7 @@ type lanBeaconBody struct {
 // Sends via per-interface directed IPv4 subnet broadcast (e.g. 192.168.1.255:18429) AND multicast
 // so discovery works reliably across Windows multi-adapter Wi-Fi, macOS, and Linux routers.
 type LANDiscovery struct {
+	mu          sync.RWMutex
 	mcastAddr   string
 	port        int
 	unicastDsts []string // optional direct UDP peers (for deterministic loopback unit tests)
@@ -175,6 +176,16 @@ func (d *LANDiscovery) bindSockets() error {
 	return nil
 }
 
+// SetUnicastDestinations thread-safely updates direct UDP beacon destinations (used in loopback/roam tests).
+func (d *LANDiscovery) SetUnicastDestinations(dsts []string) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.unicastDsts = append([]string(nil), dsts...)
+	d.mu.Unlock()
+}
+
 // ForceAnnounce triggers an immediate LAN beacon burst (e.g. after Wi-Fi roam or laptop wake).
 func (d *LANDiscovery) ForceAnnounce() {
 	if d == nil || d.wakeCh == nil {
@@ -241,8 +252,11 @@ func (d *LANDiscovery) sendOnce() {
 	if err != nil || len(wire) > maxLANBeaconBytes {
 		return
 	}
-	if len(d.unicastDsts) > 0 {
-		for _, dst := range d.unicastDsts {
+	d.mu.RLock()
+	unicast := append([]string(nil), d.unicastDsts...)
+	d.mu.RUnlock()
+	if len(unicast) > 0 {
+		for _, dst := range unicast {
 			if ua, rErr := net.ResolveUDPAddr("udp4", dst); rErr == nil {
 				_, _ = d.sendConn.WriteToUDP(wire, ua)
 			}

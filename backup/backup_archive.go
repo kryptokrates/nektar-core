@@ -45,7 +45,10 @@ func CreateEncryptedArchive(ctx context.Context, db *store.DB, port *chain.Port,
 	}
 	tmpPath := tmpOut.Name()
 	_ = tmpOut.Close()
-	defer os.Remove(tmpPath)
+	defer func() {
+		_ = os.Remove(tmpPath)
+		_ = os.Remove(ChecksumCardPath(tmpPath))
+	}()
 
 	manifest, _, _, err := CreateEncryptedArchiveToFile(ctx, db, port, dataDir, tmpPath)
 	if err != nil {
@@ -123,18 +126,16 @@ func CreateEncryptedArchiveToFile(
 		return nil, 0, "", err
 	}
 
-	// Stream all staged members once through inline SHA-256 -> tar -> parallel zstd -> chunked AES-256-GCM,
-	// emitting manifest.json as the final tar entry so large SQLite snapshots are never read twice.
+	// Stream staged members once through inline SHA-256 -> tar -> zstd -> chunked AES-256-GCM.
 	outSize, outHash, err := writeEncryptedArchiveFile(ctx, port.WalletInterface(), manifest, members, now, dstPath, dataDir, "")
 	if err != nil {
 		return nil, 0, "", err
 	}
+	_ = WriteChecksumCard(dstPath, outHash)
 	return manifest, outSize, outHash, nil
 }
 
-// CreateEncryptedArchiveToFileWithPassphrase creates a .nktbak archive that additionally seals
-// wallet/identity.json in an Argon2id-derived AES-256-GCM slot bound to manifest.Network, enabling
-// single-command bare-metal disaster recovery onto a fresh machine without pre-copying identity.json.
+// CreateEncryptedArchiveToFileWithPassphrase creates a .nktbak archive with an Argon2id-sealed identity slot.
 func CreateEncryptedArchiveToFileWithPassphrase(
 	ctx context.Context,
 	db *store.DB,
@@ -198,6 +199,7 @@ func CreateEncryptedArchiveToFileWithPassphrase(
 	if err != nil {
 		return nil, 0, "", err
 	}
+	_ = WriteChecksumCard(dstPath, outHash)
 	return manifest, outSize, outHash, nil
 }
 

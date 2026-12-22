@@ -475,7 +475,7 @@ func TestMeshZeroHubLANDiscoveryAndBidirectionalGASP(t *testing.T) {
 	defer meshB.Close()
 
 	// Also tell Mesh A about Mesh B's LAN socket so whichever pubkey is lexicographically smaller dials!
-	meshA.lanDisc.unicastDsts = []string{meshB.LANListenAddr()}
+	meshA.lanDisc.SetUnicastDestinations([]string{meshB.LANListenAddr()})
 	meshA.lanDisc.sendOnce()
 	meshB.lanDisc.sendOnce()
 
@@ -932,9 +932,9 @@ func TestMeshSameIdentityAndThreePeerRoamSleepWakeSoak(t *testing.T) {
 	defer meshC.Close()
 
 	wireLAN := func(mA, mB, mC *Mesh) {
-		mA.lanDisc.unicastDsts = []string{mB.LANListenAddr(), mC.LANListenAddr()}
-		mB.lanDisc.unicastDsts = []string{mA.LANListenAddr(), mC.LANListenAddr()}
-		mC.lanDisc.unicastDsts = []string{mA.LANListenAddr(), mB.LANListenAddr()}
+		mA.lanDisc.SetUnicastDestinations([]string{mB.LANListenAddr(), mC.LANListenAddr()})
+		mB.lanDisc.SetUnicastDestinations([]string{mA.LANListenAddr(), mC.LANListenAddr()})
+		mC.lanDisc.SetUnicastDestinations([]string{mA.LANListenAddr(), mB.LANListenAddr()})
 		mA.lanDisc.ForceAnnounce()
 		mB.lanDisc.ForceAnnounce()
 		mC.lanDisc.ForceAnnounce()

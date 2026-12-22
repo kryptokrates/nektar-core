@@ -63,8 +63,9 @@ type SyncGroupConfig struct {
 	Transport        string            `json:"transport"` // "ring" | "auto" | "blogs"
 	HubURLs          []string          `json:"hubUrls"`
 	BlogsStream      string            `json:"blogsStream,omitempty"`
-	Devices          []SyncDevice      `json:"devices"`
-	ExcludedShards   []string          `json:"excludedShards,omitempty"`
+	Devices            []SyncDevice      `json:"devices"`
+	IncludeLockedVault bool              `json:"includeLockedVault,omitempty"`
+	ExcludedShards     []string          `json:"excludedShards,omitempty"`
 	LastPushedCommit map[string]string `json:"lastPushedCommit,omitempty"`
 	LastPulledSeq    map[string]uint64 `json:"lastPulledSeq,omitempty"`
 	AppliedFrames    map[string]int64  `json:"appliedFrames,omitempty"`
@@ -83,9 +84,10 @@ type SyncPairingPayload struct {
 	IssuerDevice string   `json:"issuerDevice"`
 	IssuerLabel  string   `json:"issuerLabel,omitempty"`
 	HubURLs      []string `json:"hubUrls"`
-	Transport    string   `json:"transport,omitempty"`
-	BlogsStream  string   `json:"blogsStream,omitempty"`
-	IssuedAt     int64    `json:"issuedAt"`
+	Transport          string   `json:"transport,omitempty"`
+	BlogsStream        string   `json:"blogsStream,omitempty"`
+	IncludeLockedVault bool     `json:"includeLockedVault,omitempty"`
+	IssuedAt           int64    `json:"issuedAt"`
 	ExpiresAt    int64    `json:"expiresAt"`
 }
 
@@ -252,9 +254,10 @@ func JoinPersonalSyncGroup(p SyncPairingPayload, localPubHex, label string) (*Sy
 		EpochKeyB64:      p.EpochKeyB64,
 		Transport:        NormalizeSyncTransport(p.Transport),
 		HubURLs:          cleanSyncHubURLs(p.HubURLs),
-		BlogsStream:      strings.TrimSpace(p.BlogsStream),
-		Devices:          devices,
-		LastPushedCommit: make(map[string]string),
+		BlogsStream:        strings.TrimSpace(p.BlogsStream),
+		Devices:            devices,
+		IncludeLockedVault: p.IncludeLockedVault,
+		LastPushedCommit:   make(map[string]string),
 		LastPulledSeq:    make(map[string]uint64),
 		AppliedFrames:    make(map[string]int64),
 		CreatedAt:        now,
@@ -297,9 +300,10 @@ func (g *SyncGroupConfig) EncodePairingToken(issuerPubHex string, ttl time.Durat
 		IssuerDevice: g.LocalDeviceID,
 		IssuerLabel:  g.LocalLabel,
 		HubURLs:      append([]string(nil), g.HubURLs...),
-		Transport:    g.Transport,
-		BlogsStream:  g.BlogsStream,
-		IssuedAt:     now.Unix(),
+		Transport:          g.Transport,
+		BlogsStream:        g.BlogsStream,
+		IncludeLockedVault: g.IncludeLockedVault,
+		IssuedAt:           now.Unix(),
 		ExpiresAt:    now.Add(ttl).Unix(),
 	}
 	raw, err := json.Marshal(p)

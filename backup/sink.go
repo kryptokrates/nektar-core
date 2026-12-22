@@ -2,6 +2,7 @@ package backup
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -89,6 +90,8 @@ func (s *LocalDirSink) Put(_ context.Context, key string, data []byte) (string, 
 		_ = os.Remove(tmpPath)
 		return "", fmt.Errorf("backup: atomic rename: %w", err)
 	}
+	sum := sha256.Sum256(data)
+	_ = WriteChecksumCard(dst, hex.EncodeToString(sum[:]))
 	return dst, nil
 }
 
@@ -131,6 +134,9 @@ func (s *LocalDirSink) PutFile(_ context.Context, key, srcPath string) (string, 
 	if err := os.Rename(tmpPath, dst); err != nil {
 		_ = os.Remove(tmpPath)
 		return "", fmt.Errorf("backup: atomic rename: %w", err)
+	}
+	if sumHex, hErr := ComputeFileSHA256Hex(dst); hErr == nil {
+		_ = WriteChecksumCard(dst, sumHex)
 	}
 	return dst, nil
 }
@@ -185,7 +191,9 @@ func (s *LocalDirSink) Prune(ctx context.Context, keep int) (int, error) {
 	}
 	deleted := 0
 	for _, obj := range objs[keep:] {
-		if err := os.Remove(filepath.Join(s.Dir, filepath.Base(obj.Key))); err == nil {
+		p := filepath.Join(s.Dir, filepath.Base(obj.Key))
+		if err := os.Remove(p); err == nil {
+			_ = os.Remove(ChecksumCardPath(p))
 			deleted++
 		}
 	}

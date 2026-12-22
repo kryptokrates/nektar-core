@@ -314,6 +314,9 @@ func VerifyArchiveFile(ctx context.Context, wallet sdkwallet.Interface, archiveP
 
 // VerifyArchiveFileForNetwork stream-verifies an encrypted .nktbak archive file and enforces expectedNetwork.
 func VerifyArchiveFileForNetwork(ctx context.Context, wallet sdkwallet.Interface, archivePath, expectedNetwork string) (*Manifest, error) {
+	if _, _, err := VerifyChecksumCardIfPresent(archivePath); err != nil {
+		return nil, err
+	}
 	f, err := os.Open(archivePath)
 	if err != nil {
 		return nil, err
@@ -329,6 +332,9 @@ func RestoreArchiveFile(ctx context.Context, wallet sdkwallet.Interface, archive
 
 // RestoreArchiveFileForNetwork stream-restores an encrypted .nktbak archive file on disk while enforcing expectedNetwork.
 func RestoreArchiveFileForNetwork(ctx context.Context, wallet sdkwallet.Interface, archivePath, targetDataDir, expectedNetwork string) (*Manifest, error) {
+	if _, _, err := VerifyChecksumCardIfPresent(archivePath); err != nil {
+		return nil, err
+	}
 	f, err := os.Open(archivePath)
 	if err != nil {
 		return nil, err
@@ -342,6 +348,9 @@ func RestoreArchiveFileForNetwork(ctx context.Context, wallet sdkwallet.Interfac
 func RestoreArchiveFileWithPassphrase(ctx context.Context, archivePath, targetDataDir, expectedNetwork, passphrase string) (*Manifest, error) {
 	if strings.TrimSpace(passphrase) == "" {
 		return nil, errors.New("backup: passphrase is required for bare-metal identity restore")
+	}
+	if _, _, err := VerifyChecksumCardIfPresent(archivePath); err != nil {
+		return nil, err
 	}
 	f, err := os.Open(archivePath)
 	if err != nil {

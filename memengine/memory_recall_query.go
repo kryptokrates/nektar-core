@@ -333,24 +333,81 @@ func (s *Service) projectQueryMatchText(r store.FragmentRecord, plaintext []byte
 	return activeText, hasBM25TermOverlap(query, activeText)
 }
 
-func tokenizeBM25(s string) []string {
+func isIdentifierSplitBoundary(word []rune, i int) bool {
+	prev, curr := word[i-1], word[i]
+	if unicode.IsLower(prev) && unicode.IsUpper(curr) {
+		return true
+	}
+	if (unicode.IsLetter(prev) && unicode.IsDigit(curr)) || (unicode.IsDigit(prev) && unicode.IsLetter(curr)) {
+		return true
+	}
+	return i+1 < len(word) && unicode.IsUpper(prev) && unicode.IsUpper(curr) && unicode.IsLower(word[i+1])
+}
+
+func appendTokenAndPluralStem(dst []string, tok string) []string {
+	if len(tok) < 2 {
+		return dst
+	}
+	dst = append(dst, tok)
+	if stem := lightPluralStem(tok); stem != tok {
+		dst = append(dst, stem)
+	}
+	return dst
+}
+
+func emitIdentifierWordTokens(dst []string, word []rune) []string {
+	if len(word) < 2 {
+		return dst
+	}
+	compound := strings.ToLower(string(word))
+	dst = append(dst, compound)
+
+	start := 0
+	for i := 1; i < len(word); i++ {
+		if isIdentifierSplitBoundary(word, i) {
+			dst = appendTokenAndPluralStem(dst, strings.ToLower(string(word[start:i])))
+			start = i
+		}
+	}
+	if start > 0 {
+		return appendTokenAndPluralStem(dst, strings.ToLower(string(word[start:])))
+	}
+	if stem := lightPluralStem(compound); stem != compound {
+		dst = append(dst, stem)
+	}
+	return dst
+}
+
+// SplitIdentifierTokens splits code and prose identifiers on non-alphanumeric separators,
+// camelCase/PascalCase boundaries, acronym-to-word transitions (JWTCookie -> jwt, cookie),
+// and letter-digit boundaries (BRC105Handler -> brc, 105, handler), emitting both the
+// lowercase compound token and normalized sub-tokens so exact and natural-language queries match.
+func SplitIdentifierTokens(s string) []string {
 	var out []string
-	var cur strings.Builder
-	flush := func() {
-		if cur.Len() >= 2 {
-			out = append(out, cur.String())
-		}
-		cur.Reset()
-	}
-	for _, r := range strings.ToLower(s) {
+	var cur []rune
+	for _, r := range s {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			cur.WriteRune(r)
+			cur = append(cur, r)
 		} else {
-			flush()
+			out = emitIdentifierWordTokens(out, cur)
+			cur = cur[:0]
 		}
 	}
-	flush()
-	return out
+	return emitIdentifierWordTokens(out, cur)
+}
+
+func lightPluralStem(w string) string {
+	if len(w) >= 5 && strings.HasSuffix(w, "ies") {
+		return w[:len(w)-3] + "y"
+	}
+	if len(w) >= 5 && strings.HasSuffix(w, "s") && !strings.HasSuffix(w, "ss") && !strings.HasSuffix(w, "us") && !strings.HasSuffix(w, "is") {
+		return w[:len(w)-1]
+	}
+	return w
+}
+
+func tokenizeBM25(s string) []string {
+	return SplitIdentifierTokens(s)
 }
 
 func scoreBM25Batch(query string, texts []string) []float64 {
