@@ -98,6 +98,8 @@ func (n *Node) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/packs/{id}", n.handleGetPack)
 	mux.Handle("POST /v1/packs", n.withBRC104Optional(http.HandlerFunc(n.handlePublishPack)))
 	mux.HandleFunc("GET /v1/offers", n.handleListOffers)
+	mux.HandleFunc("GET /v1/offers/fraud-proofs", n.handleListOfferFraudProofs)
+	mux.HandleFunc("POST /v1/offers/fraud-proofs", n.handleReportOfferFraudProof)
 	mux.HandleFunc("GET /v1/offers/{id}/manifest", n.handleGetOfferManifest)
 	mux.Handle("POST /v1/offers", n.withBRC104Optional(http.HandlerFunc(n.handlePublishOffer)))
 	mux.Handle("DELETE /v1/offers/{id}", n.withBRC104Optional(http.HandlerFunc(n.handleRevokeOffer)))

@@ -55,6 +55,8 @@ type AdjudicationTransition struct {
 	AnchorBatchN      int64               `json:"anchorBatchN,omitempty"`      // post-anchor BSV batch N (>=0 when anchored)
 	AnchorTxID        string              `json:"anchorTxid,omitempty"`        // post-anchor BSV NektarAnchor txid
 	Detached          bool                `json:"detached,omitempty"`          // true for stateless zero-retention paid verdicts (Seq=0, PreStateRoot=64x0, never chained)
+	IssuerSeq         uint64              `json:"issuerSeq,omitempty"`         // strictly monotonic 1..M node-global issuance counter across all shards
+	IssuerLogRoot     string              `json:"issuerLogRoot,omitempty"`     // 64-hex rolling transparency commitment R_k preventing Stock-Scam cherry-picking
 }
 
 // ComputeAdjudicationInputDigest computes deterministic sigma_i = DSHA256("nektar:adj-input:v2" || query || atAnchor || ctxAttrs).
@@ -158,6 +160,12 @@ func EncodeUnsignedAdjudicationCBOR(t AdjudicationTransition) ([]byte, error) {
 	if t.Detached {
 		m = append(m, cbor.Map{{Key: uint64(20), Val: true}}...)
 	}
+	if t.IssuerSeq > 0 {
+		m = append(m, cbor.Map{{Key: uint64(21), Val: t.IssuerSeq}}...)
+	}
+	if logRoot := strings.ToLower(strings.TrimSpace(t.IssuerLogRoot)); logRoot != "" {
+		m = append(m, cbor.Map{{Key: uint64(22), Val: logRoot}}...)
+	}
 	return cbor.Encode(m)
 }
 
@@ -177,38 +185,10 @@ func FinalizeAdjudicationTransition(
 	signerPubHex string,
 	signDigest func(digest32 []byte) ([]byte, error),
 ) (AdjudicationTransition, error) {
-	t.Version = 2
-	if strings.TrimSpace(t.ID) == "" {
-		id, err := NewTraceUUIDv7()
-		if err != nil {
-			return AdjudicationTransition{}, err
-		}
-		t.ID = id
-	}
-	zero64 := strings.Repeat("0", 64)
-	if strings.TrimSpace(t.PreStateRoot) == "" {
-		t.PreStateRoot = zero64
-	}
-	if strings.TrimSpace(t.ABoxRoot) == "" {
-		t.ABoxRoot = zero64
-	}
-	if strings.TrimSpace(t.RulesRoot) == "" {
-		t.RulesRoot = zero64
-	}
-	if strings.TrimSpace(t.PolicyRoot) == "" {
-		t.PolicyRoot = zero64
-	}
-	if strings.TrimSpace(t.ClearanceRoot) == "" {
-		t.ClearanceRoot = zero64
-	}
-	if strings.TrimSpace(t.DerivationDigest) == "" {
-		t.DerivationDigest = zero64
-	}
-	postQ, err := ComputeAdjudicationPostStateRoot(t)
-	if err != nil {
+	t.IssuerLogRoot = strings.ToLower(strings.TrimSpace(t.IssuerLogRoot))
+	if _, err := PrepareAdjudicationForIssuerLog(&t); err != nil {
 		return AdjudicationTransition{}, err
 	}
-	t.PostStateRoot = postQ
 	if strings.TrimSpace(signerPubHex) != "" {
 		t.SignerPub = strings.ToLower(strings.TrimSpace(signerPubHex))
 	}
@@ -255,6 +235,14 @@ func VerifyAdjudicationTransition(t AdjudicationTransition, expectedPubHex strin
 		}
 		if t.Seq == 1 && t.PreStateRoot != zero64 {
 			return errors.New("adjudication: seq=1 requires 64-zero preStateRoot")
+		}
+	}
+	if t.IssuerSeq > 0 || strings.TrimSpace(t.IssuerLogRoot) != "" {
+		if t.IssuerSeq == 0 {
+			return errors.New("adjudication: issuerLogRoot requires non-zero issuerSeq")
+		}
+		if err := validateHex32Lower("issuerLogRoot", strings.ToLower(strings.TrimSpace(t.IssuerLogRoot))); err != nil {
+			return err
 		}
 	}
 	if !ValidAdjudicationVerdict(t.Verdict) {

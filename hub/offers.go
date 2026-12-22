@@ -170,6 +170,7 @@ func (n *Node) initOffersFromDisk() {
 	if n.offers == nil {
 		n.offers = make(map[string]RulebookServiceOffer)
 	}
+	n.initOfferFraudProofsLocked()
 	if strings.TrimSpace(n.dataDir) == "" {
 		return
 	}
@@ -198,6 +199,7 @@ func (n *Node) saveOfferLocked(o RulebookServiceOffer) error {
 	if n.offers == nil {
 		n.offers = make(map[string]RulebookServiceOffer)
 	}
+	n.initOfferFraudProofsLocked()
 	if strings.TrimSpace(n.dataDir) != "" {
 		dir := filepath.Join(n.dataDir, "offers")
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -361,6 +363,12 @@ func (n *Node) handlePublishOffer(w http.ResponseWriter, r *http.Request) {
 
 	n.offersMu.Lock()
 	defer n.offersMu.Unlock()
+	if slashReason, slashed := n.slashedProviders[offer.ProviderPubHex]; slashed {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": fmt.Sprintf("providerPubHex slashed by verified OracleFraudProof (%s)", slashReason),
+		})
+		return
+	}
 	if existing, exists := n.offers[offer.ID]; exists {
 		if !strings.EqualFold(existing.ProviderPubHex, offer.ProviderPubHex) &&
 			(!hasBRC104 || !offerMatchesCallerPub(existing, callerPub)) && !isOp {

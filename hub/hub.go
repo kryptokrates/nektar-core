@@ -225,6 +225,8 @@ type Node struct {
 	packZips            map[string][]byte
 	offersMu            sync.RWMutex
 	offers              map[string]RulebookServiceOffer
+	offerFraudProofs    map[string]core.OracleFraudProof
+	slashedProviders    map[string]string
 	offerTunnelMu       sync.Mutex
 	offerTunnel         *offerTunnelBroker
 	gaspConcurrency     int
