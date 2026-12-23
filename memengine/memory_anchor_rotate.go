@@ -155,6 +155,9 @@ func (s *Service) RotateShardOwner(ctx context.Context, shard string, newOwnerPu
 		}
 		return nil, err
 	}
+	if cRes.FeeSats > 0 {
+		_ = s.db.RecordPayment(store.PaymentRecord{Direction: store.PaymentDirOut, Sats: cRes.FeeSats, Space: shard, TxID: txid, Kind: store.PaymentKindAnchorFee})
+	}
 	beef, settled, height, err := s.finalizeAnchorBEEF(ctx, txid, preBroadcastBeef, cRes.Tx)
 	if err != nil {
 		return nil, err

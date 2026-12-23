@@ -634,6 +634,9 @@ func (s *Service) AnchorShard(ctx context.Context, shard string) (retBatch *stor
 		}
 		return nil, err
 	}
+	if built.fee > 0 {
+		_ = s.db.RecordPayment(store.PaymentRecord{Direction: store.PaymentDirOut, Sats: built.fee, Space: shard, TxID: txid, Kind: store.PaymentKindAnchorFee, CreatedAt: now})
+	}
 	cleanupPending = false
 
 	beef, settled, height, err := s.finalizeAnchorBEEF(ctx, txid, built.beef, built.tx)
