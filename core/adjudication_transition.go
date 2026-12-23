@@ -11,7 +11,7 @@ import (
 	"github.com/lightwebinc/bcommon/cbor"
 )
 
-// AdjudicationVerdict enumerates the 3 strict epistemic outcomes of the Robot Judge.
+// AdjudicationVerdict enumerates the 3 strict epistemic outcomes of the Immune System.
 type AdjudicationVerdict string
 
 const (
@@ -28,7 +28,7 @@ func ValidAdjudicationVerdict(v AdjudicationVerdict) bool {
 // AdjudicationTransition is the unified v2 Merkle Automaton ledger record replacing the legacy
 // disconnected transition chains. Every step cryptographically commits:
 //   q_i = DSHA256(TagAdjudicationV2 || q_{i-1} || sigma_i || ABoxRoot || Psi || pi || K || H(Pi_i) || out_i || verdict)
-// and is ECDSA-signed by the Robot Judge node key and bound to NektarAnchor.StateHash.
+// and is ECDSA-signed by the Immune System node key and bound to NektarAnchor.StateHash.
 type AdjudicationTransition struct {
 	Version           uint64              `json:"v"`
 	ID                string              `json:"id"`                          // RFC 9562 UUIDv7

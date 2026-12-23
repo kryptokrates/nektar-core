@@ -69,7 +69,7 @@ type VerifiedFactInfo struct {
 	HDP  string
 }
 
-// Hooks allows downstream hosts (nektar Robot Judge or nektar-memory) to extend memengine
+// Hooks allows downstream hosts (nektar Immune System or nektar-memory) to extend memengine
 // with domain-specific authorization, formal Datalog entailment, secondary indexing, or
 // anchor holds without duplicating core storage, encryption, Git-DAG, or BSV SPV code.
 type Hooks struct {

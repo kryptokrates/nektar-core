@@ -18,7 +18,7 @@ import (
 
 // ExportCapsule packages repo (full history or incremental sinceCommit..head delta) into a
 // self-verifying .nkt MemoryCapsule, stores it in BRC-167 CHIRP, and returns metadata + raw bytes.
-// MaxShareableCapsuleLevel caps external shareable .nkt Capsule & 1-way subscription exports at Level 19
+// MaxShareableCapsuleLevel caps external Public-zone capsule & 1-way subscription exports at Level 19
 // (Public zone 0..19), automatically redacting Working Memory (25) and Locked Vault (80)
 // blobs into hash-preserving BlobStubs so they stay strictly on your own devices (Self sync / ExportVaultCapsule).
 const MaxShareableCapsuleLevel = 19
@@ -30,7 +30,7 @@ var vaultCapsuleProtocol = sdkwallet.Protocol{
 
 const vaultCapsuleKeyID = "capsule-vault-v1"
 
-// ShareableCapsulePrincipal returns the default clearance principal for unencrypted shareable .nkt exports.
+// ShareableCapsulePrincipal returns the default clearance principal for unencrypted Public-zone capsule exports.
 func ShareableCapsulePrincipal() policy.Principal {
 	return policy.Principal{Type: "Agent", ID: "capsule-share", Level: MaxShareableCapsuleLevel}
 }
@@ -116,7 +116,7 @@ func (s *Service) ExportCapsule(ctx context.Context, repo, branch, sinceCommit s
 //   - Strictly enforces ShareableCapsulePrincipal() (Public zone <= 19): ZERO Working Memory
 //     or Locked Vault fragments/blobs ever leave to external subscribers (all higher-zone blobs become BlobStubs).
 //   - Excludes foreign tainted peer-imported fragments (`f.Tainted && !f.Distilled`) so each org's 1-way stream
-//     only publishes that org's own authored Shareable facts (zero re-broadcast loops in N-org meshes).
+//     only publishes that org's own authored Public-zone facts (zero re-broadcast loops in N-org meshes).
 //   - Unseals owner-local CLKA (`LatticeEpoch > 0`) `Level <= 19` fragments into plaintext `Data`
 //     (preserving exact HDP/Leaf/Provenance/Ciphertext hashes!) for authorized subscribers under outer BRC-369 encryption.
 func (s *Service) ExportShareableSubscriptionCapsule(ctx context.Context, repo, branch, sinceCommit string) (*CapsuleExportResult, *memrepo.MemoryCapsule, []byte, error) {

@@ -69,7 +69,7 @@ type FV5Verdict struct {
 	ClampedDims    []string `json:"clampedDims,omitempty"`
 }
 
-// ActionClampContext carries objective server-verified properties of the requested action so the Robot Judge
+// ActionClampContext carries objective server-verified properties of the requested action so the Immune System
 // clamps physical reversibility/consequence/authority dimensions BEFORE running EvalFV5Fixed — defeating
 // prompt-injected agents that report fake 1.00 (10000 bps) scores across all 11 dimensions.
 type ActionClampContext struct {
