@@ -1,6 +1,6 @@
 # nektar-core
 
-**The shared pure-Go substrate powering [`nektar`](https://github.com/kryptokrates/nektar) and [`nektar-memory`](https://github.com/kryptokrates/nektar-memory) — one shared memory & Immune System for all your AI agents *(plus optional creator Live Oracles & Community Pools)*.**
+**The shared pure-Go substrate powering [`nektar`](https://github.com/kryptokrates/nektar) and [`nektar-memory`](https://github.com/kryptokrates/nektar-memory) — one shared memory & Rules for all your AI agents *(plus optional creator Live Oracles & Community Pools)*.**
 
 ---
 

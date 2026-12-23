@@ -579,7 +579,7 @@ func (s *Service) verifyReceiptDerivations(
 	if h.VerifyDerivations == nil {
 		out.Verdict = "red"
 		out.OK = false
-		out.Reason = "receipt carries formal Datalog derivations which require a nektar Immune System (:18420) verifier"
+		out.Reason = "receipt carries formal Datalog derivations which require a nektar Rules (:18420) verifier"
 		return false
 	}
 	n, err := h.VerifyDerivations(ctx, rcp, factPlaintextByRef, ruleHashesByRef, maxBlockHeight, principal)
