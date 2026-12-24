@@ -172,7 +172,7 @@ type OfferAd struct {
 	Direct          bool            `json:"direct,omitempty"`
 	Revision        int             `json:"revision"`
 	Exp             int64           `json:"exp"`
-	PayloadFormat   string          `json:"payloadFormat,omitempty"` // "nkt" for self-verifying .nkt capsule delivery
+	PayloadFormat   string          `json:"payloadFormat,omitempty"` // "nektar-memory-packet" for canonical MemoryPacket delivery (legacy: "nkt")
 	// RFC-003 non-critical odd extension keys (101..113): Gear 1 & Gear 2 Zero-Knowledge Blind-Purchase proofs.
 	ZKScheme         string                `json:"zkScheme,omitempty"`         // "plonk-bn254-v1" | "groth16-bn254-v1"
 	ZKProofCBOR      []byte                `json:"zkProofCbor,omitempty"`      // canonical CBOR zk.ProofEnvelope (<= 2 KiB)
@@ -616,7 +616,7 @@ func SignArtifactWithWallet(ctx context.Context, w BRC100SignatureCreator, artif
 }
 
 // VerifyArtifactRaw verifies a domain-separated signature over exact canonical CBOR bytes,
-// checking root-key ECDSA first (for persisted .nkt capsules & ads) and BRC-43 CounterpartyAnyone
+// checking root-key ECDSA first (for persisted MemoryPackets & ads) and BRC-43 CounterpartyAnyone
 // ([1, "nektar"], key "artifact") derived from pubHex for BRC-100 wallets.
 func VerifyArtifactRaw(pubHex, sigHex string, tag, canonCBOR []byte) error {
 	return artifactsig.VerifyRaw(pubHex, sigHex, tag, canonCBOR)

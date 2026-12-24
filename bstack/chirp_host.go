@@ -30,7 +30,7 @@ const (
 	maxUploadSessionsPerSubnet   = 24
 	maxUploadObjectsSession      = 1 << 14
 	defaultMaxUnclaimedBytes     = 512 << 20 // 512 MiB staged pool cap on embedded hub
-	DefaultBstoreFreeTierBytes   = 64 << 10  // 64 KiB free tier for small capsules
+	DefaultBstoreFreeTierBytes   = 64 << 10  // 64 KiB free tier for small MemoryPackets
 	DefaultBstorePricePerMiBSats = 10        // default volumetric rate (10 sats/MiB, min 10 sats) on monetized Hubs
 	maxIssuedPaymentPrefixes     = 4096
 	issuedPaymentPrefixTTL       = 10 * time.Minute

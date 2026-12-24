@@ -429,7 +429,7 @@ func (s *Service) MergeBranch(ctx context.Context, repo, sourceBranch, targetBra
 // Authorized CLKA-encrypted blobs are ephemerally decrypted into the local checkout copy while
 // keeping SQLite, CHIRP, and exported capsules 100% encrypted at rest.
 func (s *Service) CheckoutGitWorkspace(ctx context.Context, repo, branch, destDir string) (*memrepo.GitExportResult, error) {
-	_, cap, _, err := s.ExportCapsuleAuthorized(ctx, repo, branch, "", ownerPrincipal(), false)
+	_, cap, _, err := s.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: repo, Branch: branch, OwnerSync: true})
 	if err != nil {
 		return nil, err
 	}

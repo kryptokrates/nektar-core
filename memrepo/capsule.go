@@ -28,7 +28,7 @@ const (
 	CapsuleBlobChunkSize = 1 << 20
 )
 
-// CapsuleEnvelopeHeader is the authenticated plaintext header (AAD) of an encrypted Open Memory Archive (.zip).
+// CapsuleEnvelopeHeader is the authenticated plaintext header (AAD) of an encrypted MemoryPacket.
 type CapsuleEnvelopeHeader struct {
 	Version      uint64      `json:"version"`
 	KDF          string      `json:"kdf"`
@@ -40,7 +40,7 @@ type CapsuleEnvelopeHeader struct {
 	Extra        []cbor.Pair `json:"-"` // preserved non-critical odd CBOR extension keys
 }
 
-// CapsuleTrailer is the final integrity record of an Open Memory Archive (.zip) authenticating archive completeness.
+// CapsuleTrailer is the final integrity record of a MemoryPacket authenticating completeness.
 type CapsuleTrailer struct {
 	StreamDigest []byte            `json:"streamDigest"` // 32B DSHA-256 of all preceding CBOR sequence item bytes
 	RecordCounts map[uint64]uint64 `json:"recordCounts"`
@@ -49,7 +49,7 @@ type CapsuleTrailer struct {
 	Extra        []cbor.Pair       `json:"-"`                   // preserved non-critical odd CBOR extension keys
 }
 
-// CapsuleHeader holds the top-level metadata record for a Nektar Open Memory Archive (.zip).
+// CapsuleHeader holds the top-level metadata record for a canonical MemoryPacket.
 type CapsuleHeader struct {
 	Format         string      `json:"format"`
 	Repo           string      `json:"repo"`
@@ -107,7 +107,7 @@ type MemoryCapsule struct {
 	Trailer           *CapsuleTrailer                  `json:"trailer,omitempty"`
 }
 
-// CapsuleEncodeOpts configures Open Memory Archive (.zip) encoding (self-contained blobs, trailer signing, outer AEAD).
+// CapsuleEncodeOpts configures canonical MemoryPacket encoding (self-contained blobs, trailer signing, outer AEAD).
 type CapsuleEncodeOpts struct {
 	// Objects resolves volumetric CHIRP blobs when SelfContained is true.
 	Objects bstack.ObjectStore
@@ -131,7 +131,7 @@ type PreverifiedAnchorHint struct {
 	BlockHeight uint32
 }
 
-// CapsuleVerifyOpts configures streaming/offline .nkt verification.
+// CapsuleVerifyOpts configures streaming/offline MemoryPacket verification.
 type CapsuleVerifyOpts struct {
 	Objects              bstack.ObjectStore
 	Tracker              chaintracker.ChainTracker
@@ -142,11 +142,11 @@ type CapsuleVerifyOpts struct {
 	// PreverifiedAnchor avoids duplicate guard.ParseBEEF + NektarAnchor decode + BUMP verification
 	// when the exact same anchor BEEF bytes were already verified in the same deal.
 	PreverifiedAnchor *PreverifiedAnchorHint
-	// UnwrapDEK decrypts the ephemeral 32-byte DEK when reading an encrypted (mode 0x01) .nkt capsule.
+	// UnwrapDEK decrypts the ephemeral 32-byte DEK when reading an encrypted MemoryPacket envelope.
 	UnwrapDEK func(hdr CapsuleEnvelopeHeader) (dek []byte, err error)
 }
 
-// CapsuleVerifyReport summarizes offline cryptographic, Automaton, and BSV SPV verification of a .nkt capsule.
+// CapsuleVerifyReport summarizes offline cryptographic, Automaton, and BSV SPV verification of a MemoryPacket.
 type CapsuleVerifyReport struct {
 	OK                   bool            `json:"ok"`
 	Repo                 string          `json:"repo"`
@@ -178,17 +178,17 @@ func IsArchiveBytes(raw []byte) bool {
 	return isJSONBundleBytes(raw)
 }
 
-// IsCapsuleBytes reports whether raw is a Nektar Open Memory Archive (.zip).
+// IsCapsuleBytes reports whether raw is a canonical MemoryPacket (plaintext or encrypted envelope).
 func IsCapsuleBytes(raw []byte) bool {
 	return IsArchiveBytes(raw)
 }
 
-// EncodeCapsule serializes cap as a standard Open Memory Archive (.zip).
+// EncodeCapsule serializes cap as a canonical MemoryPacket ("nektar-memory-packet").
 func EncodeCapsule(cap *MemoryCapsule) ([]byte, error) {
 	return EncodeCapsuleWithOpts(cap, CapsuleEncodeOpts{})
 }
 
-// EncodeCapsuleWithOpts serializes cap as an Open Memory Archive (.zip) with optional
+// EncodeCapsuleWithOpts serializes cap as a canonical MemoryPacket with optional
 // self-contained blob embedding, signed completeness trailer, and outer BRC-42/ECDH AEAD envelope.
 func EncodeCapsuleWithOpts(cap *MemoryCapsule, opts CapsuleEncodeOpts) ([]byte, error) {
 	if cap == nil {
@@ -201,12 +201,12 @@ func EncodeCapsuleWithOpts(cap *MemoryCapsule, opts CapsuleEncodeOpts) ([]byte, 
 	return buf.Bytes(), nil
 }
 
-// DecodeCapsule strictly decodes a plaintext Open Memory Archive (.zip) and verifies its integrity trailer.
+// DecodeCapsule strictly decodes a plaintext MemoryPacket and verifies its integrity trailer.
 func DecodeCapsule(raw []byte) (*MemoryCapsule, error) {
 	return DecodeCapsuleWithOpts(raw, CapsuleVerifyOpts{})
 }
 
-// DecodeCapsuleWithOpts decodes a plaintext or outer-AEAD encrypted Open Memory Archive (.zip) and verifies its integrity trailer.
+// DecodeCapsuleWithOpts decodes a plaintext or outer-AEAD encrypted MemoryPacket and verifies its integrity trailer.
 func DecodeCapsuleWithOpts(raw []byte, opts CapsuleVerifyOpts) (*MemoryCapsule, error) {
 	return ReadCapsuleStream(bytes.NewReader(raw), opts)
 }

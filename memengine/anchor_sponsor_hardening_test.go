@@ -385,9 +385,9 @@ func TestSponsoredAnchorUpgradeUnsettledToMined(t *testing.T) {
 	}
 
 	// 3. Verify exported standard JSON bundle verifies as SettledAnchors == 1 against tracker!
-	_, _, bundleBytes, err := svc.ExportCapsuleAuthorized(ctx, "bump-upgrade", "main", "", OwnerPrincipal(), false)
+	_, _, bundleBytes, err := svc.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "bump-upgrade", Branch: "main", OwnerSync: true})
 	if err != nil {
-		t.Fatalf("ExportCapsuleAuthorized: %v", err)
+		t.Fatalf("ExportMemoryPacket: %v", err)
 	}
 	_, rep, err := memrepo.VerifyCapsuleStream(ctx, bytes.NewReader(bundleBytes), memrepo.CapsuleVerifyOpts{
 		Tracker: tracker,

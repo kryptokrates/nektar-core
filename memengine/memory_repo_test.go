@@ -202,14 +202,14 @@ func TestVolumetricChirpBranchMergeCapsuleAndCrossNodeFork(t *testing.T) {
 		t.Fatalf("VerifySubsetProof: %v", err)
 	}
 
-	// 4. Export full .nkt Capsule AND incremental delta Capsule since c1!
-	expFull, _, rawFull, err := seller.ExportCapsule(ctx, "research", "main", "")
+	// 4. Export full MemoryPacket AND incremental delta MemoryPacket since c1!
+	expFull, _, rawFull, err := seller.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "research", Branch: "main"})
 	if err != nil || expFull.CommitCount < 3 || expFull.AnchorCount != 1 {
-		t.Fatalf("ExportCapsule full: err=%v res=%+v", err, expFull)
+		t.Fatalf("ExportMemoryPacket full: err=%v res=%+v", err, expFull)
 	}
-	expDelta, capDelta, _, err := seller.ExportCapsule(ctx, "research", "main", c1.CommitHash)
+	expDelta, capDelta, _, err := seller.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "research", Branch: "main", SinceCommit: c1.CommitHash})
 	if err != nil || expDelta.CommitCount >= expFull.CommitCount || capDelta.BaseCommit != c1.CommitHash {
-		t.Fatalf("ExportCapsule delta: err=%v res=%+v", err, expDelta)
+		t.Fatalf("ExportMemoryPacket delta: err=%v res=%+v", err, expDelta)
 	}
 
 	// 5. Buyer imports Seller's .nkt Capsule with mergeIntoMain=true -> creates fork branch + 2-parent Merge Commit citing Seller's UTXO!
@@ -220,9 +220,9 @@ func TestVolumetricChirpBranchMergeCapsuleAndCrossNodeFork(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("buyer Remember: %v", err)
 	}
-	imp, err := buyer.ImportCapsule(ctx, rawFull, "", "my-brain", "main", true)
+	imp, err := buyer.ImportMemoryPacket(ctx, rawFull, "my-brain", "main", true, nil)
 	if err != nil || imp.Verification == nil || !imp.Verification.OK || imp.MergeCommitHash == "" {
-		t.Fatalf("buyer ImportCapsule: err=%v imp=%+v", err, imp)
+		t.Fatalf("buyer ImportMemoryPacket: err=%v imp=%+v", err, imp)
 	}
 	buyerLog, err := buyer.RepoLog(ctx, "my-brain", "main", 10)
 	if err != nil || len(buyerLog) < 2 {
@@ -335,9 +335,9 @@ func TestStrictUTXOLineageFailClosed(t *testing.T) {
 	}
 
 	// 2b. memrepo.VerifyCapsule MUST reject a capsule carrying the disconnected n=1 anchor!
-	_, capObj, _, err := svc.ExportCapsule(ctx, "strict", "main", "")
+	_, capObj, _, err := svc.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "strict", Branch: "main"})
 	if err != nil {
-		t.Fatalf("ExportCapsule: %v", err)
+		t.Fatalf("ExportMemoryPacket: %v", err)
 	}
 	capObj.Anchors = append(capObj.Anchors, store.BatchAnchor{
 		Shard: "strict", ShardID: a0.ShardID, N: 1, Size: 1,

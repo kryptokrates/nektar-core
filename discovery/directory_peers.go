@@ -650,12 +650,12 @@ func (s *Service) importPeerPacks(ctx context.Context, peer PeerInfo, wantAll bo
 		if err != nil {
 			continue
 		}
-		if memrepo.IsCapsuleBytes(raw) {
+		if memrepo.IsArchiveBytes(raw) {
 			s.chaseMissingCapsuleBlobs(ctx, bases, raw)
 		}
-		n, _, err := s.mem.ImportShardPackBytesCtx(ctx, raw, pk.Shard)
-		if err == nil {
-			imported += n
+		imp, err := s.mem.ImportMemoryPacket(ctx, raw, pk.Shard, memrepo.DefaultBranch, true, nil)
+		if err == nil && imp != nil {
+			imported += imp.ImportedFrags
 		}
 	}
 	return imported

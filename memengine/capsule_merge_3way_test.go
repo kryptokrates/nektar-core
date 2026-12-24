@@ -33,9 +33,9 @@ func TestCapsuleImport3WayMergeAndQuarantineOnConflict(t *testing.T) {
 	if _, err := seller.AnchorShard(ctx, "kb"); err != nil {
 		t.Fatalf("seller AnchorShard: %v", err)
 	}
-	_, _, capRaw, err := seller.ExportCapsule(ctx, "kb", "main", "")
+	_, _, capRaw, err := seller.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "kb", Branch: "main"})
 	if err != nil {
-		t.Fatalf("seller ExportCapsule: %v", err)
+		t.Fatalf("seller ExportMemoryPacket: %v", err)
 	}
 
 	// Buyer already has a local non-overlapping file AND a conflicting file on main.
@@ -57,9 +57,9 @@ func TestCapsuleImport3WayMergeAndQuarantineOnConflict(t *testing.T) {
 	}
 
 	// 1. Default auto import: MUST NOT clobber buyer's main! Must quarantine on fork/<tag> and report MergeConflicts.
-	imp, err := buyer.ImportCapsule(ctx, capRaw, "", "kb", "main", true)
+	imp, err := buyer.ImportMemoryPacket(ctx, capRaw, "kb", "main", true, nil)
 	if err != nil {
-		t.Fatalf("ImportCapsule conflict should quarantine cleanly without error, got: %v", err)
+		t.Fatalf("ImportMemoryPacket conflict should quarantine cleanly without error, got: %v", err)
 	}
 	if imp.MergeCommitHash != "" {
 		t.Fatalf("expected no merge commit on conflict, got %s", imp.MergeCommitHash)

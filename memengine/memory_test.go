@@ -173,14 +173,14 @@ func TestNektarMemoryFullEndToEndLifecycle(t *testing.T) {
 		t.Fatalf("expected revision to flag receipt %s, got %+v", ga.ReceiptHash, r3.ImpactedReceipts)
 	}
 
-	// 7. CHIRP BRC-167 shard pack export -> import!
-	pack, err := svc.ExportShardPack(ctx, "ops")
+	// 7. CHIRP BRC-167 MemoryPacket export -> import!
+	pack, _, _, err := svc.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "ops", StoreInChirp: true})
 	if err != nil || !strings.HasPrefix(pack.ChirpURL, "chirp://") {
-		t.Fatalf("ExportShardPack: %+v err=%v", pack, err)
+		t.Fatalf("ExportMemoryPacket: %+v err=%v", pack, err)
 	}
-	imported, err := svc.ImportShardPack(ctx, pack.ChirpURL, "ops-mirror")
-	if err != nil || imported != 3 {
-		t.Fatalf("ImportShardPack: imported=%d err=%v", imported, err)
+	impRes, err := svc.ImportMemoryPacketFromChirp(ctx, pack.ChirpURL, "ops-mirror", "main", true, nil)
+	if err != nil || impRes.ImportedFrags != 3 {
+		t.Fatalf("ImportMemoryPacketFromChirp: imp=%+v err=%v", impRes, err)
 	}
 
 	// 8. Premise level floor: refining a Level-2 fragment at Level 0 auto-elevates to Level 2

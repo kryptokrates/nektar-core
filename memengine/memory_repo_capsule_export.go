@@ -3,7 +3,6 @@ package memengine
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
@@ -16,9 +15,7 @@ import (
 	"strings"
 )
 
-// ExportCapsule packages repo (full history or incremental sinceCommit..head delta) into a
-// self-verifying .nkt MemoryCapsule, stores it in BRC-167 CHIRP, and returns metadata + raw bytes.
-// MaxShareableCapsuleLevel caps external Public-zone capsule & 1-way subscription exports at Level 19
+// MaxShareableCapsuleLevel caps external Public-zone MemoryPacket exports at Level 19
 // (Public zone 0..19), automatically redacting Working Memory (25) and Locked Vault (80)
 // blobs into hash-preserving BlobStubs so they stay strictly on your own devices (Self sync / ExportVaultCapsule).
 const MaxShareableCapsuleLevel = 19
@@ -81,6 +78,9 @@ func (s *Service) ExportVaultCapsule(ctx context.Context, repo, branch, sinceCom
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if err := s.populatePacketOriginsAndHops(ctx, capObj, ForwardMemoryPacketOpts{Repo: repo, OwnerSync: true}); err != nil {
+		return nil, nil, nil, err
+	}
 	var buf bytes.Buffer
 	encOpts := s.capsuleEncodeOpts(ctx, &CapsuleExportOpts{
 		SelfContained:   true,
@@ -89,7 +89,7 @@ func (s *Service) ExportVaultCapsule(ctx context.Context, repo, branch, sinceCom
 		WrapDEK:         s.SelfWrapCapsuleDEK(ctx),
 		RecipientPubHex: s.port.IdentityPubHex(),
 	})
-	if err := memrepo.WriteCapsuleStream(&buf, capObj, encOpts); err != nil {
+	if err := memrepo.WriteMemoryPacket(&buf, capObj, encOpts); err != nil {
 		return nil, nil, nil, err
 	}
 	encoded := buf.Bytes()
@@ -107,64 +107,7 @@ func (s *Service) ExportVaultCapsule(ctx context.Context, repo, branch, sinceCom
 	return res, capObj, encoded, nil
 }
 
-func (s *Service) ExportCapsule(ctx context.Context, repo, branch, sinceCommit string) (*CapsuleExportResult, *memrepo.MemoryCapsule, []byte, error) {
-	return s.ExportCapsuleAuthorized(ctx, repo, branch, sinceCommit, ShareableCapsulePrincipal(), false)
-}
-
-// ExportCapsuleAuthorized packages repo into a canonical MemoryPacket while enforcing Cedar read
-// authorization and redacting forgotten/unauthorized blobs into hash-preserving BlobStubs.
-func (s *Service) ExportCapsuleAuthorized(ctx context.Context, repo, branch, sinceCommit string, principal policy.Principal, disallowBorg bool) (*CapsuleExportResult, *memrepo.MemoryCapsule, []byte, error) {
-	capObj, err := s.buildMemoryCapsule(ctx, repo, branch, sinceCommit, principal, disallowBorg)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	// Outbound (below-owner clearance) exports fail closed on readable hard secrets. Owner-level exports
-	// (self-sync to your own devices) are exempt — they never leave your custody boundary.
-	if principal.Level < ownerPrincipal().Level {
-		if err := checkOutboundCapsuleSecrets(repo, capObj); err != nil {
-			return nil, nil, nil, err
-		}
-	}
-	var buf bytes.Buffer
-	encOpts := s.capsuleEncodeOpts(ctx, &CapsuleExportOpts{
-		SelfContained: true,
-		SignExport:    true,
-		Principal:     &principal,
-		DisallowBorg:  disallowBorg,
-	})
-	if err := memrepo.WriteCapsuleStream(&buf, capObj, encOpts); err != nil {
-		return nil, nil, nil, err
-	}
-	encoded := buf.Bytes()
-	chirpURL, rootHash, _, err := bstack.StoreChirpWithHashes(s.objects, encoded)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	res := &CapsuleExportResult{
-		Repo:           capObj.Repo,
-		Branch:         capObj.Branch,
-		BaseCommit:     capObj.BaseCommit,
-		HeadCommit:     capObj.HeadCommit,
-		GenesisShardID: capObj.GenesisShardID,
-		ChirpURL:       chirpURL,
-		RootHex:        hex.EncodeToString(rootHash[:]),
-		CommitCount:    len(capObj.Commits),
-		BlobCount:      len(capObj.Blobs),
-		AnchorCount:    len(capObj.Anchors),
-		SizeBytes:      len(encoded),
-	}
-	return res, capObj, encoded, nil
-}
-
-// ImportCapsule verifies and imports a .nkt MemoryCapsule (raw bytes or chirp:// URL) into targetRepo.
-// When mergeIntoMain is true, it imports into a provenance branch ("fork/<genesis8>") and creates a
-// 2-parent Merge Commit on targetBranch atomically inside ONE SQLite transaction!
-func (s *Service) ImportCapsule(ctx context.Context, raw []byte, chirpURL, targetRepo, targetBranch string, mergeIntoMain bool) (*CapsuleImportResult, error) {
-	return s.ImportCapsuleAuthorized(ctx, raw, chirpURL, targetRepo, targetBranch, mergeIntoMain, nil)
-}
-
-// ImportCapsuleStream verifies and imports a streaming .nkt Memory Capsule from r into targetRepo.
+// ImportCapsuleStream verifies and imports a streaming canonical MemoryPacket from r into targetRepo.
 //
 //nolint:revive // exported signature preserved for cross-package callers
 func (s *Service) ImportCapsuleStream(ctx context.Context, r io.Reader, targetRepo, targetBranch string, mergeIntoMain bool, principal *policy.Principal, unwrapDEK func(memrepo.CapsuleEnvelopeHeader) ([]byte, error)) (*CapsuleImportResult, error) {
@@ -213,16 +156,7 @@ func (s *Service) ImportVerifiedCapsule(
 	})
 }
 
-// ImportCapsuleAuthorized enforces Cedar write policy, verifies the capsule, and persists all
-// blobs, trees, commits, transitions, branch ref, anchors, fragments, and optional 2-parent merge
-// commit atomically in ONE single SQLite transaction while holding the shard lock.
-//
-//nolint:revive // exported signature preserved for cross-package callers
-func (s *Service) ImportCapsuleAuthorized(ctx context.Context, raw []byte, chirpURL, targetRepo, targetBranch string, mergeIntoMain bool, principal *policy.Principal) (*CapsuleImportResult, error) {
-	return s.ImportCapsuleWithOpts(ctx, raw, chirpURL, targetRepo, targetBranch, mergeIntoMain, &CapsuleImportOpts{Principal: principal})
-}
-
-// ImportCapsuleWithOpts verifies and imports an Open Memory Archive (.zip) with explicit 3-way merge strategy/resolutions.
+// ImportCapsuleWithOpts verifies and imports a canonical MemoryPacket with explicit 3-way merge strategy/resolutions.
 //
 //nolint:revive // exported API
 func (s *Service) ImportCapsuleWithOpts(ctx context.Context, raw []byte, chirpURL, targetRepo, targetBranch string, mergeIntoMain bool, opts *CapsuleImportOpts) (*CapsuleImportResult, error) {

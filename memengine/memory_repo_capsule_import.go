@@ -401,7 +401,7 @@ func (s *Service) verifyCapsuleForImport(
 		activeNet := protocol.NormalizeNetwork(s.port.Network())
 		capNet := protocol.NormalizeNetwork(capObj.Network)
 		if activeNet != "" && activeNet != "memory" && capNet != "" && capNet != "memory" && activeNet != capNet {
-			return nil, nil, fmt.Errorf("%w: .nkt capsule network %q cannot be imported into %q node", protocol.ErrCrossNetworkArtifact, capNet, activeNet)
+			return nil, nil, fmt.Errorf("%w: MemoryPacket network %q cannot be imported into %q node", protocol.ErrCrossNetworkArtifact, capNet, activeNet)
 		}
 	}
 	if preVer != nil && preVer.OK {
@@ -506,7 +506,7 @@ func (s *Service) importDecodedCapsule(ctx context.Context, req importCapsuleReq
 
 	isForeignImport, anchorTargetShard, importBranch := s.resolveCapsuleImportShards(targetRepo, dstBranch, req.mergeIntoMain, cap)
 
-	if isForeignImport && !req.ownerSync && !cap.OwnerSync {
+	if isForeignImport && !req.ownerSync {
 		if sErr := s.validateForeignPacketSafety(ctx, cap, false); sErr != nil {
 			return nil, sErr
 		}

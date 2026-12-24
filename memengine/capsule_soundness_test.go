@@ -60,16 +60,16 @@ func TestForgetSafeCapsuleAndSingleFragmentRefinesLineage(t *testing.T) {
 	}
 
 	// Export full capsule AFTER Forget: MUST strip sensitive plaintext AND verify full batch Merkle root R_0!
-	_, _, rawCap, err := seller.ExportCapsule(ctx, "research", memrepo.DefaultBranch, "")
+	_, _, rawCap, err := seller.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "research", Branch: memrepo.DefaultBranch})
 	if err != nil {
-		t.Fatalf("ExportCapsule after Forget: %v", err)
+		t.Fatalf("ExportMemoryPacket after Forget: %v", err)
 	}
 	if bytes.Contains(rawCap, []byte("SENSITIVE_REDACTED_PAYLOAD_12345")) {
 		t.Fatal("CRITICAL: forgotten plaintext leaked into exported .nkt capsule!")
 	}
-	impRes, err := buyer.ImportCapsule(ctx, rawCap, "", "imported-research", memrepo.DefaultBranch, true)
+	impRes, err := buyer.ImportMemoryPacket(ctx, rawCap, "imported-research", memrepo.DefaultBranch, true, nil)
 	if err != nil {
-		t.Fatalf("ImportCapsule after Forget failed verification: %v", err)
+		t.Fatalf("ImportMemoryPacket after Forget failed verification: %v", err)
 	}
 	if impRes.Verification == nil || !impRes.Verification.OK {
 		t.Fatalf("expected Verification.OK=true after Forget, got %+v", impRes.Verification)
@@ -111,9 +111,9 @@ func TestForgetSafeCapsuleAndSingleFragmentRefinesLineage(t *testing.T) {
 	}
 
 	buyer2 := newNode()
-	impSingle, err := buyer2.ImportCapsule(ctx, singleBuf.Bytes(), "", "single-lineage", memrepo.DefaultBranch, true)
+	impSingle, err := buyer2.ImportMemoryPacket(ctx, singleBuf.Bytes(), "single-lineage", memrepo.DefaultBranch, true, nil)
 	if err != nil {
-		t.Fatalf("ImportCapsule(single-lineage): %v", err)
+		t.Fatalf("ImportMemoryPacket(single-lineage): %v", err)
 	}
 	if impSingle.ImportedFrags != 2 {
 		t.Fatalf("expected 2 fragments (f2 + refining f3) imported from single-fragment capsule, got %d", impSingle.ImportedFrags)

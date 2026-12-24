@@ -12,13 +12,13 @@ import (
 	"github.com/kryptokrates/nektar-core/store"
 )
 
-// InspectCapsule decodes and cryptographically verifies a .nkt Memory Capsule completely read-only
+// InspectCapsule decodes and cryptographically verifies a MemoryPacket completely read-only
 // (mutating ZERO local SQLite state) and computes a diff against any existing local repo of the same name.
 func (s *Service) InspectCapsule(ctx context.Context, raw []byte, targetRepo string) (*CapsuleInspectResult, error) {
 	return s.InspectCapsuleAuthorized(ctx, raw, targetRepo, ownerPrincipal(), false)
 }
 
-// InspectCapsuleStream streams, decodes, and verifies a .nkt Memory Capsule read-only from r.
+// InspectCapsuleStream streams, decodes, and verifies a MemoryPacket read-only from r.
 func (s *Service) InspectCapsuleStream(ctx context.Context, r io.Reader, targetRepo string, principal policy.Principal, disallowBorg bool, unwrapDEK func(memrepo.CapsuleEnvelopeHeader) ([]byte, error)) (*CapsuleInspectResult, error) {
 	capObj, err := memrepo.ReadCapsuleStream(r, memrepo.CapsuleVerifyOpts{
 		Objects:   s.objects,
@@ -30,7 +30,7 @@ func (s *Service) InspectCapsuleStream(ctx context.Context, r io.Reader, targetR
 	return s.inspectDecodedCapsule(ctx, capObj, targetRepo, principal, disallowBorg)
 }
 
-// InspectCapsuleAuthorized verifies a .nkt Memory Capsule read-only and computes DiffVsLocal
+// InspectCapsuleAuthorized verifies a MemoryPacket read-only and computes DiffVsLocal
 // strictly through Cedar-authorized RepoTreeAuthorized (never owner-level RepoTree).
 func (s *Service) InspectCapsuleAuthorized(ctx context.Context, raw []byte, targetRepo string, principal policy.Principal, disallowBorg bool) (*CapsuleInspectResult, error) {
 	return s.InspectCapsuleStream(ctx, bytes.NewReader(raw), targetRepo, principal, disallowBorg, nil)

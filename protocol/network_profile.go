@@ -37,7 +37,7 @@ var (
 	ErrCrossNetworkWIF = errors.New("ERR_CROSS_NETWORK_WIF: WIF network prefix does not match active BSV network")
 	// ErrCrossNetworkBackup rejects restoring or verifying a .nktbak archive across BSV networks.
 	ErrCrossNetworkBackup = errors.New("ERR_CROSS_NETWORK_BACKUP: backup archive network does not match target network")
-	// ErrCrossNetworkArtifact rejects .nkt capsules, nektarr1.* receipts, or nektarx1.* box receipts from another network.
+	// ErrCrossNetworkArtifact rejects MemoryPackets, nektarr1.* receipts, or nektarx1.* box receipts from another network.
 	ErrCrossNetworkArtifact = errors.New("ERR_CROSS_NETWORK_ARTIFACT: artifact network does not match active BSV network")
 	// ErrCrossNetworkHub rejects joining or querying a Hub serving a different BSV network.
 	ErrCrossNetworkHub = errors.New("ERR_CROSS_NETWORK_HUB: remote hub network does not match active BSV network")

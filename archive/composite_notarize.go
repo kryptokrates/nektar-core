@@ -215,8 +215,7 @@ func UpgradeHubProofBEEF(pb *contracts.ProofBundle, upgradedBeef []byte) (contra
 }
 
 // VerifySponsoredBatchAnchor detects and cryptographically verifies a Zero-Wallet Sponsored
-// Notarization anchor (stored in BatchMetaJSON.sponsoredEnvelope) inside an Open Memory Archive
-// or MemoryCapsule. When upgradedBeef carries a mined BUMP for the same Hub anchor TxID (populated
+// Notarization anchor (stored in BatchMetaJSON.sponsoredEnvelope) inside a canonical MemoryPacket. When upgradedBeef carries a mined BUMP for the same Hub anchor TxID (populated
 // by RefreshAnchorProofs), it is overlaid before SPV verification without altering signed metadata.
 // Returns isSponsored=false when batchMetaJSON has no sponsoredEnvelope.
 func VerifySponsoredBatchAnchor(

@@ -32,7 +32,7 @@ func isDangerousFormatRune(r rune) bool {
 }
 
 // ScanInboundKnowledge inspects untrusted external knowledge (bought market fragments,
-// imported .nkt capsules, peer packs) for Trojan prompt injections, Unicode bidi/tag spoofing,
+// imported MemoryPackets, peer packs) for Trojan prompt injections, Unicode bidi/tag spoofing,
 // role-boundary escapes, and spoofed nektarr1.*/nektarx1.* receipt footers.
 func ScanInboundKnowledge(raw string) InboundScanResult {
 	res := InboundScanResult{SanitizedText: raw}

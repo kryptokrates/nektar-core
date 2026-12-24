@@ -31,7 +31,7 @@ const (
 	MarketWireVersion       = 1
 	MinSupportedWireVersion = 1
 
-	// CapsuleFormatVersion is the Open Memory Archive `.zip` format version (`nektar-archive/v2`).
+	// CapsuleFormatVersion is the canonical MemoryPacket schema version (wire format: "nektar-memory-packet").
 	CapsuleFormatVersion       = 2
 	MinSupportedCapsuleVersion = 2
 )

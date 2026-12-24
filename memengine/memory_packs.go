@@ -1,9 +1,9 @@
 package memengine
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"time"
 
@@ -13,52 +13,18 @@ import (
 	"github.com/kryptokrates/nektar-core/store"
 )
 
-// ShardPackResult describes an exported self-verifying .nkt CHIRP Memory Capsule closure.
-type ShardPackResult struct {
-	Shard    string `json:"shard"`
-	ChirpURL string `json:"chirpUrl"`
-	RootHex  string `json:"rootHex"`
-	Size     int    `json:"size"`
-}
-
-// ExportShardPack exports a Memory Repo as a self-verifying .nkt CHIRP Memory Capsule
-// (Git/Metanet Commit DAG + volumetric blobs + NektarAnchor UTXO lineage BEEF proofs).
-// Legacy flat JSON ShardPack v1 has been removed; .nkt Capsules are the sole portable format.
-func (s *Service) ExportShardPack(ctx context.Context, shard string) (*ShardPackResult, error) {
-	res, _, err := s.exportCapsuleAuthorized(ctx, shard, capsuleExportFilter{
-		principal: policy.Principal{Type: "Agent", ID: "owner", Level: 100},
-		action:    "read",
-	})
-	return res, err
-}
-
-// ExportPublicShardPack exports only active, Public (unencrypted), Level-0, non-Borg, Cedar-"disclose"
-// fragments as a self-verifying .nkt CHIRP Capsule and registers its DAG object hashes for unauthenticated reads.
-func (s *Service) ExportPublicShardPack(ctx context.Context, shard string) (*ShardPackResult, error) {
-	res, hashes, err := s.exportCapsuleAuthorized(ctx, shard, capsuleExportFilter{
+// ExportPublicMemoryPacket exports only active, Public (unencrypted), Level-0, non-Borg, Cedar-"disclose"
+// fragments as a canonical MemoryPacket stored in CHIRP, stamping per-fragment origins/hops and
+// registering its DAG object hashes for unauthenticated reads.
+func (s *Service) ExportPublicMemoryPacket(ctx context.Context, shard string) (*CapsuleExportResult, *memrepo.MemoryPacket, []byte, error) {
+	return s.exportFilteredMemoryPacket(ctx, shard, capsuleExportFilter{
 		principal:         policy.Principal{Type: "Agent", ID: "public", Level: 0},
 		action:            "disclose",
 		disallowBorg:      true,
 		disallowPrivate:   true,
 		excludeSuperseded: true,
+		allowPublicChirp:  true,
 	})
-	if err != nil {
-		return nil, err
-	}
-	s.AllowPublicChirpHashes(hashes...)
-	return res, nil
-}
-
-// ExportShardPackAuthorized exports only active, Cedar-authorized fragments from shard as a
-// self-verifying .nkt CHIRP Memory Capsule.
-func (s *Service) ExportShardPackAuthorized(ctx context.Context, shard string, principal policy.Principal, action string, disallowBorg bool) (*ShardPackResult, error) {
-	res, _, err := s.exportCapsuleAuthorized(ctx, shard, capsuleExportFilter{
-		principal:         principal,
-		action:            action,
-		disallowBorg:      disallowBorg,
-		excludeSuperseded: true,
-	})
-	return res, err
 }
 
 type capsuleExportFilter struct {
@@ -67,6 +33,7 @@ type capsuleExportFilter struct {
 	disallowBorg      bool
 	disallowPrivate   bool
 	excludeSuperseded bool
+	allowPublicChirp  bool
 }
 
 func (s *Service) filterAuthorizedPackFragments(shard string, allFrags []store.FragmentRecord, f capsuleExportFilter) []store.FragmentRecord {
@@ -177,9 +144,9 @@ func (s *Service) buildFilteredPackSnapshot(
 	return []memrepo.CommitObject{c}, trees, blobs, chirpHashes
 }
 
-func (s *Service) exportCapsuleAuthorized(ctx context.Context, shard string, f capsuleExportFilter) (*ShardPackResult, [][32]byte, error) {
+func (s *Service) exportFilteredMemoryPacket(ctx context.Context, shard string, f capsuleExportFilter) (*CapsuleExportResult, *memrepo.MemoryPacket, []byte, error) {
 	if err := ValidateShardName(shard, false); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if f.principal.ID == "" {
 		f.principal = policy.Principal{Type: "Agent", ID: "public", Level: 0}
@@ -190,11 +157,11 @@ func (s *Service) exportCapsuleAuthorized(ctx context.Context, shard string, f c
 
 	allFrags, err := s.db.ListFragments(shard)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	frags := s.filterAuthorizedPackFragments(shard, allFrags, f)
 
-	// Build a policy-filtered .nkt MemoryCapsule preserving all authorized commits, trees, blobs, and UTXO anchors.
+	// Build a policy-filtered canonical MemoryPacket preserving authorized commits, trees, blobs, and UTXO anchors.
 	filtered := len(frags) != len(allFrags)
 	var headCommitHash string
 	if br, bErr := s.db.GetMemBranch(shard, memrepo.DefaultBranch); bErr == nil {
@@ -215,14 +182,14 @@ func (s *Service) exportCapsuleAuthorized(ctx context.Context, shard string, f c
 
 	anchors, err := s.db.ListAnchors(shard)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	genPub, genID, _ := s.resolveRepoGenesis(ctx, shard, anchors)
 	if len(commits) > 0 {
 		headCommitHash = commits[len(commits)-1].CommitHash
 	}
-	cap := &memrepo.MemoryCapsule{
-		Format:         memrepo.CapsuleFormatVersion,
+	pkt := &memrepo.MemoryPacket{
+		Format:         memrepo.MemoryPacketFormat,
 		Repo:           shard,
 		Branch:         memrepo.DefaultBranch,
 		GenesisPub:     genPub,
@@ -238,53 +205,38 @@ func (s *Service) exportCapsuleAuthorized(ctx context.Context, shard string, f c
 		Fragments:      frags,
 		BatchProofs:    s.buildCapsuleBatchProofs(shard, anchors, frags, commits),
 	}
-	raw, err := memrepo.EncodeCapsuleWithOpts(cap, s.capsuleEncodeOpts(ctx, &CapsuleExportOpts{
+	if err := s.populatePacketOriginsAndHops(ctx, pkt, ForwardMemoryPacketOpts{Repo: shard}); err != nil {
+		return nil, nil, nil, err
+	}
+	var buf bytes.Buffer
+	encOpts := s.capsuleEncodeOpts(ctx, &CapsuleExportOpts{
 		SelfContained: true,
 		SignExport:    true,
 		Principal:     &f.principal,
 		DisallowBorg:  f.disallowBorg,
-	}))
-	if err != nil {
-		return nil, nil, err
+	})
+	if err := memrepo.WriteMemoryPacket(&buf, pkt, encOpts); err != nil {
+		return nil, nil, nil, err
 	}
+	raw := buf.Bytes()
 	u, root, packHashes, err := bstack.StoreChirpWithHashes(s.objects, raw)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	chirpHashes = append(chirpHashes, packHashes...)
-	return &ShardPackResult{
-		Shard:    shard,
-		ChirpURL: u,
-		RootHex:  hex.EncodeToString(root[:]),
-		Size:     len(raw),
-	}, chirpHashes, nil
-}
-
-// ImportShardPack resolves and strictly verifies a .nkt CHIRP Memory Capsule (enforcing
-// NektarAnchor UTXO spend lineage) and forks/merges it into targetShard.
-func (s *Service) ImportShardPack(ctx context.Context, chirpURL, targetShard string) (int, error) {
-	raw, err := bstack.ResolveChirp(s.objects, chirpURL)
-	if err != nil {
-		return 0, err
+	if f.allowPublicChirp {
+		s.AllowPublicChirpHashes(chirpHashes...)
 	}
-	n, _, err := s.ImportShardPackBytesCtx(ctx, raw, targetShard)
-	return n, err
-}
-
-// ImportShardPackBytes verifies and imports raw .nkt Memory Capsule bytes into targetShard.
-func (s *Service) ImportShardPackBytes(raw []byte, targetShard string) (int, string, error) {
-	return s.ImportShardPackBytesCtx(context.Background(), raw, targetShard)
-}
-
-// ImportShardPackBytesCtx strictly decodes and verifies a .nkt Memory Capsule (rejecting legacy
-// flat JSON packs without UTXO-lineage capsule framing) and imports it into targetShard.
-func (s *Service) ImportShardPackBytesCtx(ctx context.Context, raw []byte, targetShard string) (int, string, error) {
-	if !memrepo.IsCapsuleBytes(raw) {
-		return 0, targetShard, errors.New("memory: legacy flat ShardPack format is unsupported; only self-verifying .nkt Memory Capsules with UTXO lineage are accepted")
-	}
-	res, err := s.ImportCapsule(ctx, raw, "", targetShard, memrepo.DefaultBranch, true)
-	if err != nil {
-		return 0, targetShard, err
-	}
-	return res.ImportedFrags, res.Repo, nil
+	return &CapsuleExportResult{
+		Repo:           pkt.Repo,
+		Branch:         pkt.Branch,
+		HeadCommit:     pkt.HeadCommit,
+		GenesisShardID: pkt.GenesisShardID,
+		ChirpURL:       u,
+		RootHex:        hex.EncodeToString(root[:]),
+		CommitCount:    len(pkt.Commits),
+		BlobCount:      len(pkt.Blobs),
+		AnchorCount:    len(pkt.Anchors),
+		SizeBytes:      len(raw),
+	}, pkt, raw, nil
 }

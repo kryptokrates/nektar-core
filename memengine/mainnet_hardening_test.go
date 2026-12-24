@@ -156,10 +156,10 @@ func TestAnchorShard_SponsoredToDirectTransition_FullVerification(t *testing.T) 
 		t.Fatal("expected spoofed custody_handoff with unchanged OwnerPKH to fail closed")
 	}
 
-	// 4. ExportCapsuleAuthorized + VerifyCapsuleStream MUST pass offline across Sponsored -> Direct -> Append!
-	_, _, bundleBytes, err := svc.ExportCapsuleAuthorized(ctx, "upgrade-test", "main", "", OwnerPrincipal(), false)
+	// 4. ExportMemoryPacket + VerifyCapsuleStream MUST pass offline across Sponsored -> Direct -> Append!
+	_, _, bundleBytes, err := svc.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "upgrade-test", Branch: "main", OwnerSync: true})
 	if err != nil {
-		t.Fatalf("ExportCapsuleAuthorized: %v", err)
+		t.Fatalf("ExportMemoryPacket: %v", err)
 	}
 	_, archRep, err := memrepo.VerifyCapsuleStream(ctx, bytes.NewReader(bundleBytes), memrepo.CapsuleVerifyOpts{MemoryMode: true})
 	if err != nil || archRep == nil || !archRep.OK || archRep.AnchorsVerified != 4 {
@@ -354,9 +354,9 @@ func TestVerifyShardChain_And_Archive_AdjudicationCheckpointTrace(t *testing.T) 
 	}
 
 	// 2. VerifyCapsuleStream MUST also verify the adjudication_checkpoint trace leaf offline!
-	_, _, bundleBytes, err := svc.ExportCapsuleAuthorized(ctx, "bought/mainnet-v1", "main", "", OwnerPrincipal(), false)
+	_, _, bundleBytes, err := svc.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "bought/mainnet-v1", Branch: "main", OwnerSync: true})
 	if err != nil {
-		t.Fatalf("ExportCapsuleAuthorized: %v", err)
+		t.Fatalf("ExportMemoryPacket: %v", err)
 	}
 	_, archRep, err := memrepo.VerifyCapsuleStream(ctx, bytes.NewReader(bundleBytes), memrepo.CapsuleVerifyOpts{MemoryMode: true})
 	if err != nil || archRep == nil || !archRep.OK {

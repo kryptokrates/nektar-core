@@ -706,7 +706,7 @@ func (s *Service) AnchorShard(ctx context.Context, shard string) (retBatch *stor
 
 // recordAnchorTag automatically pins an immutable signed Git checkpoint tag ("anchor/<N>")
 // to the shard's current head commit so every BSV anchor batch is immediately addressable
-// in ResolveCommitRef, RepoDiff, RepoBlame, ExportCapsule --since, and Recall --at.
+// in ResolveCommitRef, RepoDiff, RepoBlame, ExportMemoryPacket --since, and Recall --at.
 func (s *Service) recordAnchorTag(ctx context.Context, shard string, batch store.BatchAnchor) {
 	tagName := fmt.Sprintf("anchor/%d", batch.N)
 	if _, err := s.db.GetMemTag(shard, tagName); err == nil {

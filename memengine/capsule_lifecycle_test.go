@@ -99,10 +99,10 @@ func TestForgetTombstonePreservesCapsuleVerify(t *testing.T) {
 		t.Fatalf("VerifyShardChain failed after Forget tombstone: rep=%+v err=%v", rep, err)
 	}
 
-	// ExportCapsule -> VerifyCapsule MUST pass with BlobsRedacted >= 1 and ZERO secret leakage!
-	_, capObj, raw, err := svc.ExportCapsule(ctx, "erasure", "main", "")
+	// ExportMemoryPacket -> VerifyCapsule MUST pass with BlobsRedacted >= 1 and ZERO secret leakage!
+	_, capObj, raw, err := svc.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "erasure", Branch: "main"})
 	if err != nil {
-		t.Fatalf("ExportCapsule: %v", err)
+		t.Fatalf("ExportMemoryPacket: %v", err)
 	}
 	if bytes.Contains(raw, []byte("SENSITIVE_SECRET_TOKEN_XYZ_987")) {
 		t.Fatal("forgotten plaintext leaked into raw exported bundle")
@@ -154,9 +154,9 @@ func TestCedarFilteredExportVerifies(t *testing.T) {
 	}
 
 	lowPrincipal := policy.Principal{Type: "Agent", ID: "guest", Level: 0}
-	_, capObj, raw, err := svc.ExportCapsuleAuthorized(ctx, "cedar-cap", "main", "", lowPrincipal, true)
+	_, capObj, raw, err := svc.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "cedar-cap", Branch: "main", Principal: &lowPrincipal, DisallowBorg: true})
 	if err != nil {
-		t.Fatalf("ExportCapsuleAuthorized: %v", err)
+		t.Fatalf("ExportMemoryPacket: %v", err)
 	}
 	if bytes.Contains(raw, []byte("LEVEL_50_CLASSIFIED_DATA_ABC")) {
 		t.Fatal("Level 50 plaintext leaked into Level 0 Cedar-filtered capsule")
@@ -198,7 +198,7 @@ func TestImportMergeAtomicSingleTx(t *testing.T) {
 	if _, err := seller.AnchorShard(ctx, "seller-kb"); err != nil {
 		t.Fatal(err)
 	}
-	_, _, raw, err := seller.ExportCapsule(ctx, "seller-kb", "main", "")
+	_, _, raw, err := seller.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "seller-kb", Branch: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,9 +215,9 @@ func TestImportMergeAtomicSingleTx(t *testing.T) {
 		}
 	}
 
-	imp, err := buyer.ImportCapsule(ctx, raw, "", "buyer-kb", "main", true)
+	imp, err := buyer.ImportMemoryPacket(ctx, raw, "buyer-kb", "main", true, nil)
 	if err != nil {
-		t.Fatalf("ImportCapsule: %v", err)
+		t.Fatalf("ImportMemoryPacket: %v", err)
 	}
 	if imp.MergeCommitHash == "" || imp.ImportedCommits != 1 || imp.ImportedFrags != 1 {
 		t.Fatalf("unexpected import result: %+v", imp)
@@ -266,11 +266,11 @@ func TestIncrementalDeltaCapsuleMMR(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, fullRaw, err := src.ExportCapsule(ctx, "sync-repo", "main", "")
+	_, _, fullRaw, err := src.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "sync-repo", Branch: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := dst.ImportCapsule(ctx, fullRaw, "", "sync-repo", "main", false); err != nil {
+	if _, err := dst.ImportMemoryPacket(ctx, fullRaw, "sync-repo", "main", false, nil); err != nil {
 		t.Fatalf("initial full import: %v", err)
 	}
 
@@ -284,9 +284,9 @@ func TestIncrementalDeltaCapsuleMMR(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, deltaCap, deltaRaw, err := src.ExportCapsule(ctx, "sync-repo", "main", c1.CommitHash)
+	_, deltaCap, deltaRaw, err := src.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "sync-repo", Branch: "main", SinceCommit: c1.CommitHash})
 	if err != nil {
-		t.Fatalf("incremental ExportCapsule: %v", err)
+		t.Fatalf("incremental ExportMemoryPacket: %v", err)
 	}
 	if deltaCap.BaseAnchorN != 0 || len(deltaCap.Anchors) != 1 || deltaCap.Anchors[0].N != 1 {
 		t.Fatalf("expected incremental delta BaseAnchorN=0 with 1 anchor (n=1), got BaseAnchorN=%d anchors=%d", deltaCap.BaseAnchorN, len(deltaCap.Anchors))
@@ -294,9 +294,9 @@ func TestIncrementalDeltaCapsuleMMR(t *testing.T) {
 	if deltaCap.AnchorConsistency == nil {
 		t.Fatal("expected incremental delta capsule to include MMRConsistencyProof")
 	}
-	imp, err := dst.ImportCapsule(ctx, deltaRaw, "", "sync-repo", "main", false)
+	imp, err := dst.ImportMemoryPacket(ctx, deltaRaw, "sync-repo", "main", false, nil)
 	if err != nil || !imp.Verification.OK {
-		t.Fatalf("incremental delta ImportCapsule failed: imp=%+v err=%v", imp, err)
+		t.Fatalf("incremental delta ImportMemoryPacket failed: imp=%+v err=%v", imp, err)
 	}
 	if imp.Verification.AnchorsVerified != 1 || imp.Verification.TransitionsVerified != 2 || !imp.Verification.Accepting || imp.Verification.HeadPhase != "anchored" {
 		t.Fatalf("expected 1 delta anchor, 2 transitions (remember+anchor), and accepting anchored phase, got %+v", imp.Verification)

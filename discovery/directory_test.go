@@ -52,7 +52,7 @@ func TestRemoteChirpClosureViaBRC167BstoreProvider(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	pack, err := sellerMem.ExportShardPack(ctx, "ops")
+	pack, _, _, err := sellerMem.ExportMemoryPacket(ctx, memory.ForwardMemoryPacketOpts{Repo: "ops", StoreInChirp: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestThreeLayerDiscoveryFederationAndRemoteChirpSeed(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	pack, err := sellerMem.ExportShardPack(ctx, "ops")
+	pack, _, _, err := sellerMem.ExportMemoryPacket(ctx, memory.ForwardMemoryPacketOpts{Repo: "ops", StoreInChirp: true})
 	if err != nil {
 		t.Fatal(err)
 	}

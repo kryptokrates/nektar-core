@@ -90,13 +90,16 @@ func (s *Service) ExportOwnerSyncCapsuleFiltered(
 		}
 	}
 
+	if err := s.populatePacketOriginsAndHops(ctx, capObj, ForwardMemoryPacketOpts{Repo: repo, OwnerSync: true}); err != nil {
+		return nil, nil, nil, err
+	}
 	var buf bytes.Buffer
 	encOpts := s.capsuleEncodeOpts(ctx, &CapsuleExportOpts{
 		SelfContained: true,
 		SignExport:    true,
 		Principal:     &owner,
 	})
-	if err := memrepo.WriteCapsuleStream(&buf, capObj, encOpts); err != nil {
+	if err := memrepo.WriteMemoryPacket(&buf, capObj, encOpts); err != nil {
 		return nil, nil, nil, err
 	}
 	encoded := buf.Bytes()

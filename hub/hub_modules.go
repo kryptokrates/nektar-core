@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,9 +10,12 @@ import (
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 	"github.com/kryptokrates/nektar-core/bstack"
+	"github.com/kryptokrates/nektar-core/contracts"
 	nektarmod "github.com/kryptokrates/nektar-core/module"
 	bboxmod "github.com/lightwebinc/bbox/module"
+	"github.com/lightwebinc/bcommon/guard"
 	bmodule "github.com/lightwebinc/bcommon/module"
 	bdnsmod "github.com/lightwebinc/bdns/module"
 	"github.com/lightwebinc/bdns/zonerec"
@@ -184,6 +188,9 @@ func (n *Node) mountAllModules(cfg Config, getenv func(string) string, stateBase
 	for _, tm := range nmMounted.Module.Topics {
 		if mtm, ok := tm.(*bstack.MarketTopicManager); ok {
 			mtm.Deny = n.denyList
+			mtm.VerifyAnchorHead = func(vCtx context.Context, ad bstack.AnchorHeadAd, net string) error {
+				return verifyHubAnchorHeadAd(vCtx, ad, net, n.tracker)
+			}
 		}
 	}
 	n.marketLS.SetStorageEvictor(func(eCtx context.Context, op transaction.Outpoint, topic string) {
@@ -617,6 +624,41 @@ func (n *Node) restoreOverlayModules(ctx context.Context) error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+func verifyHubAnchorHeadAd(ctx context.Context, ad bstack.AnchorHeadAd, net string, tracker chaintracker.ChainTracker) error {
+	if len(ad.AnchorBEEF) == 0 {
+		return errors.New("hub: anchor_head missing anchorBeef")
+	}
+	netTok := bstack.NetTopicToken(net)
+	checkHeaders := netTok == "main" || netTok == "test"
+	if checkHeaders && tracker == nil {
+		return errors.New("hub: anchor_head chain tracker unavailable")
+	}
+	_, anchorTx, _, pErr := guard.ParseBEEF(ad.AnchorBEEF, guard.DefaultBound)
+	if pErr != nil {
+		return fmt.Errorf("hub: anchor_head invalid anchorBeef: %w", pErr)
+	}
+	if anchorTx == nil {
+		return errors.New("hub: anchor_head invalid anchorBeef: missing transaction")
+	}
+	if !strings.EqualFold(anchorTx.TxID().String(), strings.TrimSpace(ad.AnchorTxID)) {
+		return errors.New("hub: anchor_head anchorTxid mismatch against anchorBeef")
+	}
+	st, vr := contracts.VerifyAnchorTxBEEF(ctx, ad.AnchorBEEF, tracker, checkHeaders, 1)
+	if !vr.OK || st == nil {
+		return fmt.Errorf("hub: anchor_head SPV verification failed (%s): %s", vr.Reason, vr.Detail)
+	}
+	if st.N != ad.BatchN {
+		return fmt.Errorf("hub: anchor_head batchN %d != anchor state %d", ad.BatchN, st.N)
+	}
+	if !strings.EqualFold(hex.EncodeToString(st.StateHash), strings.TrimSpace(ad.StateHash)) {
+		return errors.New("hub: anchor_head stateHash mismatch against anchor state")
+	}
+	if !strings.EqualFold(hex.EncodeToString(st.MmrRoot), strings.TrimSpace(ad.MmrRoot)) {
+		return errors.New("hub: anchor_head mmrRoot mismatch against anchor state")
 	}
 	return nil
 }

@@ -16,7 +16,7 @@ import (
 	"github.com/kryptokrates/nektar-core/merkle"
 )
 
-// CapsuleExportOpts controls streaming .nkt Memory Capsule generation.
+// CapsuleExportOpts controls canonical MemoryPacket generation.
 type CapsuleExportOpts struct {
 	SelfContained   bool                                                                 // default true: inline volumetric CHIRP blobs as <=1 MiB chunks
 	WrapDEK         func(dek []byte) (wrappedDEK []byte, recipientPub string, err error) // optional mode 0x01 outer AEAD key wrapper
@@ -24,10 +24,10 @@ type CapsuleExportOpts struct {
 	SignExport      bool                                                                 // default true: sign CapsuleTrailer digest with node signing key
 	Principal       *policy.Principal                                                    // optional Cedar principal (defaults to owner)
 	DisallowBorg    bool                                                                 // when true, redact Borg-encrypted blobs as stubs
-	StoreInChirp    bool                                                                 // when true (default for ExportCapsule), also store bytes in CHIRP
+	StoreInChirp    bool                                                                 // when true, also store packet bytes in CHIRP
 }
 
-// CapsuleExportResult summarizes an exported self-verifying .nkt Memory Capsule.
+// CapsuleExportResult summarizes an exported canonical MemoryPacket.
 type CapsuleExportResult struct {
 	Repo           string `json:"repo"`
 	Branch         string `json:"branch"`
@@ -53,7 +53,7 @@ type CapsuleImportOpts struct {
 	Resolutions   map[string]string // optional per-path conflict resolutions
 }
 
-// CapsuleImportResult summarizes a verified Open Memory Archive (.zip) import (or Market fork/merge).
+// CapsuleImportResult summarizes a verified canonical MemoryPacket import (or fork/merge).
 type CapsuleImportResult struct {
 	Repo             string                       `json:"repo"`
 	Branch           string                       `json:"branch"`
@@ -66,7 +66,7 @@ type CapsuleImportResult struct {
 	Verification     *memrepo.CapsuleVerifyReport `json:"verification"`
 }
 
-// CapsuleInspectResult is a read-only offline verification & preview summary of a .nkt Capsule.
+// CapsuleInspectResult is a read-only offline verification & preview summary of a MemoryPacket.
 type CapsuleInspectResult struct {
 	Repo           string                        `json:"repo"`
 	Branch         string                        `json:"branch"`
@@ -339,7 +339,7 @@ func (s *Service) capsuleEncodeOpts(ctx context.Context, opts *CapsuleExportOpts
 	return enc
 }
 
-// ExportCapsuleStream streams a self-verifying Open Memory Archive (.zip) directly to w.
+// ExportCapsuleStream streams a canonical MemoryPacket directly to w.
 func (s *Service) ExportCapsuleStream(ctx context.Context, w io.Writer, repo, branch, sinceCommit string, opts *CapsuleExportOpts) (*CapsuleExportResult, error) {
 	principal := ownerPrincipal()
 	disallowBorg := false
@@ -353,9 +353,12 @@ func (s *Service) ExportCapsuleStream(ctx context.Context, w io.Writer, repo, br
 	if err != nil {
 		return nil, err
 	}
+	if err := s.populatePacketOriginsAndHops(ctx, capObj, ForwardMemoryPacketOpts{Repo: repo, OwnerSync: principal.Level >= ownerPrincipal().Level}); err != nil {
+		return nil, err
+	}
 	encOpts := s.capsuleEncodeOpts(ctx, opts)
 	cw := &countingWriter{w: w}
-	if err := memrepo.WriteCapsuleStream(cw, capObj, encOpts); err != nil {
+	if err := memrepo.WriteMemoryPacket(cw, capObj, encOpts); err != nil {
 		return nil, err
 	}
 	return &CapsuleExportResult{
@@ -619,7 +622,7 @@ func (s *Service) collectSingleCapsuleLineage(ctx context.Context, shard string,
 	return out
 }
 
-// ExportFragmentCapsuleStream builds and streams a compact, self-verifying .nkt sub-capsule for a single
+// ExportFragmentCapsuleStream builds and streams a compact, canonical MemoryPacket for a single
 // (shard, seq) — containing its CommitObject, TreeObject, BlobObject, TransitionRecord, and NektarAnchor
 // lineage + SubsetDisclosureProof — for universal delivery across live BSV knowledge deals and P2P transfers.
 func (s *Service) ExportFragmentCapsuleStream(ctx context.Context, w io.Writer, shard string, seq int64, opts *CapsuleExportOpts) (*CapsuleExportResult, error) {
@@ -627,9 +630,12 @@ func (s *Service) ExportFragmentCapsuleStream(ctx context.Context, w io.Writer, 
 	if err != nil {
 		return nil, err
 	}
+	if err := s.populatePacketOriginsAndHops(ctx, capObj, ForwardMemoryPacketOpts{Repo: shard}); err != nil {
+		return nil, err
+	}
 	encOpts := s.capsuleEncodeOpts(ctx, opts)
 	cw := &countingWriter{w: w}
-	if err := memrepo.WriteCapsuleStream(cw, capObj, encOpts); err != nil {
+	if err := memrepo.WriteMemoryPacket(cw, capObj, encOpts); err != nil {
 		return nil, err
 	}
 	return &CapsuleExportResult{

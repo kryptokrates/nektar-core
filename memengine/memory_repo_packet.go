@@ -3,10 +3,12 @@ package memengine
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
 	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memrepo"
@@ -20,7 +22,7 @@ var (
 // ForwardMemoryPacketOpts configures directed or open transfer/forwarding of a Space as a MemoryPacket.
 type ForwardMemoryPacketOpts struct {
 	Repo, Branch, SinceCommit, RecipientPubHex, PaymentCommitment string
-	OwnerSync, DisallowBorg                                       bool
+	OwnerSync, DisallowBorg, StoreInChirp                         bool
 	Principal                                                     *policy.Principal
 }
 
@@ -58,11 +60,20 @@ func (s *Service) ExportMemoryPacket(ctx context.Context, opts ForwardMemoryPack
 		return nil, nil, nil, err
 	}
 	raw := buf.Bytes()
-	return &CapsuleExportResult{
+	res := &CapsuleExportResult{
 		Repo: pkt.Repo, Branch: pkt.Branch, BaseCommit: pkt.BaseCommit, HeadCommit: pkt.HeadCommit,
 		GenesisShardID: pkt.GenesisShardID, CommitCount: len(pkt.Commits), BlobCount: len(pkt.Blobs),
 		AnchorCount: len(pkt.Anchors), SizeBytes: len(raw),
-	}, pkt, raw, nil
+	}
+	if opts.StoreInChirp && s.objects != nil {
+		chirpURL, rootHash, _, err := bstack.StoreChirpWithHashes(s.objects, raw)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		res.ChirpURL = chirpURL
+		res.RootHex = hex.EncodeToString(rootHash[:])
+	}
+	return res, pkt, raw, nil
 }
 
 func (s *Service) ForwardMemoryPacket(ctx context.Context, opts ForwardMemoryPacketOpts) (*CapsuleExportResult, *memrepo.MemoryPacket, []byte, error) {
@@ -74,6 +85,15 @@ func (s *Service) ImportMemoryPacket(ctx context.Context, raw []byte, targetRepo
 		return nil, errors.New("memory: invalid or legacy format (only nektar-memory-packet is accepted)")
 	}
 	return s.ImportCapsuleWithOpts(ctx, raw, "", targetRepo, targetBranch, mergeIntoMain, opts)
+}
+
+// ImportMemoryPacketFromChirp resolves a chirp:// MemoryPacket closure and imports it via ImportMemoryPacket.
+func (s *Service) ImportMemoryPacketFromChirp(ctx context.Context, chirpURL, targetRepo, targetBranch string, mergeIntoMain bool, opts *CapsuleImportOpts) (*CapsuleImportResult, error) {
+	raw, err := bstack.ResolveChirp(s.objects, strings.TrimSpace(chirpURL))
+	if err != nil {
+		return nil, fmt.Errorf("memory: resolve packet chirp: %w", err)
+	}
+	return s.ImportMemoryPacket(ctx, raw, targetRepo, targetBranch, mergeIntoMain, opts)
 }
 
 func (s *Service) InspectMemoryPacket(ctx context.Context, raw []byte) (*memrepo.MemoryPacket, *memrepo.CapsuleVerifyReport, error) {

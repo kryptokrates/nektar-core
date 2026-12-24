@@ -262,9 +262,9 @@ func TestInspectCapsuleReadOnlyAndFailClosed(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, capObj, raw, err := alice.ExportCapsule(ctx, "vault", "main", "")
+	_, capObj, raw, err := alice.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "vault", Branch: "main"})
 	if err != nil {
-		t.Fatalf("ExportCapsule: %v", err)
+		t.Fatalf("ExportMemoryPacket: %v", err)
 	}
 
 	// 1. Read-only InspectCapsule on Bob MUST verify OK and mutate ZERO local repos!

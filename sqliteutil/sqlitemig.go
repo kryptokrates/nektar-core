@@ -21,7 +21,7 @@ var (
 	// whose schema version exceeds the maximum version supported by the running binary.
 	ErrDatabaseNewerThanBinary = errors.New("core: database schema version is newer than this binary")
 
-	// ErrUpgradeRequired is returned when a peer, hub manifest, wire frame, or .nkt capsule
+	// ErrUpgradeRequired is returned when a peer, hub manifest, wire frame, or MemoryPacket
 	// requires a newer Nektar protocol or format version.
 	ErrUpgradeRequired = errors.New("core: protocol or format version requires upgrading nektar")
 )

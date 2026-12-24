@@ -144,7 +144,7 @@ func WriteSpaceArchive(w io.Writer, cap *MemoryCapsule, opts CapsuleEncodeOpts) 
 	return err
 }
 
-// WriteCapsuleStream writes cap as a standard RFC 8259 JSON document.
+// WriteCapsuleStream writes cap as a canonical "nektar-memory-packet" (RFC 8259 JSON).
 func WriteCapsuleStream(w io.Writer, cap *MemoryCapsule, opts CapsuleEncodeOpts) error {
 	return WriteSpaceArchive(w, cap, opts)
 }

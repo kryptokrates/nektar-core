@@ -21,6 +21,9 @@ const maxHubPackBytes = 4 << 20 // 4 MiB cap per published default/expert Rules 
 var hubPackIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // HubRulebookPack is a signed, verifiable Rules pack hosted on a Nektar Hub.
+// Note: /v1/packs serves free Rules rulebook snapshots only; Memory fragments ride over CHIRP
+// (ChirpHost), E2E-encrypted SyncRing (/v1/sync/*), and SPV-verified anchor_head freshness ads
+// as canonical "nektar-memory-packet" payloads.
 // Clients NEVER trust the Hub blindly: every downloaded JSON snapshot is independently verified
 // offline via verifycore (signature, manifest roots, and Mangle stratification).
 type HubRulebookPack struct {
