@@ -111,8 +111,6 @@ type SyncDeltaEnvelope struct {
 	ChunkIndex    int                `json:"chunkIndex,omitempty"`    // 0 .. TotalChunks-1
 	TotalChunks   int                `json:"totalChunks,omitempty"`   // >= 1 (1 for small edits, N for large shards)
 	ChunkB64      string             `json:"chunkB64,omitempty"`      // raw chunk bytes (<=160 KiB)
-	DomainsByHDP  map[string]string  `json:"domainsByHdp,omitempty"`  // legacy v1 read compatibility
-	CapsuleB64    string             `json:"capsuleB64,omitempty"`    // legacy v1 read compatibility
 	PolicyName    string             `json:"policyName,omitempty"`
 	PolicyRules   []string           `json:"policyRules,omitempty"`
 	Rotation      *SyncEpochRotation `json:"rotation,omitempty"`
@@ -519,7 +517,7 @@ func (g *SyncGroupConfig) MarkFrameApplied(frameHash string, nowUnix int64) {
 
 func syncEnvelopeAAD(groupTag string, epoch uint64, writerPub string) []byte {
 	return core.Concat(
-		[]byte("nektar:sync:env:v2"),
+		[]byte("nektar:sync:env"),
 		core.Field([]byte(strings.ToLower(strings.TrimSpace(groupTag)))),
 		core.U64LE(epoch),
 		core.Field([]byte(strings.ToLower(strings.TrimSpace(writerPub)))),
@@ -536,7 +534,7 @@ func decodeEpochKey(b64 string) ([]byte, error) {
 
 func syncOpaqueAAD(domain, groupTag string, epoch uint64, writerPub string) []byte {
 	return core.Concat(
-		[]byte("nektar:sync:opaque:v2"),
+		[]byte("nektar:sync:opaque"),
 		core.Field([]byte(strings.TrimSpace(domain))),
 		core.Field([]byte(strings.ToLower(strings.TrimSpace(groupTag)))),
 		core.U64LE(epoch),

@@ -31,7 +31,6 @@ func TestOwnerSyncFilteredExcludesTier80ByDefaultAndRejectsForcedInboundL80(t *t
 			Level:     tc.level,
 			Class:     "note",
 			Domain:    "default",
-			UseGGM:    true,
 		}); err != nil {
 			t.Fatalf("Remember L%d: %v", tc.level, err)
 		}
@@ -105,7 +104,6 @@ func TestSplitIdentifierTokensCamelCaseAcronymsAndDigits(t *testing.T) {
 		Source: "owner",
 		Level:  25,
 		Class:  "note",
-		UseGGM: true,
 	}); err != nil {
 		t.Fatalf("Remember: %v", err)
 	}

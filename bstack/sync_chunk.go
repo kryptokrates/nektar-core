@@ -146,8 +146,6 @@ func EncodeSyncShardChunks(
 		end := min(start+SyncChunkSize, len(payload))
 		c := meta
 		c.Kind = "shard_delta"
-		c.DomainsByHDP = nil
-		c.CapsuleB64 = ""
 		c.TransferID = tid
 		c.PayloadSHA256 = payloadSHA256
 		c.PayloadBytes = len(payload)
@@ -183,17 +181,9 @@ func NewSyncChunkAssembler(stagingDir string) *SyncChunkAssembler {
 	}
 }
 
-// Accept ingests one shard_delta envelope (single-chunk, multi-chunk, or legacy v1 CapsuleB64).
+// Accept ingests one shard_delta envelope (single-chunk or multi-chunk).
 // Returns complete=true with unpacked (domains, archiveZip) once all chunks verify against PayloadSHA256.
 func (a *SyncChunkAssembler) Accept(env SyncDeltaEnvelope) (domains map[string]string, archiveZip []byte, complete bool, err error) {
-	// Legacy rolling-upgrade v1 single-frame envelope fallback.
-	if env.ChunkB64 == "" && env.CapsuleB64 != "" {
-		raw, dErr := base64.StdEncoding.DecodeString(strings.TrimSpace(env.CapsuleB64))
-		if dErr != nil || len(raw) == 0 {
-			return nil, nil, false, errors.New("sync chunk: malformed legacy capsuleB64")
-		}
-		return env.DomainsByHDP, raw, true, nil
-	}
 	if env.ChunkB64 == "" {
 		return nil, nil, false, errors.New("sync chunk: missing chunkB64 payload")
 	}

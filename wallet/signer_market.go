@@ -213,7 +213,7 @@ func (s *MarketSigner) ECDHSharedKey(peerPub *ec.PublicKey) ([32]byte, error) {
 		return out, err
 	}
 	defer core.ZeroBytes(raw)
-	derived, hErr := hkdf.Key(sha256.New, raw, nil, "nektar:market:ecdh-shared:v2", 32)
+	derived, hErr := hkdf.Key(sha256.New, raw, nil, "nektar:market:ecdh-shared", 32)
 	if hErr != nil {
 		return out, fmt.Errorf("wallet: HKDF-SHA256 ECDHSharedKey: %w", hErr)
 	}

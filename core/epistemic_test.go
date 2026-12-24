@@ -40,12 +40,11 @@ func TestCanonicalCBORAndTransitionRoundtrip(t *testing.T) {
 	treeH := SHA256([]byte("tree-1"))
 	polH := SHA256([]byte("policy-1"))
 	ontH := SHA256([]byte("ontology-1"))
-	nextQ, err := NextStepStateQ(prevQ, inDig, commitH, treeH, polH, ontH, 1730000100)
+	nextQ, err := NextStepStateQ(prevQ, inDig, commitH, treeH, polH, ontH)
 	if err != nil {
 		t.Fatalf("NextStepStateQ: %v", err)
 	}
 	tr := TransitionRecord{
-		Version:      1,
 		Shard:        "alpha",
 		Seq:          1,
 		PrevStateQ:   prevQ,

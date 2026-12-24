@@ -15,7 +15,7 @@ import (
 	"sync"
 )
 
-// GGMShardMasterProvider derives a disjoint GGM v5 shard master root inside wallet custody.
+// GGMShardMasterProvider derives a disjoint GGM shard master root inside wallet custody.
 type GGMShardMasterProvider func(ctx context.Context, shard, counterpartyPub string) ([32]byte, error)
 
 // Manager coordinates per-shard CLKA epochs, domain privilege DAGs, sealing/opening, and clearance provisioning.
@@ -53,7 +53,7 @@ func (m *Manager) AttachTwoPartyECDH(cpRootFn CounterpartyRootProvider, defaultC
 	m.mu.Unlock()
 }
 
-// AttachGGMShardMaster wires a disjoint BRC-100 GGM v5 shard-master derivation callback onto Manager.
+// AttachGGMShardMaster wires a disjoint BRC-100 GGM shard-master derivation callback onto Manager.
 func (m *Manager) AttachGGMShardMaster(fn GGMShardMasterProvider) {
 	if m == nil {
 		return
@@ -63,7 +63,7 @@ func (m *Manager) AttachGGMShardMaster(fn GGMShardMasterProvider) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) resolveGGMShardMasterV5(ctx context.Context, shard, counterpartyPub string) ([32]byte, error) {
+func (m *Manager) resolveGGMShardMaster(ctx context.Context, shard, counterpartyPub string) ([32]byte, error) {
 	m.mu.RLock()
 	fn := m.ggmMasterFn
 	m.mu.RUnlock()
@@ -75,9 +75,9 @@ func (m *Manager) resolveGGMShardMasterV5(ctx context.Context, shard, counterpar
 		return [32]byte{}, err
 	}
 	defer core.Zero32Array(&base)
-	derived, hErr := hkdf.Key(sha256.New, base[:], []byte(shard), "nektar:ggm:shard-master:v2", 32)
+	derived, hErr := hkdf.Key(sha256.New, base[:], []byte(shard), "nektar:ggm:shard-master", 32)
 	if hErr != nil {
-		return [32]byte{}, fmt.Errorf("lattice: derive GGM v5 shard master: %w", hErr)
+		return [32]byte{}, fmt.Errorf("lattice: derive GGM shard master: %w", hErr)
 	}
 	defer core.ZeroBytes(derived)
 	var out [32]byte
@@ -263,7 +263,7 @@ func (m *Manager) ComputeTierContentHMAC(ctx context.Context, shard string, epoc
 	}
 	defer core.Zero32Array(&lk)
 	mac := hmac.New(sha256.New, lk[:])
-	_, _ = mac.Write([]byte("nektar:lattice:content-mac:v1:"))
+	_, _ = mac.Write([]byte("nektar:lattice:content-mac:"))
 	_, _ = mac.Write(plaintext)
 	return hex.EncodeToString(mac.Sum(nil)), nil
 }
@@ -513,8 +513,8 @@ func (m *Manager) SealFragmentWithContext(ctx context.Context, shard string, lev
 }
 
 func (m *Manager) deriveEnvelopeTierKey(root [32]byte, env *SealedEnvelope) ([32]byte, error) {
-	if env.Scheme != "" && env.Scheme != SchemeV3 {
-		return [32]byte{}, fmt.Errorf("lattice: unsupported CLKA scheme %q (only %s is supported)", env.Scheme, SchemeV3)
+	if env.Scheme != "" && env.Scheme != SchemeCLKA {
+		return [32]byte{}, fmt.Errorf("lattice: unsupported CLKA scheme %q (only %s is supported)", env.Scheme, SchemeCLKA)
 	}
 	return DeriveDisjointTierKey(root, env.Level, env.Shard, env.Epoch)
 }

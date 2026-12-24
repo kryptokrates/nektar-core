@@ -34,7 +34,6 @@ type AuthenticatedPeer struct {
 }
 
 type brc103Hello struct {
-	V              int    `json:"v"`
 	GroupTag       string `json:"groupTag"`
 	DeviceID       string `json:"deviceId"`
 	Label          string `json:"label,omitempty"`
@@ -203,13 +202,12 @@ func AuthenticateQUICConn(ctx context.Context, conn *quic.Conn, cfg BRC103Handsh
 	defer func() { _ = peer.Stop() }()
 
 	tlsState := conn.ConnectionState().TLS
-	ekm, eErr := tlsState.ExportKeyingMaterial("EXPORTER-nektar-brc103-v2", nil, 32)
+	ekm, eErr := tlsState.ExportKeyingMaterial("EXPORTER-nektar-brc103", nil, 32)
 	if eErr != nil || len(ekm) != 32 {
 		return AuthenticatedPeer{}, fmt.Errorf("brc103 export TLS 1.3 channel binding: %w", eErr)
 	}
 	channelBindHex := hex.EncodeToString(ekm)
 	localHelloBytes, err := json.Marshal(brc103Hello{
-		V:              2,
 		GroupTag:       cfg.GroupTag,
 		DeviceID:       cfg.DeviceID,
 		Label:          cfg.Label,
@@ -289,8 +287,8 @@ func verifyIncomingHello(senderPub *ec.PublicKey, payload []byte, cfg BRC103Hand
 	}
 	pubHex := strings.ToLower(hex.EncodeToString(senderPub.Compressed()))
 	var h brc103Hello
-	if err := json.Unmarshal(payload, &h); err != nil || h.V != 2 {
-		return AuthenticatedPeer{}, errors.New("brc103: malformed or unsupported peer hello version (require v2)")
+	if err := json.Unmarshal(payload, &h); err != nil {
+		return AuthenticatedPeer{}, errors.New("brc103: malformed peer hello")
 	}
 	gotBind := strings.ToLower(strings.TrimSpace(h.ChannelBindHex))
 	wantBind := strings.ToLower(strings.TrimSpace(wantChannelBindHex))

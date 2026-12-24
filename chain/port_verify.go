@@ -502,21 +502,21 @@ func (p *Port) DeriveLatticeRootWithCounterparty(ctx context.Context, shard stri
 	if epoch == 0 {
 		epoch = 1
 	}
-	tag := []byte("nektar:lattice:root:v1")
+	tag := []byte("nektar:lattice:root")
 	if strings.TrimSpace(counterpartyPubHex) != "" {
-		tag = []byte("nektar:lattice:ecdh-root:v2")
+		tag = []byte("nektar:lattice:ecdh-root")
 	}
 	return p.deriveLatticeHMAC(ctx, shard, epoch, counterpartyPubHex, fmt.Sprintf("%s:%d", shard, epoch), tag)
 }
 
-// DeriveLatticeGGMMasterWithCounterparty derives a disjoint 32-byte GGM v5 shard master root
-// using KeyID "<shard>:ggm-master" and tag "nektar:ggm:shard-master:v2", guaranteeing zero collision
-// with CLKA v3 epoch=1 roots (Batch B B1a).
+// DeriveLatticeGGMMasterWithCounterparty derives a disjoint 32-byte GGM shard master root
+// using KeyID "<shard>:ggm-master" and tag "nektar:ggm:shard-master", guaranteeing zero collision
+// with non-GGM epoch=1 roots.
 func (p *Port) DeriveLatticeGGMMasterWithCounterparty(ctx context.Context, shard, counterpartyPubHex string) ([32]byte, error) {
 	if strings.TrimSpace(shard) == "" {
 		shard = "default"
 	}
-	return p.deriveLatticeHMAC(ctx, shard, 0, counterpartyPubHex, shard+":ggm-master", []byte("nektar:ggm:shard-master:v2"))
+	return p.deriveLatticeHMAC(ctx, shard, 0, counterpartyPubHex, shard+":ggm-master", []byte("nektar:ggm:shard-master"))
 }
 
 func (p *Port) deriveLatticeHMAC(ctx context.Context, shard string, epoch uint64, counterpartyPubHex, keyID string, tag []byte) ([32]byte, error) {

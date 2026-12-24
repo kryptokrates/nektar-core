@@ -34,9 +34,7 @@ type RememberInput struct {
 	Source                  string                  `json:"source,omitempty"`
 	Level                   int                     `json:"level,omitempty"`
 	Class                   string                  `json:"class,omitempty"`
-	Domain                  string                  `json:"domain,omitempty"`       // CLKA domain scope (defaults to "default")
-	UseGGM                  bool                    `json:"useGgm,omitempty"`       // deprecated: GGM v4 is now the default unless LegacyV3CLKA is true
-	LegacyV3CLKA            bool                    `json:"legacyV3Clka,omitempty"` // explicit opt-in to legacy SchemeV3 CLKA
+	Domain                  string                  `json:"domain,omitempty"`    // CLKA domain scope (defaults to "default")
 	Public                  bool                    `json:"public,omitempty"`    // explicit opt-out of CLKA encryption-at-rest
 	BorgGroup               string                  `json:"borgGroup,omitempty"` // if set, seals via BRC-369 keyed under group epoch
 	Modality                *core.Modality          `json:"modality,omitempty"`
@@ -439,30 +437,21 @@ func (s *Service) sealRememberFragment(ctx context.Context, in RememberInput, hd
 	if !useCLKA {
 		return nil
 	}
-	// Private-by-default Cryptographic Lattice Key Assignment (CLKA v3): Two-Party BRC-42 ECDH root K_{U,A}
+	// Private-by-default Cryptographic Lattice Key Assignment (CLKA GGM): Two-Party BRC-42 ECDH root K_{U,A}
 	// + full Paper §6 Eq. (316) context (t_i, psi_i, rho_i, pi_i, l) + provenance HDP bound into HKDF fragment keys.
 	sctx := s.buildLatticeSealContext(in.Shard, "fragment:"+rec.Class, rec.CreatedAt)
-	var (
-		env        *lattice.SealedEnvelope
-		contentKey [32]byte
-		err        error
-	)
-	if !in.LegacyV3CLKA {
-		dom := strings.TrimSpace(in.Domain)
-		if dom == "" {
-			dom = lattice.DefaultDomain
-		}
-		env, contentKey, err = s.lattice.SealFragmentGGM(ctx, lattice.GGMSealInput{
-			Shard:       in.Shard,
-			Level:       in.Level,
-			Domain:      dom,
-			SealContext: sctx,
-			ContentID:   contentID,
-			Plaintext:   sealTarget,
-		})
-	} else {
-		env, contentKey, err = s.lattice.SealFragmentWithContext(ctx, in.Shard, in.Level, rec.Class, sctx, contentID, sealTarget)
+	dom := strings.TrimSpace(in.Domain)
+	if dom == "" {
+		dom = lattice.DefaultDomain
 	}
+	env, contentKey, err := s.lattice.SealFragmentGGM(ctx, lattice.GGMSealInput{
+		Shard:       in.Shard,
+		Level:       in.Level,
+		Domain:      dom,
+		SealContext: sctx,
+		ContentID:   contentID,
+		Plaintext:   sealTarget,
+	})
 	core.Zero32Array(&contentKey)
 	if err != nil {
 		return fmt.Errorf("memory: lattice seal fragment: %w", err)
@@ -581,27 +570,18 @@ func (s *Service) buildFullFileTreeBlob(ctx context.Context, in RememberInput, n
 	}
 	if rec.LatticeEpoch > 0 {
 		sctx := s.buildLatticeSealContext(in.Shard, "gitblob:"+normPath, rec.CreatedAt)
-		var (
-			env *lattice.SealedEnvelope
-			ck  [32]byte
-			err error
-		)
-		if !in.LegacyV3CLKA {
-			dom := strings.TrimSpace(in.Domain)
-			if dom == "" {
-				dom = lattice.DefaultDomain
-			}
-			env, ck, err = s.lattice.SealFragmentGGM(ctx, lattice.GGMSealInput{
-				Shard:       in.Shard,
-				Level:       in.Level,
-				Domain:      dom,
-				SealContext: sctx,
-				ContentID:   fileSum,
-				Plaintext:   in.TreeFileBytes,
-			})
-		} else {
-			env, ck, err = s.lattice.SealFragmentWithContext(ctx, in.Shard, in.Level, rec.Class, sctx, fileSum, in.TreeFileBytes)
+		dom := strings.TrimSpace(in.Domain)
+		if dom == "" {
+			dom = lattice.DefaultDomain
 		}
+		env, ck, err := s.lattice.SealFragmentGGM(ctx, lattice.GGMSealInput{
+			Shard:       in.Shard,
+			Level:       in.Level,
+			Domain:      dom,
+			SealContext: sctx,
+			ContentID:   fileSum,
+			Plaintext:   in.TreeFileBytes,
+		})
 		core.Zero32Array(&ck)
 		if err != nil {
 			return nil, fmt.Errorf("memory: lattice seal tree file %s: %w", normPath, err)

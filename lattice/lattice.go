@@ -20,10 +20,10 @@ import (
 const (
 	// MaxLevel is the top clearance tier of the cryptographic level lattice [0..MaxLevel].
 	MaxLevel = 100
-	// SchemeV3 identifies Two-Party BRC-42 ECDH K_{U,A} + disjoint-tier + full (t_i, psi_i, rho_i, pi_i, l) HKDF envelopes (Paper §§6–7).
-	SchemeV3 = "clka-brc369-v3"
+	// SchemeCLKA identifies Two-Party BRC-42 ECDH K_{U,A} + disjoint-tier + full (t_i, psi_i, rho_i, pi_i, l) HKDF envelopes (Paper §§6–7).
+	SchemeCLKA = "clka-brc369"
 	// BRC369LatticeDomain domain-separates CLKA wraps inside bcommon/keyed.
-	BRC369LatticeDomain = "nektar:lattice:brc369:v1"
+	BRC369LatticeDomain = "nektar:lattice:brc369"
 	// DefaultDomain is the base ontological class node when a fragment specifies no class.
 	DefaultDomain = "general"
 )
@@ -78,7 +78,7 @@ type Manifest struct {
 
 // SealedEnvelope is a BRC-369 keyed content envelope sealed under a CLKA (level, domain, epoch, hdp) node key.
 type SealedEnvelope struct {
-	Scheme          string `json:"scheme"` // "clka-brc369-v3"
+	Scheme          string `json:"scheme"` // "clka-brc369" or "clka-ggm-brc369"
 	Shard           string `json:"shard"`
 	Epoch           uint64 `json:"epoch"`
 	Level           int    `json:"level"`
@@ -154,8 +154,8 @@ func DeriveDisjointTierKey(root [32]byte, level int, shard string, epoch uint64)
 	if err := clampLevel(level); err != nil {
 		return out, err
 	}
-	salt := core.DSHA256(core.Concat([]byte("nektar:lattice:tier-salt:v2"), core.Field([]byte(shard)), core.U64LE(epoch)))
-	info := fmt.Sprintf("nektar:lattice:tier:v2:%d", level)
+	salt := core.DSHA256(core.Concat([]byte("nektar:lattice:tier-salt"), core.Field([]byte(shard)), core.U64LE(epoch)))
+	info := fmt.Sprintf("nektar:lattice:tier:%d", level)
 	b, err := hkdf.Key(sha256.New, root[:], salt, info, 32)
 	if err != nil {
 		return out, err
@@ -170,8 +170,8 @@ func DeriveDisjointTierKey(root [32]byte, level int, shard string, epoch uint64)
 func deriveDomainSecret(root [32]byte, shard string, epoch uint64, domain string) ([32]byte, error) {
 	var out [32]byte
 	d := normDomain(domain)
-	salt := core.DSHA256(core.Concat([]byte("nektar:lattice:domain-salt:v1"), core.Field([]byte(shard)), core.U64LE(epoch)))
-	b, err := hkdf.Key(sha256.New, root[:], salt, "nektar:lattice:domain:v1:"+d, 32)
+	salt := core.DSHA256(core.Concat([]byte("nektar:lattice:domain-salt"), core.Field([]byte(shard)), core.U64LE(epoch)))
+	b, err := hkdf.Key(sha256.New, root[:], salt, "nektar:lattice:domain:"+d, 32)
 	if err != nil {
 		return out, err
 	}
@@ -182,7 +182,7 @@ func deriveDomainSecret(root [32]byte, shard string, epoch uint64, domain string
 
 func edgeAAD(shard string, epoch uint64, parent, child string) []byte {
 	return core.Concat(
-		[]byte("nektar:lattice:edge:v1"),
+		[]byte("nektar:lattice:edge"),
 		core.Field([]byte(shard)),
 		core.U64LE(epoch),
 		core.Field([]byte(normDomain(parent))),
@@ -255,7 +255,7 @@ func ComputeManifestHash(m Manifest) (string, error) {
 			{Key: uint64(3), Val: e.CT},
 		}
 	}
-	h, err := core.HashCBOR([]byte("nektar:lattice:manifest:v1"), cbor.Map{
+	h, err := core.HashCBOR([]byte("nektar:lattice:manifest"), cbor.Map{
 		{Key: uint64(0), Val: uint64(1)},
 		{Key: uint64(1), Val: m.Shard},
 		{Key: uint64(2), Val: m.Epoch},
@@ -317,7 +317,7 @@ func deriveFragmentNodeKey(in fragmentNodeKeyInput) ([32]byte, error) {
 	copy(ikm[:32], in.levelKey[:])
 	copy(ikm[32:], in.domainKey[:])
 	defer core.ZeroBytes(ikm)
-	b, err := hkdf.Key(sha256.New, ikm, in.contentID[:], "nektar:lattice:frag:v1:"+hex.EncodeToString(ctxCBOR), 32)
+	b, err := hkdf.Key(sha256.New, ikm, in.contentID[:], "nektar:lattice:frag:"+hex.EncodeToString(ctxCBOR), 32)
 	if err != nil {
 		return out, err
 	}
@@ -394,7 +394,7 @@ func SealWithKeysAndContext(shard string, epoch uint64, level int, domain string
 		return nil, [32]byte{}, fmt.Errorf("lattice: wrap to node key: %w", err)
 	}
 	return &SealedEnvelope{
-		Scheme:          SchemeV3,
+		Scheme:          SchemeCLKA,
 		Shard:           shard,
 		Epoch:           epoch,
 		Level:           level,
@@ -414,8 +414,8 @@ func SealWithKeysAndContext(shard string, epoch uint64, level int, domain string
 
 func resolveTierKeyFromClearance(env *SealedEnvelope, clr *Clearance) ([32]byte, error) {
 	var zero [32]byte
-	if env.Scheme != "" && env.Scheme != SchemeV3 {
-		return zero, fmt.Errorf("lattice: unsupported CLKA scheme %q (only %s is supported)", env.Scheme, SchemeV3)
+	if env.Scheme != "" && env.Scheme != SchemeCLKA {
+		return zero, fmt.Errorf("lattice: unsupported CLKA scheme %q (only %s is supported)", env.Scheme, SchemeCLKA)
 	}
 	if len(clr.TierKeys) > 0 {
 		hx, ok := clr.TierKeys[strconv.Itoa(env.Level)]

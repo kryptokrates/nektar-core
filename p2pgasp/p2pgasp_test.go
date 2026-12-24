@@ -3,7 +3,6 @@ package p2pgasp
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"maps"
@@ -503,7 +502,7 @@ func TestMeshZeroHubLANDiscoveryAndBidirectionalGASP(t *testing.T) {
 	hostB.mu.RUnlock()
 
 	// Now test direct BroadcastEnvelope in reverse direction (B -> A) with ZERO Hub bytes!
-	delivered, allReached, err := meshB.BroadcastEnvelope(ctx, bstack.SyncDeltaEnvelope{
+	b2Chunks, _, _, cErr := bstack.EncodeSyncShardChunks(bstack.SyncDeltaEnvelope{
 		Kind:        "shard_delta",
 		WriterPub:   pubB,
 		DeviceID:    grpB.LocalDeviceID,
@@ -511,9 +510,12 @@ func TestMeshZeroHubLANDiscoveryAndBidirectionalGASP(t *testing.T) {
 		Shard:       "alpine-notes",
 		Branch:      "main",
 		HeadCommit:  "commit-b2",
-		CapsuleB64:  base64.StdEncoding.EncodeToString([]byte("capsule-b2-direct")),
 		SentAt:      time.Now().Unix(),
-	})
+	}, nil, []byte("capsule-b2-direct"))
+	if cErr != nil || len(b2Chunks) != 1 {
+		t.Fatalf("EncodeSyncShardChunks B->A: len=%d err=%v", len(b2Chunks), cErr)
+	}
+	delivered, allReached, err := meshB.BroadcastEnvelope(ctx, b2Chunks[0])
 	if err != nil {
 		t.Fatalf("BroadcastEnvelope B->A: %v", err)
 	}
@@ -972,11 +974,14 @@ func TestMeshSameIdentityAndThreePeerRoamSleepWakeSoak(t *testing.T) {
 			srcHost, srcMesh = hostC, meshC
 		}
 		srcHost.putShard(shard, head, payload)
-		_, allOK, bErr := srcMesh.BroadcastEnvelope(ctx, bstack.SyncDeltaEnvelope{
+		ch, _, _, cErr := bstack.EncodeSyncShardChunks(bstack.SyncDeltaEnvelope{
 			Kind: "shard_delta", WriterPub: srcHost.pubHex, DeviceID: srcHost.cfg.LocalDeviceID,
-			Shard: shard, Branch: "main", HeadCommit: head,
-			CapsuleB64: base64.StdEncoding.EncodeToString(payload), SentAt: time.Now().Unix(),
-		})
+			Shard: shard, Branch: "main", HeadCommit: head, SentAt: time.Now().Unix(),
+		}, nil, payload)
+		if cErr != nil || len(ch) != 1 {
+			t.Fatalf("phase 1 edit %d encode chunks failed: len=%d err=%v", i, len(ch), cErr)
+		}
+		_, allOK, bErr := srcMesh.BroadcastEnvelope(ctx, ch[0])
 		if bErr != nil || !allOK {
 			t.Fatalf("phase 1 edit %d broadcast failed: err=%v allOK=%v", i, bErr, allOK)
 		}
@@ -990,11 +995,14 @@ func TestMeshSameIdentityAndThreePeerRoamSleepWakeSoak(t *testing.T) {
 		head := fmt.Sprintf("commit-p2-%02d", i)
 		payload := []byte(fmt.Sprintf("payload-p2-%02d", i))
 		hostA.putShard(shard, head, payload)
-		delivered, _, bErr := meshA.BroadcastEnvelope(ctx, bstack.SyncDeltaEnvelope{
+		ch, _, _, cErr := bstack.EncodeSyncShardChunks(bstack.SyncDeltaEnvelope{
 			Kind: "shard_delta", WriterPub: pubAC, DeviceID: grpA.LocalDeviceID,
-			Shard: shard, Branch: "main", HeadCommit: head,
-			CapsuleB64: base64.StdEncoding.EncodeToString(payload), SentAt: time.Now().Unix(),
-		})
+			Shard: shard, Branch: "main", HeadCommit: head, SentAt: time.Now().Unix(),
+		}, nil, payload)
+		if cErr != nil || len(ch) != 1 {
+			t.Fatalf("phase 2 edit %d encode chunks failed: len=%d err=%v", i, len(ch), cErr)
+		}
+		delivered, _, bErr := meshA.BroadcastEnvelope(ctx, ch[0])
 		if bErr != nil || len(delivered) != 1 {
 			t.Fatalf("phase 2 edit %d expected 1 live peer (C), got err=%v delivered=%v", i, bErr, delivered)
 		}

@@ -111,12 +111,12 @@ func TestVerifyTransitionChain(t *testing.T) {
 	in1 := DSHA256([]byte("input-1"))
 	c1 := DSHA256([]byte("commit-1"))
 	t1 := DSHA256([]byte("tree-1"))
-	q1, err := NextStepStateQ(q0, in1, c1, t1, nil, nil, 1700000001)
+	q1, err := NextStepStateQ(q0, in1, c1, t1, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tr1 := TransitionRecord{
-		Version: 1, Shard: "ops", Seq: 1, PrevStateQ: q0, InputDigest: in1,
+		Shard: "ops", Seq: 1, PrevStateQ: q0, InputDigest: in1,
 		NextStateQ: q1, CommitHash: c1, TreeHash: t1, Timestamp: 1700000001,
 	}
 	tr1.Hash, err = ComputeTransitionHash(tr1)
@@ -127,12 +127,12 @@ func TestVerifyTransitionChain(t *testing.T) {
 	in2 := DSHA256([]byte("input-2"))
 	c2 := DSHA256([]byte("commit-2"))
 	t2 := DSHA256([]byte("tree-2"))
-	q2, err := NextStepStateQ(q1, in2, c2, t2, nil, nil, 1700000002)
+	q2, err := NextStepStateQ(q1, in2, c2, t2, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tr2 := TransitionRecord{
-		Version: 1, Shard: "ops", Seq: 2, PrevStateQ: q1, InputDigest: in2,
+		Shard: "ops", Seq: 2, PrevStateQ: q1, InputDigest: in2,
 		NextStateQ: q2, CommitHash: c2, TreeHash: t2, Timestamp: 1700000002,
 	}
 	tr2.Hash, err = ComputeTransitionHash(tr2)

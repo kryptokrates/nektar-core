@@ -57,10 +57,6 @@ func TestSyncChunkSmallAndLargeRoundTripAndRestartResume(t *testing.T) {
 	if len(bigChunks) < 35 || bigTotal <= 6<<20 {
 		t.Fatalf("expected >=35 chunks for 6 MiB payload, got %d total=%d", len(bigChunks), bigTotal)
 	}
-	// Outer metadata must NEVER carry raw DomainsByHDP on v2 chunks.
-	if len(bigChunks[0].DomainsByHDP) != 0 || bigChunks[0].CapsuleB64 != "" {
-		t.Fatalf("expected outer chunk metadata to stay compact, got domains=%d", len(bigChunks[0].DomainsByHDP))
-	}
 
 	// Feed first half in reverse order into asm1, then simulate a daemon restart by constructing a brand-new asm2 on the same stagingDir!
 	half := len(bigChunks) / 2

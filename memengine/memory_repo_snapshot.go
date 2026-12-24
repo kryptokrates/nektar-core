@@ -381,12 +381,11 @@ func buildStepTransition(spec stepTransitionSpec) (store.TransitionRow, []byte, 
 	if !okP {
 		return store.TransitionRow{}, nil, fmt.Errorf("memory: invalid automaton transition delta(%q, %q)", fromPhase, sym)
 	}
-	nextQBytes, qnErr := core.NextStepStateQDeterministic(spec.prevQBytes, spec.inputDigest, commitHashBytes, treeHashBytes, polBytes, ontBytes)
+	nextQBytes, qnErr := core.NextStepStateQ(spec.prevQBytes, spec.inputDigest, commitHashBytes, treeHashBytes, polBytes, ontBytes)
 	if qnErr != nil {
 		return store.TransitionRow{}, nil, fmt.Errorf("memory: compute commit stateQ: %w", qnErr)
 	}
 	trRec := core.TransitionRecord{
-		Version:      2,
 		Shard:        spec.shard,
 		Seq:          spec.nextTrSeq,
 		PrevStateQ:   spec.prevQBytes,
@@ -402,9 +401,8 @@ func buildStepTransition(spec stepTransitionSpec) (store.TransitionRow, []byte, 
 		ToPhase:      string(toPhase),
 	}
 	if spec.signFn != nil && strings.TrimSpace(spec.signerPub) != "" {
-		trRec.Version = 3
 		if sErr := core.SignTransitionRecord(&trRec, strings.ToLower(strings.TrimSpace(spec.signerPub)), spec.signFn); sErr != nil {
-			return store.TransitionRow{}, nil, fmt.Errorf("memory: sign commit transition v3: %w", sErr)
+			return store.TransitionRow{}, nil, fmt.Errorf("memory: sign commit transition: %w", sErr)
 		}
 	}
 	trHashBytes, trErr := core.ComputeTransitionHash(trRec)

@@ -79,12 +79,11 @@ func buildSignedTestCapsule(t *testing.T, objects bstack.ObjectStore, includeVol
 	inDig := core.DSHA256([]byte("input-1"))
 	chBytes, _ := hex.DecodeString(c.CommitHash)
 	thBytes, _ := hex.DecodeString(c.TreeHash)
-	q1, err := core.NextStepStateQ(q0, inDig, chBytes, thBytes, nil, nil, c.Timestamp)
+	q1, err := core.NextStepStateQ(q0, inDig, chBytes, thBytes, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tr := core.TransitionRecord{
-		Version:     1,
 		Shard:       "ops",
 		Seq:         1,
 		PrevStateQ:  q0,

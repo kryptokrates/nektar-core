@@ -127,7 +127,6 @@ func TestCBORMaxKeysGreaseAndSchemaEvolution(t *testing.T) {
 
 	// 4. TransitionRecord preserves odd extension keys across hash + decode + re-encode.
 	tr := TransitionRecord{
-		Version:     1,
 		Shard:       "ops",
 		Seq:         1,
 		PrevStateQ:  Zero32Bytes(),

@@ -28,7 +28,6 @@ type ClearanceGrantScope struct {
 
 // KeyRingScope is the public, secret-free canonical scope committed into ClearanceRoot (K).
 type KeyRingScope struct {
-	Version         int                   `json:"v"`
 	PrincipalPubHex string                `json:"principalPubHex"`
 	IssuedAt        int64                 `json:"issuedAt"`
 	ExpiresAt       int64                 `json:"expiresAt,omitempty"`
@@ -48,7 +47,7 @@ type ClearanceGrant struct {
 type KeyRing struct {
 	Scope             KeyRingScope             `json:"scope"`
 	Grants            []ClearanceGrant         `json:"grants"`
-	ClearanceRoot     string                   `json:"clearanceRoot"` // 64-hex DSHA256(TagClearanceKeyRingV1 || CanonJSON(Scope))
+	ClearanceRoot     string                   `json:"clearanceRoot"` // 64-hex DSHA256(TagClearanceKeyRing || CBOR(Scope))
 	IssuerPubHex      string                   `json:"issuerPubHex,omitempty"`
 	IssuerHandle      string                   `json:"issuerHandle,omitempty"`
 	IssuerFingerProof *core.BfingerHandleProof `json:"issuerFingerProof,omitempty"`
@@ -76,9 +75,6 @@ type KeyRingRequest struct {
 
 func normalizeKeyRingScope(sc KeyRingScope) KeyRingScope {
 	out := sc
-	if out.Version <= 0 {
-		out.Version = 1
-	}
 	out.PrincipalPubHex = strings.ToLower(strings.TrimSpace(out.PrincipalPubHex))
 	out.Grants = make([]ClearanceGrantScope, len(sc.Grants))
 	for i, g := range sc.Grants {
@@ -116,22 +112,14 @@ func normalizeKeyRingScope(sc KeyRingScope) KeyRingScope {
 	return out
 }
 
-// ComputeClearanceRoot computes the canonical 64-hex ClearanceRoot (K) committing KeyRingScope without secrets.
-// Version >= 2 uses canonical CBOR with TagClearanceKeyRingV2; Version 1 keeps legacy CanonicalJSON + TagClearanceKeyRingV1.
+// ComputeClearanceRoot computes the canonical 64-hex ClearanceRoot (K) committing KeyRingScope in CBOR without secrets.
 func ComputeClearanceRoot(sc KeyRingScope) (string, error) {
 	norm := normalizeKeyRingScope(sc)
-	if norm.Version >= 2 {
-		raw, err := encodeKeyRingScopeCBOR(norm)
-		if err != nil {
-			return "", err
-		}
-		return core.ToHex(core.DSHA256(core.Concat(core.TagClearanceKeyRingV2, raw))), nil
-	}
-	raw, err := core.CanonicalJSON(norm)
+	raw, err := encodeKeyRingScopeCBOR(norm)
 	if err != nil {
 		return "", err
 	}
-	return core.ToHex(core.DSHA256(core.Concat(core.TagClearanceKeyRingV1, raw))), nil
+	return core.ToHex(core.DSHA256(core.Concat(core.TagClearanceKeyRing, raw))), nil
 }
 
 func encodeKeyRingScopeCBOR(sc KeyRingScope) ([]byte, error) {
@@ -152,20 +140,14 @@ func encodeKeyRingScopeCBOR(sc KeyRingScope) ([]byte, error) {
 		}
 	}
 	return core.EncodeCBOR(cbor.Map{
-		{Key: uint64(1), Val: int64(sc.Version)},
-		{Key: uint64(2), Val: sc.PrincipalPubHex},
-		{Key: uint64(3), Val: sc.IssuedAt},
-		{Key: uint64(4), Val: sc.ExpiresAt},
-		{Key: uint64(5), Val: grants},
+		{Key: uint64(1), Val: sc.PrincipalPubHex},
+		{Key: uint64(2), Val: sc.IssuedAt},
+		{Key: uint64(3), Val: sc.ExpiresAt},
+		{Key: uint64(4), Val: grants},
 	})
 }
 
-// resolveGGMShardMaster resolves the shard-level master root (epoch=0) for GGM interval-tree derivation.
-func (m *Manager) resolveGGMShardMaster(ctx context.Context, shard, counterpartyPub string) ([32]byte, error) {
-	return m.resolveRoot(ctx, shard, 0, counterpartyPub)
-}
-
-// GGMSealInput carries parameters for sealing a Rules record under CLKA v4 GGM epoch keys.
+// GGMSealInput carries parameters for sealing a Rules record under CLKA GGM epoch keys.
 type GGMSealInput struct {
 	Shard       string
 	Level       int
@@ -175,7 +157,7 @@ type GGMSealInput struct {
 	Plaintext   []byte
 }
 
-// SealFragmentGGM seals plaintext under CLKA v4 GGM binary-HKDF epoch keys for (shard, currentEpoch, level, domain).
+// SealFragmentGGM seals plaintext under CLKA GGM binary-HKDF epoch keys for (shard, currentEpoch, level, domain).
 func (m *Manager) SealFragmentGGM(ctx context.Context, in GGMSealInput) (*SealedEnvelope, [32]byte, error) {
 	if err := clampLevel(in.Level); err != nil {
 		return nil, [32]byte{}, err
@@ -189,7 +171,7 @@ func (m *Manager) SealFragmentGGM(ctx context.Context, in GGMSealInput) (*Sealed
 		}
 		sctx.CounterpartyPub = cp
 	}
-	shardMaster, err := m.resolveGGMShardMasterV5(ctx, in.Shard, sctx.CounterpartyPub)
+	shardMaster, err := m.resolveGGMShardMaster(ctx, in.Shard, sctx.CounterpartyPub)
 	if err != nil {
 		return nil, [32]byte{}, err
 	}
@@ -223,26 +205,20 @@ func (m *Manager) SealFragmentGGM(ctx context.Context, in GGMSealInput) (*Sealed
 	if err != nil {
 		return nil, [32]byte{}, err
 	}
-	env.Scheme = SchemeV5GGM
+	env.Scheme = SchemeGGM
 	return env, contentKey, nil
 }
 
-// OpenFragmentGGMForOwner opens a SchemeV5GGM (or legacy SchemeV4GGM) envelope for local owner-only operations (e.g., write-time
+// OpenFragmentGGMForOwner opens a SchemeGGM envelope for local owner-only operations (e.g., write-time
 // active-ABox consistency gates). Adjudication and external callers MUST use pure keyless OpenWithKeyRing.
 func (m *Manager) OpenFragmentGGMForOwner(ctx context.Context, env *SealedEnvelope) ([]byte, error) {
 	if env == nil {
 		return nil, errors.New("lattice: nil envelope")
 	}
-	if !IsGGMScheme(env.Scheme) {
-		return nil, fmt.Errorf("lattice: expected %s or %s envelope, got %q", SchemeV5GGM, SchemeV4GGM, env.Scheme)
+	if env.Scheme != SchemeGGM {
+		return nil, fmt.Errorf("lattice: expected %s envelope, got %q", SchemeGGM, env.Scheme)
 	}
-	var shardMaster [32]byte
-	var err error
-	if env.Scheme == SchemeV5GGM {
-		shardMaster, err = m.resolveGGMShardMasterV5(ctx, env.Shard, env.CounterpartyPub)
-	} else {
-		shardMaster, err = m.resolveGGMShardMaster(ctx, env.Shard, env.CounterpartyPub)
-	}
+	shardMaster, err := m.resolveGGMShardMaster(ctx, env.Shard, env.CounterpartyPub)
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +270,7 @@ func (m *Manager) buildClearanceGrant(ctx context.Context, gr KeyRingGrantReques
 			return ClearanceGrant{}, ClearanceGrantScope{}, err
 		}
 	}
-	shardMaster, err := m.resolveGGMShardMasterV5(ctx, sh, cp)
+	shardMaster, err := m.resolveGGMShardMaster(ctx, sh, cp)
 	if err != nil {
 		return ClearanceGrant{}, ClearanceGrantScope{}, err
 	}
@@ -399,7 +375,6 @@ func (m *Manager) IssueKeyRing(
 	})
 
 	krScope := normalizeKeyRingScope(KeyRingScope{
-		Version:         2,
 		PrincipalPubHex: req.PrincipalPubHex,
 		IssuedAt:        req.IssuedAt,
 		ExpiresAt:       req.ExpiresAt,
@@ -555,8 +530,8 @@ func (s *KeyRingSession) Open(env *SealedEnvelope) ([]byte, bool, error) {
 	if s.sigErr != nil {
 		return nil, false, s.sigErr
 	}
-	if !IsGGMScheme(env.Scheme) {
-		return nil, false, fmt.Errorf("lattice: OpenWithKeyRing requires %s or %s envelope (got %q)", SchemeV5GGM, SchemeV4GGM, env.Scheme)
+	if env.Scheme != SchemeGGM {
+		return nil, false, fmt.Errorf("lattice: OpenWithKeyRing requires %s envelope (got %q)", SchemeGGM, env.Scheme)
 	}
 	wantDomain := normDomain(env.Domain)
 	for i := range s.kr.Grants {
@@ -622,8 +597,8 @@ func OpenWithKeyRing(env *SealedEnvelope, kr *KeyRing, manifests map[string]*Man
 	if err := validateKeyRingForOpen(kr); err != nil {
 		return nil, false, err
 	}
-	if !IsGGMScheme(env.Scheme) {
-		return nil, false, fmt.Errorf("lattice: OpenWithKeyRing requires %s or %s envelope (got %q)", SchemeV5GGM, SchemeV4GGM, env.Scheme)
+	if env.Scheme != SchemeGGM {
+		return nil, false, fmt.Errorf("lattice: OpenWithKeyRing requires %s envelope (got %q)", SchemeGGM, env.Scheme)
 	}
 	wantDomain := normDomain(env.Domain)
 	for i := range kr.Grants {

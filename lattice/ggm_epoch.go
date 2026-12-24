@@ -16,17 +16,10 @@ import (
 const (
 	// GGMTreeDepth is the bit-width of the GGM binary HKDF interval tree over uint64 epochs.
 	GGMTreeDepth = 64
-	// SchemeV4GGM identifies legacy CLKA GGM v4 envelopes (read-only compatibility).
-	SchemeV4GGM = "clka-ggm-brc369-v4"
-	// SchemeV5GGM identifies CLKA GGM v5 envelopes whose shardMaster is domain-separated via
-	// HKDF-SHA256("nektar:ggm:shard-master:v2") so epoch=0 never collides with CLKA v3 epoch=1 roots.
-	SchemeV5GGM = "clka-ggm-brc369-v5"
+	// SchemeGGM identifies CLKA GGM envelopes whose shardMaster is domain-separated via
+	// HKDF-SHA256("nektar:ggm:shard-master") so epoch=0 never collides with non-GGM epoch=1 roots.
+	SchemeGGM = "clka-ggm-brc369"
 )
-
-// IsGGMScheme reports whether scheme is a supported GGM binary-HKDF envelope scheme (v4 or v5).
-func IsGGMScheme(scheme string) bool {
-	return scheme == SchemeV5GGM || scheme == SchemeV4GGM
-}
 
 // GGMSubtreeSeed is one internal or leaf node of a depth-64 GGM binary HKDF tree covering all
 // uint64 epochs matching the top `Depth` bits of `Prefix`.
@@ -54,14 +47,14 @@ func DeriveGGMShardTierMaster(shardRoot [32]byte, shard string, tier int) ([32]b
 	if tier < 0 || tier > MaxLevel {
 		return [32]byte{}, fmt.Errorf("%w: got %d", ErrInvalidLevel, tier)
 	}
-	salt := core.DSHA256(core.Concat([]byte("nektar:ggm:tier-master:v1"), core.Field([]byte(shard))))
+	salt := core.DSHA256(core.Concat([]byte("nektar:ggm:tier-master"), core.Field([]byte(shard))))
 	info := core.Concat([]byte("nektar:ggm:tier:"), core.U32LE(uint32(tier)))
 	return hkdf32(shardRoot[:], salt, info)
 }
 
 // DeriveGGMShardDomainMaster derives the isolated root seed for one `(shard, domain)` GGM epoch tree.
 func DeriveGGMShardDomainMaster(shardRoot [32]byte, shard, domain string) ([32]byte, error) {
-	salt := core.DSHA256(core.Concat([]byte("nektar:ggm:domain-master:v1"), core.Field([]byte(shard))))
+	salt := core.DSHA256(core.Concat([]byte("nektar:ggm:domain-master"), core.Field([]byte(shard))))
 	info := core.Concat([]byte("nektar:ggm:domain:"), core.Field([]byte(normDomain(domain))))
 	return hkdf32(shardRoot[:], salt, info)
 }
@@ -80,9 +73,9 @@ func hkdf32(ikm, salt, info []byte) ([32]byte, error) {
 func ggmChildSeed(parent [32]byte, nextDepth uint8, nextPrefix uint64, bit uint8) ([32]byte, error) {
 	var salt []byte
 	if bit == 0 {
-		salt = []byte("nektar:ggm:left:v1")
+		salt = []byte("nektar:ggm:left")
 	} else {
-		salt = []byte("nektar:ggm:right:v1")
+		salt = []byte("nektar:ggm:right")
 	}
 	var info [9]byte
 	info[0] = nextDepth
@@ -112,8 +105,8 @@ func ggmWalkToNode(rootSeed [32]byte, targetDepth uint8, targetPrefix uint64) ([
 func ggmFinalizeLeafKey(leafSeed [32]byte, shard string, epoch uint64) ([32]byte, error) {
 	var ep [8]byte
 	binary.BigEndian.PutUint64(ep[:], epoch)
-	salt := core.DSHA256(core.Concat([]byte("nektar:ggm:leaf:v1"), core.Field([]byte(shard)), ep[:]))
-	return hkdf32(leafSeed[:], salt, []byte("nektar:ggm:epoch-key:v1"))
+	salt := core.DSHA256(core.Concat([]byte("nektar:ggm:leaf"), core.Field([]byte(shard)), ep[:]))
+	return hkdf32(leafSeed[:], salt, []byte("nektar:ggm:epoch-key"))
 }
 
 // DeriveGGMEpochKey derives the exact 32-byte epoch key at `epoch` from a `(shard, tier)` or `(shard, domain)` master seed.

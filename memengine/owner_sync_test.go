@@ -11,7 +11,7 @@ func TestOwnerSyncCapsuleRoundTripPreservesTier80ZeroPlaintext(t *testing.T) {
 	svcA, _ := newTestMemoryService(t)
 	svcB, _ := newTestMemoryService(t)
 
-	// Device A commits L0, L25, and L80 (strictly private!) fragments sealed under SchemeV4GGM.
+	// Device A commits L0, L25, and L80 (strictly private!) fragments sealed under SchemeGGM.
 	for _, tc := range []struct {
 		level int
 		path  string
@@ -30,7 +30,6 @@ func TestOwnerSyncCapsuleRoundTripPreservesTier80ZeroPlaintext(t *testing.T) {
 			Level:     tc.level,
 			Class:     "lawbook_fact",
 			Domain:    "default",
-			UseGGM:    true,
 		}); err != nil {
 			t.Fatalf("Remember L%d: %v", tc.level, err)
 		}
@@ -105,7 +104,6 @@ func TestOwnerSyncFastForwardAndConcurrentMergeConvergeWithZeroPingPong(t *testi
 			Level:     25,
 			Class:     "lawbook_fact",
 			Domain:    "default",
-			UseGGM:    true,
 		}); err != nil {
 			t.Fatalf("Remember %s: %v", path, err)
 		}

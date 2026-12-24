@@ -178,7 +178,7 @@ func (m *Manager) BuildManifestGGM(ctx context.Context, shard string, epoch uint
 	return m.BuildManifestGGMWithCP(ctx, shard, epoch, cp)
 }
 
-// BuildManifestGGMWithCP constructs a GGM v4 Manifest under an explicit 2-party ECDH counterparty pubkey.
+// BuildManifestGGMWithCP constructs a GGM Manifest under an explicit 2-party ECDH counterparty pubkey.
 func (m *Manager) BuildManifestGGMWithCP(ctx context.Context, shard string, epoch uint64, cp string) (*Manifest, error) {
 	m.mu.RLock()
 	st := m.states[shard]
@@ -193,7 +193,7 @@ func (m *Manager) BuildManifestGGMWithCP(ctx context.Context, shard string, epoc
 	if epoch == 0 {
 		epoch = 1
 	}
-	shardMaster, err := m.resolveGGMShardMasterV5(ctx, shard, cp)
+	shardMaster, err := m.resolveGGMShardMaster(ctx, shard, cp)
 	if err != nil {
 		return nil, err
 	}

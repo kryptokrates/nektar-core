@@ -484,7 +484,6 @@ func ensureCoreColumnsTx(tx *sql.Tx) error {
 		{"fragments", "derived_from_json", "BLOB"},
 		{"fragments", "anchor_block_height", "INTEGER NOT NULL DEFAULT 0"},
 		{"fragments", "anchor_mtp", "INTEGER NOT NULL DEFAULT 0"},
-		{"fragments", "leaf_version", "INTEGER NOT NULL DEFAULT 1"},
 		{"fragments", "delta_patch_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"anchors", "beef", "BLOB"},
 		{"anchors", "settled", "INTEGER NOT NULL DEFAULT 0"},

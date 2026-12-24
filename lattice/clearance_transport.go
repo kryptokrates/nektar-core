@@ -33,7 +33,7 @@ func SealClearanceForRecipient(
 		return nil, err
 	}
 	defer core.ZeroBytes(raw)
-	aad := core.Concat([]byte("nektar:lattice:clearance:v2"), core.Field([]byte(clr.Shard)), core.U64LE(clr.Epoch), core.Field([]byte(recipientPubHex)))
+	aad := core.Concat([]byte("nektar:lattice:clearance"), core.Field([]byte(clr.Shard)), core.U64LE(clr.Epoch), core.Field([]byte(recipientPubHex)))
 	env, _, err := bstack.SealNativeBboxEnvelope(ctx, senderWallet, latticeClearanceOffice, "clearance", senderPubHex, recipientPubHex, aad, raw, 1, 0)
 	if err != nil {
 		return nil, err
@@ -50,7 +50,7 @@ func OpenSealedClearance(
 	epoch uint64,
 	sealed json.RawMessage,
 ) (*Clearance, error) {
-	aad := core.Concat([]byte("nektar:lattice:clearance:v2"), core.Field([]byte(shard)), core.U64LE(epoch), core.Field([]byte(recipientPubHex)))
+	aad := core.Concat([]byte("nektar:lattice:clearance"), core.Field([]byte(shard)), core.U64LE(epoch), core.Field([]byte(recipientPubHex)))
 	pt, err := bstack.OpenNativeBboxContent(ctx, recipientWallet, latticeClearanceOffice, "clearance", senderPubHex, recipientPubHex, 1, 0, aad, sealed)
 	if err != nil {
 		return nil, err
@@ -134,7 +134,7 @@ func SealKeyRingForRecipient(
 		return nil, err
 	}
 	defer core.ZeroBytes(raw)
-	aad := core.Concat([]byte("nektar:lattice:keyring:v1"), core.Field([]byte(strings.ToLower(strings.TrimSpace(recipientPubHex)))))
+	aad := core.Concat([]byte("nektar:lattice:keyring"), core.Field([]byte(strings.ToLower(strings.TrimSpace(recipientPubHex)))))
 	env, _, err := bstack.SealNativeBboxEnvelope(ctx, senderWallet, latticeClearanceOffice, "keyring", senderPubHex, recipientPubHex, aad, raw, 1, 0)
 	if err != nil {
 		return nil, err
@@ -149,7 +149,7 @@ func OpenSealedKeyRing(
 	senderPubHex, recipientPubHex string,
 	sealed json.RawMessage,
 ) (*KeyRing, error) {
-	aad := core.Concat([]byte("nektar:lattice:keyring:v1"), core.Field([]byte(strings.ToLower(strings.TrimSpace(recipientPubHex)))))
+	aad := core.Concat([]byte("nektar:lattice:keyring"), core.Field([]byte(strings.ToLower(strings.TrimSpace(recipientPubHex)))))
 	pt, err := bstack.OpenNativeBboxContent(ctx, recipientWallet, latticeClearanceOffice, "keyring", senderPubHex, recipientPubHex, 1, 0, aad, sealed)
 	if err != nil {
 		return nil, err

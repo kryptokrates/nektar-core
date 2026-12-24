@@ -267,7 +267,7 @@ func TestTwoPartyECDHContextBindingAnd101DisjointLevels(t *testing.T) {
 				ProtocolID:   sdkwallet.Protocol{SecurityLevel: sdkwallet.SecurityLevelEveryApp, Protocol: "nektar lattice"},
 				KeyID:        shard + ":1",
 				Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeOther, Counterparty: pub},
-				Data:         core.Concat([]byte("nektar:lattice:ecdh-root:v2"), core.Field([]byte(shard)), core.U64LE(epoch)),
+				Data:         core.Concat([]byte("nektar:lattice:ecdh-root"), core.Field([]byte(shard)), core.U64LE(epoch)),
 			}, "nektar.local")
 			if hErr != nil {
 				return out, hErr
@@ -303,8 +303,8 @@ func TestTwoPartyECDHContextBindingAnd101DisjointLevels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SealFragmentWithContext: %v", err)
 	}
-	if env.Scheme != SchemeV3 || env.CounterpartyPub != userPubHex {
-		t.Fatalf("expected SchemeV3 with CounterpartyPub=%s, got %+v", userPubHex, env)
+	if env.Scheme != SchemeCLKA || env.CounterpartyPub != userPubHex {
+		t.Fatalf("expected SchemeCLKA with CounterpartyPub=%s, got %+v", userPubHex, env)
 	}
 
 	// User opens envelope by swapping CounterpartyPub perspective to agentPubHex (K_{U,A} == K_{A,U}) — Wait:
