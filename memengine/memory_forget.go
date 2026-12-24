@@ -47,7 +47,11 @@ func (s *Service) buildFragmentBlob(spec fragmentBlobSpec) (*memrepo.BlobObject,
 		if shaHex == "" && len(payload) > 0 {
 			switch {
 			case spec.latticeEpoch > 0 && spec.shard != "":
-				shaHex = s.computePrivateContentDigest(context.Background(), spec.shard, spec.latticeEpoch, spec.level, payload)
+				var pdErr error
+				shaHex, pdErr = s.computePrivateContentDigest(context.Background(), spec.shard, spec.latticeEpoch, spec.level, payload)
+				if pdErr != nil {
+					return nil, pdErr
+				}
 			case spec.borgGroup != "" && len(spec.keyedMeta) > 0:
 				shaHex = computeBorgBlobContentMAC(spec.keyedMeta, payload)
 			default:
@@ -441,9 +445,13 @@ func (s *Service) ForgetWithOpts(ctx context.Context, shard string, seq int64, p
 	// Paper §11: rotate forward-secure CLKA epoch so prior key envelopes cannot protect future disclosures,
 	// append a signed AORG retraction vertex into __revocations__, and reconcile impacted citing receipts.
 	if rec.LatticeEpoch > 0 && s.lattice != nil {
-		_, _ = s.lattice.RotateEpoch(shard)
+		if _, rotErr := s.lattice.RotateEpoch(shard); rotErr != nil {
+			return fmt.Errorf("memory: rotate epoch after forget %s#%d: %w", shard, seq, rotErr)
+		}
 	}
-	_ = s.appendRetractionVertex(ctx, rec, authorPubHex, now)
+	if vErr := s.appendRetractionVertex(ctx, rec, authorPubHex, now); vErr != nil {
+		return fmt.Errorf("memory: append retraction vertex for %s#%d: %w", shard, seq, vErr)
+	}
 	s.invalidateProjectionCache()
 	if _, rErr := s.ReconcileRevisedReceipts(ctx, shard, seq); rErr != nil {
 		log.Printf("memory: reconcile revised receipts %s#%d: %v", shard, seq, rErr)
@@ -612,9 +620,13 @@ func (s *Service) retractNonDestructive(ctx context.Context, shard string, seq i
 		return txErr
 	}
 	if rec.LatticeEpoch > 0 && s.lattice != nil {
-		_, _ = s.lattice.RotateEpoch(shard)
+		if _, rotErr := s.lattice.RotateEpoch(shard); rotErr != nil {
+			return fmt.Errorf("memory: rotate epoch after forget %s#%d: %w", shard, seq, rotErr)
+		}
 	}
-	_ = s.appendRetractionVertex(ctx, rec, authorPubHex, now)
+	if vErr := s.appendRetractionVertex(ctx, rec, authorPubHex, now); vErr != nil {
+		return fmt.Errorf("memory: append retraction vertex for %s#%d: %w", shard, seq, vErr)
+	}
 	s.invalidateProjectionCache()
 	if _, rErr := s.ReconcileRevisedReceipts(ctx, shard, seq); rErr != nil {
 		log.Printf("memory: reconcile retracted receipts %s#%d: %v", shard, seq, rErr)

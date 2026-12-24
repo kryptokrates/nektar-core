@@ -191,6 +191,10 @@ func SealKeyRingBsecret(
 	gh := sha256.Sum256([]byte(groupID))
 	copy(gid16[:], gh[:16])
 	epochID := sha256.Sum256(fmt.Appendf(nil, "lattice:keyring-epoch:%s:%d", groupID, groupEpoch))
+	rootPrefix := kr.ClearanceRoot
+	if len(rootPrefix) > 16 {
+		rootPrefix = rootPrefix[:16]
+	}
 	rec, _, err := bstack.SealBsecretRecord(ctx, ownerWallet, bstack.SealBsecretInput{
 		Crypt:       bstack.NormalizeBsecretCrypt("nektar"),
 		OrgPub:      orgPub,
@@ -201,7 +205,7 @@ func SealKeyRingBsecret(
 		EpochSymKey: epochSymKey,
 		Version:     max(groupEpoch, 1),
 		Label:       "keyring",
-		Name:        "keyring/" + kr.ClearanceRoot[:16],
+		Name:        "keyring/" + rootPrefix,
 		Value:       raw,
 		MediaType:   "application/json",
 	})

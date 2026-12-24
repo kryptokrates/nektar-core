@@ -1,6 +1,7 @@
 package wallet
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -25,14 +26,10 @@ func gf256Add(a, b byte) byte { return a ^ b }
 func gf256Mul(a, b byte) byte {
 	var p byte
 	for range 8 {
-		if b&1 != 0 {
-			p ^= a
-		}
-		hi := a & 0x80
-		a <<= 1
-		if hi != 0 {
-			a ^= 0x1b
-		}
+		mask := 0 - (b & 1)
+		p ^= a & mask
+		hi := 0 - ((a >> 7) & 1)
+		a = (a << 1) ^ (0x1b & hi)
 		b >>= 1
 	}
 	return p
@@ -123,7 +120,7 @@ func CombineRecoverySeed(shares []string, expectedNetwork string) ([]byte, error
 		data []byte
 	}
 	var parsed []parsedShare
-	seenX := make(map[byte]bool)
+	seenIdx := make(map[byte]int)
 	var threshold int
 	var shareNet string
 	var secretLen int
@@ -173,10 +170,13 @@ func CombineRecoverySeed(shares []string, expectedNetwork string) ([]byte, error
 			return nil, errors.New("wallet: mismatched payload length across recovery shares")
 		}
 		xb := byte(xInt)
-		if seenX[xb] {
+		if prevIdx, exists := seenIdx[xb]; exists {
+			if !bytes.Equal(parsed[prevIdx].data, body) {
+				return nil, fmt.Errorf("wallet: conflicting duplicate recovery share index %d", xb)
+			}
 			continue
 		}
-		seenX[xb] = true
+		seenIdx[xb] = len(parsed)
 		parsed = append(parsed, parsedShare{x: xb, data: body})
 	}
 	if len(parsed) < threshold {

@@ -22,8 +22,8 @@ type Manager struct {
 	defaultCPFn DefaultCounterpartyProvider
 	persist     Persistence
 	states      map[string]*ShardState
-	lvlCache    map[string][32]byte
-	domCache    map[string][32]byte
+	lvlCache    map[string]*[32]byte
+	domCache    map[string]*[32]byte
 }
 
 // NewManager creates a CLKA Manager backed by a BRC-43 RootProvider.
@@ -31,8 +31,8 @@ func NewManager(rootFn RootProvider) *Manager {
 	return &Manager{
 		rootFn:   rootFn,
 		states:   make(map[string]*ShardState),
-		lvlCache: make(map[string][32]byte),
-		domCache: make(map[string][32]byte),
+		lvlCache: make(map[string]*[32]byte),
+		domCache: make(map[string]*[32]byte),
 	}
 }
 
@@ -72,7 +72,7 @@ func (m *Manager) SetCounterpartyPub(shard, pubHex string) error {
 	return nil
 }
 
-func (m *Manager) resolveActiveCounterparty(ctx context.Context, shard string) string {
+func (m *Manager) resolveActiveCounterparty(ctx context.Context, shard string) (string, error) {
 	m.mu.RLock()
 	st := m.states[shard]
 	var cp string
@@ -83,14 +83,16 @@ func (m *Manager) resolveActiveCounterparty(ctx context.Context, shard string) s
 	cpFn := m.cpRootFn
 	m.mu.RUnlock()
 	if cp != "" {
-		return cp
+		return cp, nil
 	}
 	if cpFn != nil && defFn != nil {
-		if derived, err := defFn(ctx, shard); err == nil {
-			return strings.ToLower(strings.TrimSpace(derived))
+		derived, err := defFn(ctx, shard)
+		if err != nil {
+			return "", fmt.Errorf("lattice: resolve default counterparty for %q: %w", shard, err)
 		}
+		return strings.ToLower(strings.TrimSpace(derived)), nil
 	}
-	return ""
+	return "", nil
 }
 
 func (m *Manager) resolveRoot(ctx context.Context, shard string, epoch uint64, counterpartyPub string) ([32]byte, error) {
@@ -112,13 +114,17 @@ func (m *Manager) clearShardKeyCacheLocked(shard string) {
 	prefix := shard + "\x00"
 	for k, v := range m.lvlCache {
 		if strings.HasPrefix(k, prefix) {
-			core.Zero32Array(&v)
+			if v != nil {
+				core.Zero32Array(v)
+			}
 			delete(m.lvlCache, k)
 		}
 	}
 	for k, v := range m.domCache {
 		if strings.HasPrefix(k, prefix) {
-			core.Zero32Array(&v)
+			if v != nil {
+				core.Zero32Array(v)
+			}
 			delete(m.domCache, k)
 		}
 	}
@@ -131,8 +137,19 @@ func (m *Manager) cachedShardKeysForCP(ctx context.Context, shard string, epoch 
 	dkKey := fmt.Sprintf("%s\x00%d\x00%s\x00%s", shard, epoch, dom, cp)
 
 	m.mu.RLock()
-	lk, hasLK := m.lvlCache[lkKey]
-	dk, hasDK := m.domCache[dkKey]
+	lkPtr, hasLK := m.lvlCache[lkKey]
+	dkPtr, hasDK := m.domCache[dkKey]
+	var lk, dk [32]byte
+	if hasLK && lkPtr != nil {
+		lk = *lkPtr
+	} else {
+		hasLK = false
+	}
+	if hasDK && dkPtr != nil {
+		dk = *dkPtr
+	} else {
+		hasDK = false
+	}
 	m.mu.RUnlock()
 	if hasLK && hasDK {
 		return lk, dk, nil
@@ -160,25 +177,31 @@ func (m *Manager) cachedShardKeysForCP(ctx context.Context, shard string, epoch 
 
 	m.mu.Lock()
 	if m.lvlCache == nil {
-		m.lvlCache = make(map[string][32]byte)
+		m.lvlCache = make(map[string]*[32]byte)
 	}
 	if m.domCache == nil {
-		m.domCache = make(map[string][32]byte)
+		m.domCache = make(map[string]*[32]byte)
 	}
 	if len(m.lvlCache) >= 256 {
 		for k, v := range m.lvlCache {
-			core.Zero32Array(&v)
+			if v != nil {
+				core.Zero32Array(v)
+			}
 			delete(m.lvlCache, k)
 		}
 	}
 	if len(m.domCache) >= 256 {
 		for k, v := range m.domCache {
-			core.Zero32Array(&v)
+			if v != nil {
+				core.Zero32Array(v)
+			}
 			delete(m.domCache, k)
 		}
 	}
-	m.lvlCache[lkKey] = lk
-	m.domCache[dkKey] = dk
+	lkCopy := lk
+	dkCopy := dk
+	m.lvlCache[lkKey] = &lkCopy
+	m.domCache[dkKey] = &dkCopy
 	m.mu.Unlock()
 	return lk, dk, nil
 }
@@ -192,7 +215,10 @@ func (m *Manager) ComputeTierContentHMAC(ctx context.Context, shard string, epoc
 	if epoch == 0 {
 		epoch = m.CurrentEpoch(shard)
 	}
-	cp := m.resolveActiveCounterparty(ctx, shard)
+	cp, err := m.resolveActiveCounterparty(ctx, shard)
+	if err != nil {
+		return "", err
+	}
 	lk, dk, err := m.cachedShardKeysForCP(ctx, shard, epoch, level, DefaultDomain, cp)
 	core.Zero32Array(&dk)
 	if err != nil {
@@ -345,7 +371,11 @@ func (m *Manager) RotateEpoch(shard string) (uint64, error) {
 
 // BuildManifest constructs the public, canonical CBOR-hashed Manifest with AEAD edge tokens for (shard, epoch).
 func (m *Manager) BuildManifest(ctx context.Context, shard string, epoch uint64) (*Manifest, error) {
-	return m.buildManifestWithCP(ctx, shard, epoch, m.resolveActiveCounterparty(ctx, shard))
+	cp, err := m.resolveActiveCounterparty(ctx, shard)
+	if err != nil {
+		return nil, err
+	}
+	return m.buildManifestWithCP(ctx, shard, epoch, cp)
 }
 
 func (m *Manager) buildManifestWithCP(ctx context.Context, shard string, epoch uint64, cp string) (*Manifest, error) {
@@ -432,7 +462,11 @@ func (m *Manager) SealFragmentWithContext(ctx context.Context, shard string, lev
 	}
 	epoch := m.CurrentEpoch(shard)
 	if strings.TrimSpace(sctx.CounterpartyPub) == "" {
-		sctx.CounterpartyPub = m.resolveActiveCounterparty(ctx, shard)
+		cp, err := m.resolveActiveCounterparty(ctx, shard)
+		if err != nil {
+			return nil, [32]byte{}, err
+		}
+		sctx.CounterpartyPub = cp
 	}
 	lvlKey, domKey, err := m.cachedShardKeysForCP(ctx, shard, epoch, level, domain, sctx.CounterpartyPub)
 	if err != nil {
@@ -510,7 +544,11 @@ func (m *Manager) OpenFragmentForPrincipalDomains(ctx context.Context, env *Seal
 }
 
 func (m *Manager) provisionClearanceAtEpoch(ctx context.Context, shard string, epoch uint64, maxLevel int, allowedLevels []int, domains []string) (*Clearance, *Manifest, error) {
-	return m.provisionClearanceAtEpochWithCP(ctx, shard, epoch, m.resolveActiveCounterparty(ctx, shard), maxLevel, allowedLevels, domains)
+	cp, err := m.resolveActiveCounterparty(ctx, shard)
+	if err != nil {
+		return nil, nil, err
+	}
+	return m.provisionClearanceAtEpochWithCP(ctx, shard, epoch, cp, maxLevel, allowedLevels, domains)
 }
 
 func (m *Manager) provisionClearanceAtEpochWithCP(ctx context.Context, shard string, epoch uint64, cpPub string, maxLevel int, allowedLevels []int, domains []string) (*Clearance, *Manifest, error) { //nolint:revive // internal helper

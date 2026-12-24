@@ -8,8 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
-
-	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	"time"
 
 	"github.com/kryptokrates/nektar-core/core"
 )
@@ -146,7 +145,11 @@ func (m *Manager) SealFragmentGGM(ctx context.Context, in GGMSealInput) (*Sealed
 	epoch := m.CurrentEpoch(in.Shard)
 	sctx := in.SealContext
 	if strings.TrimSpace(sctx.CounterpartyPub) == "" {
-		sctx.CounterpartyPub = m.resolveActiveCounterparty(ctx, in.Shard)
+		cp, err := m.resolveActiveCounterparty(ctx, in.Shard)
+		if err != nil {
+			return nil, [32]byte{}, err
+		}
+		sctx.CounterpartyPub = cp
 	}
 	shardMaster, err := m.resolveGGMShardMaster(ctx, in.Shard, sctx.CounterpartyPub)
 	if err != nil {
@@ -241,7 +244,11 @@ func (m *Manager) buildClearanceGrant(ctx context.Context, gr KeyRingGrantReques
 	}
 	cp := strings.TrimSpace(gr.CounterpartyPub)
 	if cp == "" {
-		cp = m.resolveActiveCounterparty(ctx, sh)
+		var err error
+		cp, err = m.resolveActiveCounterparty(ctx, sh)
+		if err != nil {
+			return ClearanceGrant{}, ClearanceGrantScope{}, err
+		}
 	}
 	shardMaster, err := m.resolveGGMShardMaster(ctx, sh, cp)
 	if err != nil {
@@ -362,15 +369,16 @@ func (m *Manager) IssueKeyRing(
 		Grants:        grants,
 		ClearanceRoot: rootHex,
 	}
-	if signDigest != nil {
-		digest, _ := hex.DecodeString(rootHex)
-		sigHex, pubHex, sErr := signDigest(digest)
-		if sErr != nil {
-			return nil, fmt.Errorf("lattice: sign KeyRing: %w", sErr)
-		}
-		kr.IssuerPubHex = strings.ToLower(strings.TrimSpace(pubHex))
-		kr.SignatureHex = strings.ToLower(strings.TrimSpace(sigHex))
+	if signDigest == nil {
+		return nil, errors.New("lattice: IssueKeyRing requires a non-nil signDigest callback")
 	}
+	digest, _ := hex.DecodeString(rootHex)
+	sigHex, pubHex, sErr := signDigest(digest)
+	if sErr != nil {
+		return nil, fmt.Errorf("lattice: sign KeyRing: %w", sErr)
+	}
+	kr.IssuerPubHex = strings.ToLower(strings.TrimSpace(pubHex))
+	kr.SignatureHex = strings.ToLower(strings.TrimSpace(sigHex))
 	return kr, nil
 }
 
@@ -417,27 +425,8 @@ func verifyKeyRingECDSA(wantRoot, issuerPubHex, sigHex string) error {
 	}
 	lowerPub := strings.ToLower(strings.TrimSpace(issuerPubHex))
 	lowerSig := strings.ToLower(strings.TrimSpace(sigHex))
-	if fErr := core.FastVerifyStrictHex(lowerPub, lowerSig, digest); fErr == nil {
-		return nil
-	}
-	pubBytes, pErr := hex.DecodeString(strings.TrimSpace(issuerPubHex))
-	if pErr != nil {
-		return fmt.Errorf("lattice: invalid KeyRing issuerPubHex: %w", pErr)
-	}
-	pub, pErr := ec.ParsePubKey(pubBytes)
-	if pErr != nil {
-		return fmt.Errorf("lattice: parse KeyRing issuer pubkey: %w", pErr)
-	}
-	sigBytes, sErr := hex.DecodeString(strings.TrimSpace(sigHex))
-	if sErr != nil {
-		return fmt.Errorf("lattice: invalid KeyRing signatureHex: %w", sErr)
-	}
-	sig, sErr := ec.ParseDERSignature(sigBytes)
-	if sErr != nil {
-		return fmt.Errorf("lattice: parse KeyRing DER signature: %w", sErr)
-	}
-	if !sig.Verify(digest, pub) {
-		return errors.New("lattice: KeyRing ECDSA signature verification failed")
+	if fErr := core.FastVerifyStrictHex(lowerPub, lowerSig, digest); fErr != nil {
+		return fmt.Errorf("lattice: KeyRing strict ECDSA verification failed: %w", fErr)
 	}
 	return nil
 }
@@ -503,22 +492,10 @@ func validateKeyRingForOpen(kr *KeyRing) error {
 	if kr == nil {
 		return nil
 	}
-	if strings.TrimSpace(kr.ClearanceRoot) != "" {
-		wantRoot, err := ComputeClearanceRoot(kr.Scope)
-		if err != nil {
-			return err
-		}
-		if !strings.EqualFold(wantRoot, strings.TrimSpace(kr.ClearanceRoot)) {
-			return fmt.Errorf("lattice: KeyRing clearanceRoot mismatch (got %s, want %s)", kr.ClearanceRoot, wantRoot)
-		}
-		if err := verifyKeyRingGrantsParity(kr); err != nil {
-			return err
-		}
+	if strings.TrimSpace(kr.ClearanceRoot) == "" || strings.TrimSpace(kr.IssuerPubHex) == "" || strings.TrimSpace(kr.SignatureHex) == "" {
+		return errors.New("lattice: KeyRing requires non-empty clearanceRoot, issuerPubHex, and signatureHex")
 	}
-	if strings.TrimSpace(kr.SignatureHex) != "" || strings.TrimSpace(kr.IssuerPubHex) != "" {
-		return VerifyKeyRingSignature(kr, "")
-	}
-	return nil
+	return VerifyKeyRingSignatureAt(kr, "", time.Now().Unix())
 }
 
 // Open decrypts env using memoized GGM binary-HKDF keys derived strictly from s.kr.

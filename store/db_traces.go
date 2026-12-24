@@ -216,8 +216,12 @@ func readSessionTraceTipExec(ctx context.Context, eq sqlExecQuerier, shard, sess
 		ORDER BY seq DESC LIMIT 1`,
 		shard, sessionID,
 	).Scan(&tipTransHash)
-	if tipErr == nil && len(strings.TrimSpace(tipTransHash)) == 64 {
-		prevTraceHash = strings.ToLower(strings.TrimSpace(tipTransHash))
+	if tipErr == nil {
+		cleanTip := strings.ToLower(strings.TrimSpace(tipTransHash))
+		if len(cleanTip) != 64 {
+			return "", 0, fmt.Errorf("store: corrupted session trace tip transition_hash for %s/%s (len=%d)", shard, sessionID, len(cleanTip))
+		}
+		prevTraceHash = cleanTip
 		if cErr := eq.QueryRowContext(ctx, `
 			SELECT COUNT(*) FROM fragments
 			WHERE shard = ? AND session_id = ? AND record_class = 'trace'`,
@@ -225,7 +229,7 @@ func readSessionTraceTipExec(ctx context.Context, eq sqlExecQuerier, shard, sess
 		).Scan(&prevTraceCount); cErr != nil {
 			return "", 0, fmt.Errorf("store: count session traces: %w", cErr)
 		}
-	} else if tipErr != nil && !errors.Is(tipErr, sql.ErrNoRows) {
+	} else if !errors.Is(tipErr, sql.ErrNoRows) {
 		return "", 0, fmt.Errorf("store: read session trace tip: %w", tipErr)
 	}
 	return prevTraceHash, prevTraceCount, nil

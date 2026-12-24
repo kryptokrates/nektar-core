@@ -339,15 +339,6 @@ CREATE TABLE IF NOT EXISTS fragments (
 CREATE INDEX IF NOT EXISTS idx_fragments_batch ON fragments(shard, batch_n);
 CREATE INDEX IF NOT EXISTS idx_fragments_supersedes ON fragments(shard, supersedes);
 
-CREATE VIRTUAL TABLE IF NOT EXISTS fragments_fts USING fts5(
-	shard UNINDEXED,
-	seq UNINDEXED,
-	title,
-	tags,
-	text,
-	tokenize = 'porter unicode61'
-);
-
 CREATE TABLE IF NOT EXISTS anchors (
 	shard        TEXT NOT NULL,
 	shard_id     TEXT NOT NULL,
@@ -418,13 +409,8 @@ func (d *DB) migrate() error {
 		if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_fragments_blob_hash ON fragments(blob_hash)`); err != nil {
 			return fmt.Errorf("store: ensure idx_fragments_blob_hash: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, `
-			DELETE FROM fragments_fts
-			WHERE EXISTS (
-				SELECT 1 FROM fragments f
-				WHERE f.shard = fragments_fts.shard AND f.seq = fragments_fts.seq AND f.forgotten = 1
-			)`); err != nil {
-			return fmt.Errorf("store: clean forgotten fts: %w", err)
+		if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS fragments_fts`); err != nil {
+			return fmt.Errorf("store: drop retired fragments_fts: %w", err)
 		}
 		if err := migrateEpistemicTx(tx); err != nil {
 			return err

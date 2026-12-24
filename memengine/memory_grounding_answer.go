@@ -15,7 +15,12 @@ import (
 
 func (gf *groundingFetcher) verifyTransitiveAncestrySPV(ctx context.Context, root store.FragmentRecord) bool {
 	visited := map[string]bool{fmt.Sprintf("%s#%d", root.Shard, root.Seq): true}
-	queue := append([]core.RefinementEdge(nil), gf.svc.loadFragmentRefines(root.Shard, root.Seq)...)
+	rootRefines, rErr := gf.svc.loadFragmentRefines(root.Shard, root.Seq)
+	if rErr != nil {
+		gf.spvFailedRejected++
+		return false
+	}
+	queue := append([]core.RefinementEdge(nil), rootRefines...)
 	for steps := 0; len(queue) > 0 && steps < 64; steps++ {
 		e := queue[0]
 		queue = queue[1:]
@@ -47,7 +52,12 @@ func (gf *groundingFetcher) verifyTransitiveAncestrySPV(ctx context.Context, roo
 		} else if !gf.verifySettledSPV(ctx, anc) {
 			return false
 		}
-		for _, pe := range gf.svc.loadFragmentRefines(tShard, anc.Seq) {
+		parentRefines, pErr := gf.svc.loadFragmentRefines(tShard, anc.Seq)
+		if pErr != nil {
+			gf.spvFailedRejected++
+			return false
+		}
+		for _, pe := range parentRefines {
 			if pe.TargetShard == "" {
 				pe.TargetShard = tShard
 			}

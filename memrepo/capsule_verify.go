@@ -553,6 +553,12 @@ func verifyCapsuleTraceCommitment(f store.FragmentRecord, hdpBytes []byte, rep *
 			rep.Reason = fmt.Sprintf("trace fragment seq=%d %v", f.Seq, vErr)
 			return "", false
 		}
+	} else if len(f.Ciphertext) > 0 && f.LatticeEpoch == 0 && f.BorgGroup == "" {
+		if vErr := core.VerifyTraceRecordPayload(f.Ciphertext, f.Class, transBytes); vErr != nil {
+			rep.OK = false
+			rep.Reason = fmt.Sprintf("trace fragment seq=%d %v", f.Seq, vErr)
+			return "", false
+		}
 	}
 	wantLeaf := core.ToHex(core.ComputeTraceLeafEnvelope(hdpBytes, core.ComputeEH(f.Ciphertext), transBytes))
 	if !strings.EqualFold(f.Leaf, wantLeaf) {
@@ -606,14 +612,22 @@ func verifyFragmentCommitment(f store.FragmentRecord, rep *CapsuleVerifyReport) 
 		contentBytes = b
 	}
 	if s := strings.TrimSpace(f.CommitHash); s != "" {
-		if cb, cErr := hex.DecodeString(s); cErr == nil && len(cb) == 32 {
-			commitBytes = cb
+		cb, cErr := hex.DecodeString(s)
+		if cErr != nil || len(cb) != 32 {
+			rep.OK = false
+			rep.Reason = fmt.Sprintf("fragment seq=%d invalid 32-byte commitHash", f.Seq)
+			return "", false
 		}
+		commitBytes = cb
 	}
 	if s := strings.TrimSpace(f.TransitionHash); s != "" {
-		if tb, tErr := hex.DecodeString(s); tErr == nil && len(tb) == 32 {
-			transBytes = tb
+		tb, tErr := hex.DecodeString(s)
+		if tErr != nil || len(tb) != 32 {
+			rep.OK = false
+			rep.Reason = fmt.Sprintf("fragment seq=%d invalid 32-byte transitionHash", f.Seq)
+			return "", false
 		}
+		transBytes = tb
 	}
 	wantLeaf := core.ToHex(core.ComputeLeaf(core.Fragment{
 		HDP:            hdpBytes,

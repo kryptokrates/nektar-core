@@ -453,11 +453,14 @@ func (s *Service) ensureAdjudicationCheckpointFragmentLocked(ctx context.Context
 		SignerPub:   authorPub,
 		SignerEpoch: s.SignerEpochForPub(authorPub),
 	}
-	if s.port != nil {
-		if sig, sErr := s.port.SignDigest(ctx, core.ProvenanceDigest(unanchoredAdj.BodyJSON, prov)); sErr == nil {
-			prov.Signature = sig
-		}
+	if s.port == nil {
+		return errors.New("memory: adjudication checkpoint requires signing wallet port")
 	}
+	sig, sErr := s.port.SignDigest(ctx, core.ProvenanceDigest(unanchoredAdj.BodyJSON, prov))
+	if sErr != nil {
+		return fmt.Errorf("memory: sign adjudication checkpoint: %w", sErr)
+	}
+	prov.Signature = sig
 	hdp := core.ComputeHDPV2(unanchoredAdj.BodyJSON, prov)
 	contentSHA := core.SHA256(unanchoredAdj.BodyJSON)
 	leaf := core.ComputeTraceLeafEnvelope(hdp, contentSHA, postQBytes)
@@ -672,7 +675,9 @@ func (s *Service) AnchorShard(ctx context.Context, shard string) (retBatch *stor
 		}
 	}
 	if markSeq > 0 {
-		_ = s.db.MarkAdjudicationTransitionsAnchored(shard, markSeq, batch.N, batch.TxID)
+		if mErr := s.db.MarkAdjudicationTransitionsAnchored(shard, markSeq, batch.N, batch.TxID); mErr != nil {
+			return nil, fmt.Errorf("memory: mark adjudication transitions anchored: %w", mErr)
+		}
 	}
 	s.recordAnchorTag(ctx, shard, batch)
 	s.invalidateProjectionCache()

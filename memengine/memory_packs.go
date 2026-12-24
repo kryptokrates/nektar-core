@@ -77,7 +77,7 @@ func (s *Service) filterAuthorizedPackFragments(shard string, allFrags []store.F
 
 	frags := make([]store.FragmentRecord, 0, len(allFrags))
 	for _, r := range allFrags {
-		if r.Forgotten || (f.excludeSuperseded && superseded[r.Seq] > 0) {
+		if r.Forgotten || (f.excludeSuperseded && superseded[r.Seq] != 0) {
 			continue
 		}
 		if f.disallowBorg && r.BorgGroup != "" {

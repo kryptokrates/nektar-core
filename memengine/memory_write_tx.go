@@ -239,18 +239,11 @@ func (s *Service) persistRememberTx(ctx context.Context, rtx *store.RepoTx, p re
 				return rememberTxOutcome{}, cErr
 			}
 		}
-		if err := persistRememberLocalEdgesTx(rtx, stored, p); err != nil {
-			return rememberTxOutcome{}, err
-		}
 	}
 	return rememberTxOutcome{
 		stored: stored, dedup: dedup, commitHash: cObj.CommitHash,
 		treeHash: cObj.TreeHash, transitionHash: trRow.Hash, stateQHex: trRow.NextQ, finalPath: relPath,
 	}, nil
-}
-
-func persistRememberLocalEdgesTx(_ *store.RepoTx, _ store.FragmentRecord, _ rememberTxParams) error {
-	return nil
 }
 
 func (s *Service) notifyRememberCommitAndSupersessions(

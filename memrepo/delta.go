@@ -200,11 +200,12 @@ func ApplyDelta(oldBytes []byte, patch *DeltaPatch) ([]byte, error) {
 	if gotOld := sha256Hex(oldBytes); !strings.EqualFold(gotOld, patch.OldSHA256) {
 		return nil, errors.New("memrepo: delta OldSHA256 mismatch")
 	}
-	if patch.PatchHash != "" {
-		wantHash, err := HashDelta(*patch)
-		if err != nil || !strings.EqualFold(wantHash, patch.PatchHash) {
-			return nil, errors.New("memrepo: delta PatchHash integrity check failed")
-		}
+	if strings.TrimSpace(patch.PatchHash) == "" {
+		return nil, errors.New("memrepo: delta PatchHash is required")
+	}
+	wantHash, err := HashDelta(*patch)
+	if err != nil || !strings.EqualFold(wantHash, patch.PatchHash) {
+		return nil, errors.New("memrepo: delta PatchHash integrity check failed")
 	}
 	out := make([]byte, 0, patch.NewSize)
 	pos := uint64(0)

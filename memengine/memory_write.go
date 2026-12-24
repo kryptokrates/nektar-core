@@ -212,9 +212,9 @@ func (s *Service) expandRememberFromReceipt(ctx context.Context, tok string, in 
 	return nil
 }
 
-func expandRememberClaimSpecs(in *RememberInput) {
+func expandRememberClaimSpecs(in *RememberInput) error {
 	if len(in.Claims) == 0 {
-		return
+		return nil
 	}
 	var claimTexts []string
 	for idx, cs := range in.Claims {
@@ -228,14 +228,16 @@ func expandRememberClaimSpecs(in *RememberInput) {
 			if prem.SourceClaim == nil {
 				prem.SourceClaim = new(idx)
 			}
-			if len(in.Refines) < 32 {
-				in.Refines = append(in.Refines, prem)
+			if len(in.Refines) >= 32 {
+				return errors.New("memory: too many refinement premises (maximum 32 per fragment)")
 			}
+			in.Refines = append(in.Refines, prem)
 		}
 	}
 	if strings.TrimSpace(in.Text) == "" && len(claimTexts) > 0 {
 		in.Text = strings.Join(claimTexts, "\n")
 	}
+	return nil
 }
 
 func (s *Service) expandRememberAORGInputs(ctx context.Context, in *RememberInput) error {
@@ -247,7 +249,9 @@ func (s *Service) expandRememberAORGInputs(ctx context.Context, in *RememberInpu
 			return err
 		}
 	}
-	expandRememberClaimSpecs(in)
+	if err := expandRememberClaimSpecs(in); err != nil {
+		return err
+	}
 
 	// When Supersedes targets a single sub-claim (TargetClaim != nil), emit a claim-scoped RefinementSupersedes
 	// edge and clear legacy whole-fragment Supersedes so sibling claims remain active in CurrentView.
@@ -407,14 +411,18 @@ func (s *Service) buildLatticeSealContext(shard, contextTag string, nowUnix int6
 	}
 }
 
-func (s *Service) computePrivateContentDigest(ctx context.Context, shard string, epoch uint64, level int, plaintext []byte) string {
-	if s != nil && s.lattice != nil {
-		if macHex, err := s.lattice.ComputeTierContentHMAC(ctx, shard, epoch, level, plaintext); err == nil && len(macHex) == 64 {
-			return macHex
-		}
+func (s *Service) computePrivateContentDigest(ctx context.Context, shard string, epoch uint64, level int, plaintext []byte) (string, error) {
+	if s == nil || s.lattice == nil {
+		return "", errors.New("memory: lattice manager required for private tier content HMAC")
 	}
-	sum := sha256.Sum256(plaintext)
-	return hex.EncodeToString(sum[:])
+	macHex, err := s.lattice.ComputeTierContentHMAC(ctx, shard, epoch, level, plaintext)
+	if err != nil {
+		return "", fmt.Errorf("memory: compute private tier content HMAC: %w", err)
+	}
+	if len(macHex) != 64 {
+		return "", errors.New("memory: invalid private tier content HMAC length")
+	}
+	return macHex, nil
 }
 
 func (s *Service) sealRememberFragment(ctx context.Context, in RememberInput, hdp, data []byte, useCLKA bool, rec *store.FragmentRecord) error {
@@ -610,7 +618,10 @@ func (s *Service) buildFullFileTreeBlob(ctx context.Context, in RememberInput, n
 				}
 			}
 		}
-		privDigest := s.computePrivateContentDigest(ctx, in.Shard, env.Epoch, in.Level, in.TreeFileBytes)
+		privDigest, err := s.computePrivateContentDigest(ctx, in.Shard, env.Epoch, in.Level, in.TreeFileBytes)
+		if err != nil {
+			return nil, err
+		}
 		return memrepo.BuildEncryptedBlobWithMeta(
 			normPath, mt, int64(len(in.TreeFileBytes)), privDigest,
 			chirpURL, "", 0, env.Epoch, metaBytes, in.Level, rec.Class,

@@ -11,8 +11,9 @@ import (
 
 // Domain-separation tags — every hash in Nektar is domain-tagged so digests
 // never collide across layers or protocols.
-// Convention: all Nektar protocol commitments and signatures use DSHA256;
-// single SHA256 is reserved strictly for BRC-167 CHIRP chunk addressing and raw contentSha256 digests.
+// Convention: Merkle nodes, receipts, signatures, transitions, and anchors use DSHA256;
+// single SHA256 is used for BRC-167 CHIRP chunk addressing, raw contentSha256 digests, and
+// existing v1/v2 leaf/HDP commitments (ComputeHDPV2, ComputeLeaf).
 var (
 	TagLeaf                  = []byte("nektar:leaf:v1")
 	TagLeafNoteV2            = []byte("nektar:leaf:note:v2\x01")

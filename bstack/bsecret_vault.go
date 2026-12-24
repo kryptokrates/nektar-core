@@ -797,7 +797,8 @@ func ResolveBsecretURI(
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, serveBase+"/v1/"+vaultName+"/data/"+secretName, nil)
+	targetURL := serveBase + "/v1/" + url.PathEscape(vaultName) + "/data/" + url.PathEscape(secretName)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, targetURL, nil) // #nosec G704 -- loopback-validated serveBase with PathEscape segments
 	if err != nil {
 		return nil, err
 	}

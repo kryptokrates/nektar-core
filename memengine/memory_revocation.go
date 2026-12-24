@@ -207,7 +207,7 @@ func (s *Service) isIncomingKeyWithinHorizon(cleanKey string, signedAtUnix int64
 	}
 	frags, err := s.db.ListFragments(IdentityShard)
 	if err != nil {
-		return true
+		return false
 	}
 	for _, f := range frags {
 		if f.Forgotten || len(f.Data) == 0 {

@@ -564,11 +564,13 @@ func resolveDomainKeyFromClearance(shard string, epoch uint64, target string, cl
 		adj[normDomain(e.Parent)] = append(adj[normDomain(e.Parent)], e)
 	}
 	// BFS downward from principal's granted frontier domains using public AEAD edge tokens.
-	visited := make(map[string][32]byte, len(clr.DomainKeys))
+	visited := make(map[string]*[32]byte, len(clr.DomainKeys))
 	queue := make([]string, 0, len(clr.DomainKeys))
 	defer func() {
 		for k, v := range visited {
-			core.Zero32Array(&v)
+			if v != nil {
+				core.Zero32Array(v)
+			}
 			delete(visited, k)
 		}
 	}()
@@ -579,14 +581,15 @@ func resolveDomainKeyFromClearance(shard string, epoch uint64, target string, cl
 		}
 		var dk [32]byte
 		copy(dk[:], b)
+		core.ZeroBytes(b)
 		nd := normDomain(dom)
-		visited[nd] = dk
+		visited[nd] = &dk
 		queue = append(queue, nd)
 	}
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
-		curKey := visited[cur]
+		curKey := *visited[cur]
 		for _, tok := range adj[cur] {
 			child := normDomain(tok.Child)
 			if _, seen := visited[child]; seen {
@@ -599,7 +602,8 @@ func resolveDomainKeyFromClearance(shard string, epoch uint64, target string, cl
 			if child == target {
 				return childKey, nil
 			}
-			visited[child] = childKey
+			ck := childKey
+			visited[child] = &ck
 			queue = append(queue, child)
 		}
 	}

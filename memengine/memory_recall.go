@@ -128,11 +128,12 @@ func (s *Service) openLatticeEnvelope(ctx context.Context, env *lattice.SealedEn
 }
 
 func verifyContentSHA256(data []byte, wantHex string) bool {
-	if wantHex == "" {
-		return true
+	clean := strings.TrimSpace(wantHex)
+	if len(clean) != 64 {
+		return false
 	}
 	sum := sha256.Sum256(data)
-	return strings.EqualFold(hex.EncodeToString(sum[:]), wantHex)
+	return strings.EqualFold(hex.EncodeToString(sum[:]), clean)
 }
 
 // openFragmentPlaintext decrypts a Borg- or CLKA-encrypted fragment (or returns public plaintext)
@@ -213,7 +214,14 @@ func (s *Service) OpenLocalFragmentPreview(ctx context.Context, r store.Fragment
 		}
 	}
 	if r.LatticeEpoch == 0 {
-		return string(r.Data), len(r.Data) > 0
+		if len(r.Data) == 0 || len(r.Provenance) == 0 {
+			return "", false
+		}
+		hdpBytes, hErr := hex.DecodeString(strings.TrimSpace(r.HDP))
+		if hErr != nil || len(hdpBytes) != 32 || !core.VerifyHDP(r.Data, r.Provenance, hdpBytes) {
+			return "", false
+		}
+		return string(r.Data), true
 	}
 	plain, ok := s.openFragmentPlaintext(ctx, r, openPlaintextOpts{
 		disallowBorg: true,
@@ -300,7 +308,8 @@ func (s *Service) verifyEncryptedBlobDigest(ctx context.Context, b memrepo.BlobO
 	if b.LatticeEpoch > 0 && len(b.KeyedMeta) > 0 {
 		var env lattice.SealedEnvelope
 		if json.Unmarshal(b.KeyedMeta, &env) == nil && env.Shard != "" {
-			return strings.EqualFold(s.computePrivateContentDigest(ctx, env.Shard, b.LatticeEpoch, env.Level, opened), b.ContentSHA256)
+			macHex, err := s.computePrivateContentDigest(ctx, env.Shard, b.LatticeEpoch, env.Level, opened)
+			return err == nil && strings.EqualFold(macHex, b.ContentSHA256)
 		}
 	}
 	return false
@@ -413,22 +422,14 @@ func (s *Service) buildRecalledFragment(ctx context.Context, r store.FragmentRec
 	return item
 }
 
-func (s *Service) loadRecallIndex(shard, query string) (ftsRank map[int64]int, anchorSettled map[int64]bool) {
-	if strings.TrimSpace(query) != "" {
-		if hits, err := s.db.SearchFTS(shard, query, 200); err == nil && len(hits) > 0 {
-			ftsRank = make(map[int64]int, len(hits))
-			for idx, h := range hits {
-				ftsRank[h.Seq] = idx
-			}
-		}
-	}
+func (s *Service) loadRecallIndex(shard string) (anchorSettled map[int64]bool) {
 	anchorSettled = make(map[int64]bool)
 	if shardAnchors, aErr := s.db.ListAnchorSummaries(shard); aErr == nil {
 		for _, a := range shardAnchors {
 			anchorSettled[a.N] = a.Settled
 		}
 	}
-	return ftsRank, anchorSettled
+	return anchorSettled
 }
 
 func (s *Service) normalizeRecallDefaults(in *RecallInput) (policy.Principal, string, string) {
@@ -574,7 +575,7 @@ func (s *Service) recallUnscoped(ctx context.Context, in RecallInput) ([]Recalle
 		// Ignore supersedes edges authored on unmerged side branches so they never hide active main fragments.
 		filteredSup := make(map[int64]int64, len(superseded))
 		for targetSeq, supSeq := range superseded {
-			if ancestrySeqs[supSeq] {
+			if supSeq < 0 || ancestrySeqs[supSeq] {
 				filteredSup[targetSeq] = supSeq
 			}
 		}
@@ -586,7 +587,7 @@ func (s *Service) recallUnscoped(ctx context.Context, in RecallInput) ([]Recalle
 	s.mu.RUnlock()
 
 	qLower := strings.ToLower(strings.TrimSpace(in.Query))
-	ftsRank, anchorSettled := s.loadRecallIndex(in.Shard, in.Query)
+	anchorSettled := s.loadRecallIndex(in.Shard)
 	buildState := &recallBuildState{
 		anchorSettled:        anchorSettled,
 		verifySPV:            in.VerifySPV,
@@ -611,7 +612,6 @@ func (s *Service) recallUnscoped(ctx context.Context, in RecallInput) ([]Recalle
 			qLower:     qLower,
 			records:    records,
 			superseded: superseded,
-			ftsRank:    ftsRank,
 			buildState: buildState,
 			openOpts:   openOpts,
 		}), nil
@@ -622,7 +622,7 @@ func (s *Service) recallUnscoped(ctx context.Context, in RecallInput) ([]Recalle
 		if i&31 == 0 && ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		if r.Forgotten || (!in.IncludeSuperseded && (superseded[r.Seq] > 0 || r.Class == "retraction")) {
+		if r.Forgotten || (!in.IncludeSuperseded && (superseded[r.Seq] != 0 || r.Class == "retraction")) {
 			continue
 		}
 		if !s.authorizeRecallRecord(polText, principal, action, r) {

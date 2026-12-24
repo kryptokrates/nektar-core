@@ -391,68 +391,63 @@ func DecodeTransitionCBOR(raw []byte) (TransitionRecord, error) {
 	return tr, nil
 }
 
-func verifySingleTransitionStep(i int, tr TransitionRecord, curQ []byte, curPhase AutomatonPhase, phaseTracked bool) ([]byte, AutomatonPhase, bool, error) {
-	if len(tr.PrevStateQ) != 32 || !EqualBytes(tr.PrevStateQ, curQ) {
-		return nil, "", false, fmt.Errorf("transition[%d] seq=%d: prevStateQ link broken", i, tr.Seq)
+type transitionChainCursor struct {
+	curQ         []byte
+	prevSeq      int64
+	prevShard    string
+	curPhase     AutomatonPhase
+	phaseTracked bool
+}
+
+func verifySingleTransitionStep(i int, tr TransitionRecord, cur *transitionChainCursor) error {
+	if i > 0 && tr.Seq != cur.prevSeq+1 {
+		return fmt.Errorf("transition[%d] seq=%d: expected contiguous seq %d", i, tr.Seq, cur.prevSeq+1)
 	}
-	var (
-		wantNextQ []byte
-		err       error
-	)
+	if i > 0 && cur.prevShard != "" && tr.Shard != cur.prevShard {
+		return fmt.Errorf("transition[%d] seq=%d: shard mismatch (got %q want %q)", i, tr.Seq, tr.Shard, cur.prevShard)
+	}
+	if len(tr.PrevStateQ) != 32 || !EqualBytes(tr.PrevStateQ, cur.curQ) {
+		return fmt.Errorf("transition[%d] seq=%d: prevStateQ link broken", i, tr.Seq)
+	}
+	wantNextQ, err := NextStepStateQ(tr.PrevStateQ, tr.InputDigest, tr.CommitHash, tr.TreeHash, tr.PolicyHash, tr.OntologyHash, tr.Timestamp)
 	if tr.Version >= 2 {
 		wantNextQ, err = NextStepStateQDeterministic(tr.PrevStateQ, tr.InputDigest, tr.CommitHash, tr.TreeHash, tr.PolicyHash, tr.OntologyHash)
-	} else {
-		wantNextQ, err = NextStepStateQ(tr.PrevStateQ, tr.InputDigest, tr.CommitHash, tr.TreeHash, tr.PolicyHash, tr.OntologyHash, tr.Timestamp)
 	}
-	if err != nil {
-		return nil, "", false, fmt.Errorf("transition[%d] seq=%d: compute nextQ: %w", i, tr.Seq, err)
-	}
-	if len(tr.NextStateQ) != 32 || !EqualBytes(tr.NextStateQ, wantNextQ) {
-		return nil, "", false, fmt.Errorf("transition[%d] seq=%d: nextStateQ mismatch", i, tr.Seq)
+	if err != nil || len(tr.NextStateQ) != 32 || !EqualBytes(tr.NextStateQ, wantNextQ) {
+		return fmt.Errorf("transition[%d] seq=%d: nextStateQ mismatch: %w", i, tr.Seq, err)
 	}
 	if tr.Version >= 2 {
-		fromP := AutomatonPhase(tr.FromPhase)
-		sym := AutomatonSymbol(tr.Symbol)
-		toP := AutomatonPhase(tr.ToPhase)
-		if phaseTracked && fromP != curPhase {
-			return nil, "", false, fmt.Errorf("transition[%d] seq=%d: phase continuity broken (got %q want %q)", i, tr.Seq, fromP, curPhase)
+		fromP, sym, toP := AutomatonPhase(tr.FromPhase), AutomatonSymbol(tr.Symbol), AutomatonPhase(tr.ToPhase)
+		if cur.phaseTracked && fromP != cur.curPhase {
+			return fmt.Errorf("transition[%d] seq=%d: phase continuity broken (got %q want %q)", i, tr.Seq, fromP, cur.curPhase)
 		}
-		wantPhase, okP := EvalAutomatonPhase(fromP, sym)
-		if !okP || wantPhase != toP {
-			return nil, "", false, fmt.Errorf("transition[%d] seq=%d: invalid finite automaton delta(%q, %q) -> %q", i, tr.Seq, fromP, sym, toP)
+		if wantPhase, okP := EvalAutomatonPhase(fromP, sym); !okP || wantPhase != toP {
+			return fmt.Errorf("transition[%d] seq=%d: invalid finite automaton delta(%q, %q) -> %q", i, tr.Seq, fromP, sym, toP)
 		}
-		curPhase = toP
-		phaseTracked = true
+		cur.curPhase, cur.phaseTracked = toP, true
 	} else {
-		// Legacy v1 transitions did not commit an AutomatonPhase; re-anchor phase tracking on the first v2 step.
-		phaseTracked = false
+		cur.phaseTracked = false
 	}
-	wantHash, err := ComputeTransitionHash(tr)
-	if err != nil {
-		return nil, "", false, fmt.Errorf("transition[%d] seq=%d: compute hash: %w", i, tr.Seq, err)
+	if wantHash, hErr := ComputeTransitionHash(tr); hErr != nil || len(tr.Hash) != 32 || !EqualBytes(tr.Hash, wantHash) {
+		return fmt.Errorf("transition[%d] seq=%d: hash mismatch: %w", i, tr.Seq, hErr)
 	}
-	if len(tr.Hash) != 32 || !EqualBytes(tr.Hash, wantHash) {
-		return nil, "", false, fmt.Errorf("transition[%d] seq=%d: hash mismatch", i, tr.Seq)
-	}
-	return wantNextQ, curPhase, phaseTracked, nil
+	cur.curQ, cur.prevSeq, cur.prevShard = wantNextQ, tr.Seq, tr.Shard
+	return nil
 }
 
 // VerifyTransitionChain replays an ordered slice of TransitionRecords starting from baseQ
 // (Zero32Bytes() when baseQ is empty), verifying each record's CBOR commitment hash, PrevStateQ
-// continuity, finite control delta(FromPhase, Symbol) = ToPhase (v2+), and deterministic NextStepStateQ transition (Paper §2-§3).
+// continuity, contiguous Seq/Shard progression, finite control delta(FromPhase, Symbol) = ToPhase (v2+),
+// and deterministic NextStepStateQ transition (Paper §2-§3).
 func VerifyTransitionChain(baseQ []byte, records []TransitionRecord) ([]byte, error) {
-	curQ := pad32(baseQ)
-	isGenesis := EqualBytes(curQ, Zero32Bytes())
-	curPhase := AutomatonPhaseGenesis
-	phaseTracked := isGenesis
+	initQ := pad32(baseQ)
+	cur := transitionChainCursor{curQ: initQ, curPhase: AutomatonPhaseGenesis, phaseTracked: EqualBytes(initQ, Zero32Bytes())}
 	for i, tr := range records {
-		var err error
-		curQ, curPhase, phaseTracked, err = verifySingleTransitionStep(i, tr, curQ, curPhase, phaseTracked)
-		if err != nil {
+		if err := verifySingleTransitionStep(i, tr, &cur); err != nil {
 			return nil, err
 		}
 	}
-	return curQ, nil
+	return cur.curQ, nil
 }
 
 // Fragment is the canonical unit of Nektar verifiable memory: (d, p, H(d|p), E(d)),
@@ -653,35 +648,47 @@ func decodeCodePinsCBOR(raw []byte) ([]CodePinRef, error) {
 }
 
 // SerializeProvenance produces the exact canonical binary encoding of p.
-// When Refines, CodePins, SignerPub, and SignerEpoch are empty, output is byte-identical to v0.1;
-// when extended fields are present, explicit length-prefixed slots preserve exact backward compatibility.
+// Prefer SerializeProvenanceChecked on write paths so encoding failures fail closed.
 func SerializeProvenance(p Provenance) []byte {
-	parts := [][]byte{
-		Field([]byte(p.Source)),
-		U64LE(uint64(p.Time)),
-		Field(p.Signature),
-		Field([]byte(p.ModelID)),
-	}
+	b, _ := SerializeProvenanceChecked(p)
+	return b
+}
+
+// SerializeProvenanceChecked produces the exact canonical binary encoding of p, failing closed on any
+// CanonicalJSON or CBOR encoding error. When Refines, CodePins, SignerPub, and SignerEpoch are empty,
+// output is byte-identical to v0.1.
+func SerializeProvenanceChecked(p Provenance) ([]byte, error) {
+	parts := [][]byte{Field([]byte(p.Source)), U64LE(uint64(p.Time)), Field(p.Signature), Field([]byte(p.ModelID))} // #nosec G115 -- canonical wire serialization of signed unix timestamp
 	hasBounds := hasProvenanceNotBefore(p)
-	hasExt := p.Modality != nil || len(p.Refines) > 0 || len(p.CodePins) > 0 || p.SignerPub != "" || p.SignerEpoch > 0 || hasBounds
-	if hasExt {
+	hasTail := len(p.CodePins) > 0 || p.SignerPub != "" || p.SignerEpoch > 0 || hasBounds
+	hasRef := len(p.Refines) > 0 || hasTail
+	if p.Modality != nil || hasRef {
 		var mb []byte
 		if p.Modality != nil {
-			mb, _ = CanonicalJSON(p.Modality)
+			var err error
+			if mb, err = CanonicalJSON(p.Modality); err != nil {
+				return nil, fmt.Errorf("provenance: encode modality: %w", err)
+			}
 		}
 		parts = append(parts, Field(mb))
 	}
-	if len(p.Refines) > 0 || len(p.CodePins) > 0 || p.SignerPub != "" || p.SignerEpoch > 0 || hasBounds {
+	if hasRef {
 		var rb []byte
 		if len(p.Refines) > 0 {
-			rb, _ = encodeRefinesCBOR(p.Refines)
+			var err error
+			if rb, err = encodeRefinesCBOR(p.Refines); err != nil {
+				return nil, fmt.Errorf("provenance: encode refines: %w", err)
+			}
 		}
 		parts = append(parts, Field(rb))
 	}
-	if len(p.CodePins) > 0 || p.SignerPub != "" || p.SignerEpoch > 0 || hasBounds {
+	if hasTail {
 		var cb []byte
 		if len(p.CodePins) > 0 {
-			cb, _ = encodeCodePinsCBOR(p.CodePins)
+			var err error
+			if cb, err = encodeCodePinsCBOR(p.CodePins); err != nil {
+				return nil, fmt.Errorf("provenance: encode codePins: %w", err)
+			}
 		}
 		parts = append(parts, Field(cb))
 	}
@@ -696,7 +703,7 @@ func SerializeProvenance(p Provenance) []byte {
 	if hasBounds {
 		parts = append(parts, Field(encodeProvenanceNotBefore(p)))
 	}
-	return Concat(parts...)
+	return Concat(parts...), nil
 }
 
 // ParseProvenance decodes SerializeProvenance bytes.

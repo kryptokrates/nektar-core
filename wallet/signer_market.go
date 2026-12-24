@@ -230,17 +230,26 @@ func LoadOrCreateSealedSubWallet(
 	}
 	var priv *ec.PrivateKey
 	if encB64 := strings.TrimSpace(existingSealedB64); encB64 != "" {
-		if ct, dErr := base64.StdEncoding.DecodeString(encB64); dErr == nil {
-			dec, uErr := mainWal.Decrypt(ctx, sdkwallet.DecryptArgs{
-				ProtocolID:   protocol,
-				KeyID:        keyID,
-				Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeSelf},
-				Ciphertext:   ct,
-			}, originator)
-			if uErr == nil && dec != nil && len(dec.Plaintext) == 32 {
-				priv, _ = ec.PrivateKeyFromBytes(dec.Plaintext)
-				core.ZeroBytes(dec.Plaintext)
-			}
+		ct, dErr := base64.StdEncoding.DecodeString(encB64)
+		if dErr != nil {
+			return "", nil, "", fmt.Errorf("wallet: decode sealed sub-wallet %q: %w", keyID, dErr)
+		}
+		dec, uErr := mainWal.Decrypt(ctx, sdkwallet.DecryptArgs{
+			ProtocolID:   protocol,
+			KeyID:        keyID,
+			Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeSelf},
+			Ciphertext:   ct,
+		}, originator)
+		if uErr != nil {
+			return "", nil, "", fmt.Errorf("wallet: decrypt sealed sub-wallet %q: %w", keyID, uErr)
+		}
+		if dec == nil || len(dec.Plaintext) != 32 {
+			return "", nil, "", fmt.Errorf("wallet: corrupt sealed sub-wallet %q plaintext length", keyID)
+		}
+		priv, _ = ec.PrivateKeyFromBytes(dec.Plaintext)
+		core.ZeroBytes(dec.Plaintext)
+		if priv == nil {
+			return "", nil, "", fmt.Errorf("wallet: invalid sealed sub-wallet %q scalar", keyID)
 		}
 	}
 	if priv == nil {

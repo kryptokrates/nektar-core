@@ -171,6 +171,7 @@ func randomHexBytes(n int) (string, error) {
 
 func randomEpochKeyB64() (string, error) {
 	var key [32]byte
+	defer core.Zero32Array(&key)
 	if _, err := rand.Read(key[:]); err != nil {
 		return "", err
 	}
@@ -687,6 +688,7 @@ func (g *SyncGroupConfig) OpenSyncEnvelope(wire []byte, writerPub string) (SyncD
 	if err != nil {
 		return SyncDeltaEnvelope{}, err
 	}
+	defer core.ZeroBytes(key)
 	blk, err := aes.NewCipher(key)
 	if err != nil {
 		return SyncDeltaEnvelope{}, err

@@ -187,7 +187,11 @@ func (s *Service) sealTraceRecordBytes(ctx context.Context, rec *store.FragmentR
 	rec.Ciphertext = ctBytes
 	rec.KeyedMeta = metaBytes
 	rec.LatticeEpoch = env.Epoch
-	rec.ContentSHA256 = s.computePrivateContentDigest(ctx, rec.Shard, env.Epoch, rec.Level, canonCBOR)
+	privDigest, pdErr := s.computePrivateContentDigest(ctx, rec.Shard, env.Epoch, rec.Level, canonCBOR)
+	if pdErr != nil {
+		return pdErr
+	}
+	rec.ContentSHA256 = privDigest
 	return nil
 }
 

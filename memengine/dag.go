@@ -2,6 +2,7 @@ package memengine
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -91,27 +92,24 @@ func (s *Service) ResolveAndValidateRefinements(defaultShard string, edges []cor
 		if strings.TrimSpace(e.TargetLeaf) != "" && !strings.EqualFold(strings.TrimSpace(e.TargetLeaf), target.Leaf) {
 			return nil, fmt.Errorf("memory: refinement edge %d targetLeaf mismatch for %s#%d", i, target.Shard, target.Seq)
 		}
-		e.TargetShard = target.Shard
-		e.TargetSeq = target.Seq
-		e.TargetHDP = target.HDP
-		e.TargetLeaf = target.Leaf
+		if target.BorgGroup == "" && target.LatticeEpoch == 0 && len(target.Data) > 0 {
+			if tHDP, hErr := hex.DecodeString(strings.TrimSpace(target.HDP)); hErr != nil || len(tHDP) != 32 || len(target.Provenance) == 0 || !core.VerifyHDP(target.Data, target.Provenance, tHDP) {
+				return nil, fmt.Errorf("memory: refinement edge %d target %s#%d failed HDP integrity verification", i, target.Shard, target.Seq)
+			}
+		}
+		e.TargetShard, e.TargetSeq, e.TargetHDP, e.TargetLeaf = target.Shard, target.Seq, target.HDP, target.Leaf
 		if e.TargetClaim != nil {
 			if err := s.resolveAndVerifyEdgeTargetClaim(target, &e, i); err != nil {
 				return nil, err
 			}
 		}
-		if e.Kind == core.RefinementDerivedFrom && strings.TrimSpace(e.Reason) == "" {
-			sketch := core.ToHex(core.DSHA256(core.Concat([]byte("nektar:proof-sketch:v1:"), []byte(e.TargetHDP), []byte(e.TargetLeaf))))
-			e.Reason = "proof_sketch:" + sketch[:16]
-		}
 		if err := e.Validate(); err != nil {
 			return nil, fmt.Errorf("memory: refinement edge %d invalid: %w", i, err)
 		}
-		srcClaimKey := -1
+		srcClaimKey, tgtClaimKey := -1, -1
 		if e.SourceClaim != nil {
 			srcClaimKey = *e.SourceClaim
 		}
-		tgtClaimKey := -1
 		if e.TargetClaim != nil {
 			tgtClaimKey = *e.TargetClaim
 		}
@@ -205,28 +203,30 @@ func (s *Service) checkAncestorAcyclic(startShard string, startSeq int64) error 
 	return dfs(startShard, startSeq)
 }
 
-func (s *Service) loadFragmentRefines(sh string, sq int64) []core.RefinementEdge {
+func (s *Service) loadFragmentRefines(sh string, sq int64) ([]core.RefinementEdge, error) {
 	rec, err := s.db.GetFragment(sh, sq)
-	if err != nil || len(rec.Provenance) == 0 {
-		return nil
+	if err != nil {
+		return nil, fmt.Errorf("memory: load refinement target %s#%d: %w", sh, sq, err)
+	}
+	if len(rec.Provenance) == 0 {
+		return nil, nil
 	}
 	prov, pErr := core.ParseProvenance(rec.Provenance)
 	if pErr != nil {
-		return nil
+		return nil, fmt.Errorf("memory: parse provenance for %s#%d: %w", sh, sq, pErr)
 	}
-	return prov.Refines
+	return prov.Refines, nil
 }
-
 func (s *Service) visitRefinementParents(sh string, sq int64, dfs func(string, int64) error) error {
-	for _, e := range s.loadFragmentRefines(sh, sq) {
+	refines, err := s.loadFragmentRefines(sh, sq)
+	if err != nil {
+		return err
+	}
+	for _, e := range refines {
 		if e.TargetSeq <= 0 {
 			continue
 		}
-		tShard := e.TargetShard
-		if tShard == "" {
-			tShard = sh
-		}
-		if err := dfs(tShard, e.TargetSeq); err != nil {
+		if err := dfs(firstNonEmptyStr(e.TargetShard, sh), e.TargetSeq); err != nil {
 			return err
 		}
 	}
@@ -281,6 +281,8 @@ func (s *Service) CollectSupersededSeqs(shard string) map[int64]int64 {
 // CollectSupersededSeqsAtHeight returns targetSeq -> superseding seq restricted to revisions
 // anchored at block height <= maxBlockHeight (or all active revisions when maxBlockHeight <= 0),
 // indexed directly via SQLite aorg_edges without scanning or CBOR-parsing the entire shard.
+const crossShardEdgeSentinel int64 = -1
+
 func (s *Service) CollectSupersededSeqsAtHeight(shard string, maxBlockHeight int64) map[int64]int64 {
 	out := make(map[int64]int64)
 	if s == nil || s.db == nil {
@@ -299,9 +301,10 @@ func (s *Service) CollectSupersededSeqsAtHeight(shard string, maxBlockHeight int
 		if core.RefinementKind(e.Kind) == core.RefinementSupersedes && e.ToClaimIdx < 0 {
 			supSeq := e.FromSeq
 			if e.FromShard != shard || supSeq <= 0 {
-				supSeq = 1
+				out[e.ToSeq] = crossShardEdgeSentinel
+				continue
 			}
-			if supSeq > out[e.ToSeq] {
+			if out[e.ToSeq] != crossShardEdgeSentinel && supSeq > out[e.ToSeq] {
 				out[e.ToSeq] = supSeq
 			}
 			continue
@@ -324,13 +327,13 @@ func (s *Service) CollectSupersededSeqsAtHeight(shard string, maxBlockHeight int
 func parseSameShardSupersederSeq(shard, supersededBy string) int64 {
 	pfx := shard + "#"
 	if !strings.HasPrefix(supersededBy, pfx) {
-		return 1
+		return crossShardEdgeSentinel
 	}
 	var parsed int64
 	if _, err := fmt.Sscanf(strings.TrimPrefix(supersededBy, pfx), "%d", &parsed); err == nil && parsed > 0 {
 		return parsed
 	}
-	return 1
+	return crossShardEdgeSentinel
 }
 
 func (s *Service) collectAORGViewSoundForCandidates(
@@ -351,7 +354,7 @@ func (s *Service) collectAORGViewSoundForCandidates(
 		visiting:       make(map[string]bool),
 	}
 	for sq := range candidates {
-		if out[sq] > 0 {
+		if out[sq] != 0 {
 			continue
 		}
 		val := vc.eval(shard, sq)
@@ -402,14 +405,15 @@ func (s *Service) CollectContradictedSeqsAtHeight(shard string, maxBlockHeight i
 			fromSup = s.CollectSupersededSeqsAtHeight(e.FromShard, maxBlockHeight)
 			supByShard[e.FromShard] = fromSup
 		}
-		if fromSup[e.FromSeq] > 0 {
+		if fromSup[e.FromSeq] != 0 {
 			continue
 		}
 		cSeq := e.FromSeq
 		if e.FromShard != shard || cSeq <= 0 {
-			cSeq = 1
+			out[e.ToSeq] = crossShardEdgeSentinel
+			continue
 		}
-		if cSeq > out[e.ToSeq] {
+		if out[e.ToSeq] != crossShardEdgeSentinel && cSeq > out[e.ToSeq] {
 			out[e.ToSeq] = cSeq
 		}
 	}
@@ -436,7 +440,7 @@ func (s *Service) HasUnresolvedContradictionAtHeight(shard string, seq int64, ma
 // a signed Provenance.Refines supersedes edge or the legacy Supersedes column.
 func (s *Service) IsSupersededCryptographically(shard string, seq int64) (int64, bool) {
 	sup := s.CollectSupersededSeqs(shard)
-	if newer, ok := sup[seq]; ok && newer > 0 {
+	if newer, ok := sup[seq]; ok && newer != 0 {
 		return newer, true
 	}
 	return 0, false

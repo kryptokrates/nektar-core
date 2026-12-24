@@ -388,10 +388,10 @@ func (r *GroupRegistry) ExportEpochBsecret(
 	copy(gid16[:], gh[:16])
 	epochID := sha256.Sum256(fmt.Appendf(nil, "borg:epoch:%s:%d", groupID, epoch))
 
-	wrapEpochKey := recipientEpochKey
-	if wrapEpochKey == ([32]byte{}) {
-		wrapEpochKey = sym
+	if recipientEpochKey == ([32]byte{}) {
+		return nil, errors.New("bstack: recipientEpochKey must be non-zero (refusing to self-wrap epoch key)")
 	}
+	wrapEpochKey := recipientEpochKey
 	rec, _, err := SealBsecretRecord(ctx, ownerWallet, SealBsecretInput{
 		Crypt:       NormalizeBsecretCrypt("nektar"),
 		OrgPub:      orgPub,

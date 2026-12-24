@@ -2,12 +2,14 @@ package memengine
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"sort"
 	"strings"
 
-	"github.com/kryptokrates/nektar-core/memrepo"
+	"github.com/kryptokrates/nektar-core/core"
 	policy "github.com/kryptokrates/nektar-core/guard"
+	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/store"
 )
 
@@ -144,6 +146,15 @@ func (s *Service) recallAtCommit(ctx context.Context, in RecallInput) ([]Recalle
 		leaf := c.FragmentLeaf
 		var histClaims []RecalledClaim
 		if hasFrag {
+			if matched.LatticeEpoch == 0 && matched.BorgGroup == "" && len(plaintext) > 0 {
+				hdpBytes, hErr := hex.DecodeString(strings.TrimSpace(matched.HDP))
+				if hErr != nil || len(hdpBytes) != 32 || len(matched.Provenance) == 0 || !core.VerifyHDP(plaintext, matched.Provenance, hdpBytes) {
+					continue
+				}
+			}
+			if matched.ContentSHA256 != "" && b.ContentSHA256 != "" && !strings.EqualFold(matched.ContentSHA256, b.ContentSHA256) {
+				continue
+			}
 			seq = matched.Seq
 			hdp = matched.HDP
 			leaf = matched.Leaf

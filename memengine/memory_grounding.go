@@ -77,14 +77,18 @@ func verifyStoredFragmentLeaf(r store.FragmentRecord) bool {
 		}
 	}
 	if strings.TrimSpace(r.CommitHash) != "" {
-		if cb, cErr := hex.DecodeString(strings.TrimSpace(r.CommitHash)); cErr == nil && len(cb) == 32 {
-			commitBytes = cb
+		cb, cErr := hex.DecodeString(strings.TrimSpace(r.CommitHash))
+		if cErr != nil || len(cb) != 32 {
+			return false
 		}
+		commitBytes = cb
 	}
 	if strings.TrimSpace(r.TransitionHash) != "" {
-		if tb, tErr := hex.DecodeString(strings.TrimSpace(r.TransitionHash)); tErr == nil && len(tb) == 32 {
-			transBytes = tb
+		tb, tErr := hex.DecodeString(strings.TrimSpace(r.TransitionHash))
+		if tErr != nil || len(tb) != 32 {
+			return false
 		}
+		transBytes = tb
 	}
 	if strings.EqualFold(strings.TrimSpace(r.RecordClass), string(core.RecordClassTrace)) {
 		if len(transBytes) != 32 {

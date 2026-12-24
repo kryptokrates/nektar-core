@@ -309,7 +309,11 @@ func (s *Service) checkJointCitationConsistency(
 		refSet[r] = true
 	}
 	for _, r := range refs {
-		for _, e := range s.loadFragmentRefines(r.Shard, r.Seq) {
+		refines, rErr := s.loadFragmentRefines(r.Shard, r.Seq)
+		if rErr != nil {
+			return fmt.Errorf("memory: load refinement edges for %s#%d: %w", r.Shard, r.Seq, rErr)
+		}
+		for _, e := range refines {
 			if e.Kind != core.RefinementContradicts || e.TargetSeq <= 0 {
 				continue
 			}
@@ -494,7 +498,6 @@ func (s *Service) verifyReceiptCitationsAtHeight(
 	heightCache := make(map[string]map[int64]int64)
 	factPlaintextByRef := make(map[reasoning.FragmentRef]VerifiedFactInfo)
 	settledByRef := make(map[reasoning.FragmentRef]bool)
-	plaintexts := make(map[reasoning.FragmentRef]string)
 	openOpts := verifierOpenOpts(s, principal)
 	isOp := isOperatorPrincipal(principal)
 	var hw *receiptHistoricalWatermark
@@ -534,9 +537,19 @@ func (s *Service) verifyReceiptCitationsAtHeight(
 			val = s.EvaluateFragmentValidityAtHeight(ref.Shard, ref.Seq, maxBlockHeight)
 		}
 		s.recordCitationRefValidity(ref, val, maxBlockHeight, supCache, out)
+		if f.BatchN >= 0 {
+			bk := recallBatchKey{shard: ref.Shard, n: f.BatchN}
+			_, vr, nextMemo, pErr := s.proveWithMemo(ctx, ref.Shard, ref.Seq, ownerPrincipal(), spvMemos[bk])
+			if nextMemo != nil {
+				spvMemos[bk] = nextMemo
+			}
+			tallyCitationSPVOutcome(ref, vr, pErr, settledByRef, out)
+			if pErr != nil || vr == nil || (!vr.OK && vr.Reason != "Unsettled" && vr.Reason != "InsufficientDepth") {
+				continue
+			}
+		}
 		if pt, ok := s.openFragmentPlaintext(ctx, f, openOpts); ok {
 			if filteredTxt, okClaim := s.filterPlaintextForClaimRef(f, pt, ref, val); okClaim {
-				plaintexts[ref] = filteredTxt
 				txt := filteredTxt
 				if bh, tc := s.resolveFragmentConsensusTime(ref.Shard, f.BatchN); bh > 0 {
 					if h := s.currentHooks(); h.AppendConsensusTime != nil {
@@ -546,20 +559,7 @@ func (s *Service) verifyReceiptCitationsAtHeight(
 				factPlaintextByRef[ref] = VerifiedFactInfo{Text: txt, HDP: f.HDP}
 			}
 		}
-		if f.BatchN < 0 {
-			continue
-		}
-		bk := recallBatchKey{shard: ref.Shard, n: f.BatchN}
-		_, vr, nextMemo, pErr := s.proveWithMemo(ctx, ref.Shard, ref.Seq, ownerPrincipal(), spvMemos[bk])
-		if nextMemo != nil {
-			spvMemos[bk] = nextMemo
-		}
-		tallyCitationSPVOutcome(ref, vr, pErr, settledByRef, out)
 	}
-	_ = formatVerifyURL(s.verifyBaseURL, out.ReceiptToken)
-	_ = plaintexts
-	_ = supCache
-	_ = settledByRef
 	return factPlaintextByRef
 }
 
@@ -656,7 +656,13 @@ func (s *Service) verifyReceiptShardTransitions(rcp *reasoning.Receipt, out *Rec
 		}
 		seenShards[ref.Shard] = true
 		rows, err := s.db.ListAllTransitions(ref.Shard)
-		if err != nil || len(rows) == 0 {
+		if err != nil {
+			out.Verdict = "red"
+			out.OK = false
+			out.Reason = fmt.Sprintf("read transitions for shard %s: %v", ref.Shard, err)
+			return false
+		}
+		if len(rows) == 0 {
 			continue
 		}
 		records := make([]core.TransitionRecord, 0, len(rows))

@@ -51,6 +51,10 @@ func verifyChainTraceLeaf(f store.FragmentRecord, hdpBytes []byte) (string, bool
 		if err := core.VerifyTraceRecordPayload(f.Data, f.Class, transBytes); err != nil {
 			return fmt.Sprintf("%v at seq %d", err, f.Seq), false
 		}
+	} else if len(f.Ciphertext) > 0 && f.LatticeEpoch == 0 && f.BorgGroup == "" {
+		if err := core.VerifyTraceRecordPayload(f.Ciphertext, f.Class, transBytes); err != nil {
+			return fmt.Sprintf("%v at seq %d", err, f.Seq), false
+		}
 	}
 	recomputedLeaf := core.ToHex(core.ComputeTraceLeafEnvelope(hdpBytes, core.ComputeEH(f.Ciphertext), transBytes))
 	if recomputedLeaf != f.Leaf {
@@ -84,14 +88,26 @@ func verifyFragmentLeafCommitment(f store.FragmentRecord) (string, bool) {
 		return fmt.Sprintf("missing 32-byte L1 MPE root at seq %d", f.Seq), false
 	}
 	var contentBytes, commitBytes, transBytes []byte
-	if f.ContentSHA256 != "" {
-		contentBytes, _ = hex.DecodeString(f.ContentSHA256)
+	if s := strings.TrimSpace(f.ContentSHA256); s != "" {
+		b, cErr := hex.DecodeString(s)
+		if cErr != nil || len(b) != 32 {
+			return fmt.Sprintf("invalid 32-byte contentSha256 at seq %d", f.Seq), false
+		}
+		contentBytes = b
 	}
-	if f.CommitHash != "" {
-		commitBytes, _ = hex.DecodeString(f.CommitHash)
+	if s := strings.TrimSpace(f.CommitHash); s != "" {
+		cb, cErr := hex.DecodeString(s)
+		if cErr != nil || len(cb) != 32 {
+			return fmt.Sprintf("invalid 32-byte commitHash at seq %d", f.Seq), false
+		}
+		commitBytes = cb
 	}
-	if f.TransitionHash != "" {
-		transBytes, _ = hex.DecodeString(f.TransitionHash)
+	if s := strings.TrimSpace(f.TransitionHash); s != "" {
+		tb, tErr := hex.DecodeString(s)
+		if tErr != nil || len(tb) != 32 {
+			return fmt.Sprintf("invalid 32-byte transitionHash at seq %d", f.Seq), false
+		}
+		transBytes = tb
 	}
 	recomputedLeaf := core.ToHex(core.ComputeLeaf(core.Fragment{
 		Data:           f.Data,
@@ -398,8 +414,30 @@ func (s *Service) VerifyShardChainAuthorized(shard string, principal policy.Prin
 	}
 
 	// Verify Merkle Automaton transitions chain if present.
-	if transitions, tErr := s.db.ListAllTransitions(shard); tErr == nil {
-		if !verifyShardTransitions(transitions, rep) {
+	transitions, tErr := s.db.ListAllTransitions(shard)
+	if tErr != nil {
+		return nil, fmt.Errorf("memory: list transitions for %s: %w", shard, tErr)
+	}
+	if !verifyShardTransitions(transitions, rep) {
+		return rep, nil
+	}
+	if adjRows, aErr := s.db.ListAdjudicationTransitionRows(shard); aErr != nil {
+		return nil, fmt.Errorf("memory: list adjudication transitions for %s: %w", shard, aErr)
+	} else if len(adjRows) > 0 {
+		adjChain := make([]core.AdjudicationTransition, 0, len(adjRows))
+		for _, row := range adjRows {
+			var tr core.AdjudicationTransition
+			if uErr := json.Unmarshal(row.BodyJSON, &tr); uErr != nil {
+				rep.OK = false
+				rep.BrokenSeq = int64(row.Seq) // #nosec G115 -- monotonic SQLite row seq
+				rep.Reason = fmt.Sprintf("corrupt adjudication transition JSON at seq %d: %v", row.Seq, uErr)
+				return rep, nil
+			}
+			adjChain = append(adjChain, tr)
+		}
+		if _, vErr := core.VerifyAdjudicationChain(adjChain, ""); vErr != nil {
+			rep.OK = false
+			rep.Reason = fmt.Sprintf("adjudication transition chain invalid: %v", vErr)
 			return rep, nil
 		}
 	}

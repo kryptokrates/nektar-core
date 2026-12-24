@@ -203,15 +203,19 @@ func FinalizeAdjudicationTransition(
 		}
 		t.SignatureHex = hex.EncodeToString(sig)
 	}
-	if err := VerifyAdjudicationTransition(t, ""); err != nil {
+	if err := verifyAdjudicationTransition(t, "", signDigest != nil); err != nil {
 		return AdjudicationTransition{}, err
 	}
 	return t, nil
 }
 
 // VerifyAdjudicationTransition verifies structural invariants, PostStateRoot determinism,
-// DerivationDigest/Verdict consistency, and ECDSA signature (when SignatureHex or expectedPubHex is set).
+// DerivationDigest/Verdict consistency, and mandatory ECDSA signature (failing closed on empty signatureHex).
 func VerifyAdjudicationTransition(t AdjudicationTransition, expectedPubHex string) error {
+	return verifyAdjudicationTransition(t, expectedPubHex, true)
+}
+
+func verifyAdjudicationTransition(t AdjudicationTransition, expectedPubHex string, requireSig bool) error {
 	if t.Version != 2 {
 		return fmt.Errorf("adjudication: unsupported version %d (require 2)", t.Version)
 	}
@@ -261,25 +265,31 @@ func VerifyAdjudicationTransition(t AdjudicationTransition, expectedPubHex strin
 	if !strings.EqualFold(wantPost, strings.TrimSpace(t.PostStateRoot)) {
 		return fmt.Errorf("adjudication: postStateRoot mismatch (got %s, want %s)", t.PostStateRoot, wantPost)
 	}
+	return verifyAdjudicationTransitionSig(t, expectedPubHex, requireSig)
+}
+
+func verifyAdjudicationTransitionSig(t AdjudicationTransition, expectedPubHex string, requireSig bool) error {
 	if strings.TrimSpace(expectedPubHex) != "" {
 		if !strings.EqualFold(strings.TrimSpace(t.SignerPub), strings.TrimSpace(expectedPubHex)) {
 			return errors.New("adjudication: signerPub mismatch")
 		}
 	}
-	if strings.TrimSpace(t.SignatureHex) != "" {
-		sigBytes, sErr := hex.DecodeString(strings.TrimSpace(t.SignatureHex))
-		if sErr != nil {
-			return fmt.Errorf("adjudication: invalid signatureHex: %w", sErr)
+	if strings.TrimSpace(t.SignatureHex) == "" {
+		if requireSig || strings.TrimSpace(expectedPubHex) != "" {
+			return errors.New("adjudication: expected signed transition but signatureHex is empty")
 		}
-		dig, dErr := ComputeAdjudicationSigningDigest(t)
-		if dErr != nil {
-			return dErr
-		}
-		if err := FastVerifyStrictBytes(t.SignerPub, sigBytes, dig); err != nil {
-			return fmt.Errorf("adjudication: ECDSA signature verification failed: %w", err)
-		}
-	} else if strings.TrimSpace(expectedPubHex) != "" {
-		return errors.New("adjudication: expected signed transition but signatureHex is empty")
+		return nil
+	}
+	sigBytes, sErr := hex.DecodeString(strings.TrimSpace(t.SignatureHex))
+	if sErr != nil {
+		return fmt.Errorf("adjudication: invalid signatureHex: %w", sErr)
+	}
+	dig, dErr := ComputeAdjudicationSigningDigest(t)
+	if dErr != nil {
+		return dErr
+	}
+	if err := FastVerifyStrictBytes(t.SignerPub, sigBytes, dig); err != nil {
+		return fmt.Errorf("adjudication: ECDSA signature verification failed: %w", err)
 	}
 	return nil
 }

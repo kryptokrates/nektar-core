@@ -191,16 +191,18 @@ func indexFragmentAORGEdgesTx(tx *sql.Tx, rec FragmentRecord) error {
 		if tShard == "" {
 			tShard = rec.Shard
 		}
-		if e.Kind == core.RefinementSupersedes && ((tShard == rec.Shard && e.TargetSeq == rec.Supersedes) || e.TargetHDP != "") {
+		if e.Kind == core.RefinementSupersedes && tShard == rec.Shard && e.TargetSeq == rec.Supersedes {
 			hasExplicitSup = true
 		}
 	}
 	if rec.Supersedes > 0 && rec.Supersedes != rec.Seq && !hasExplicitSup {
 		var tHDP, tLeaf string
-		_ = tx.QueryRowContext(context.Background(),
+		if qErr := tx.QueryRowContext(context.Background(),
 			`SELECT hdp, leaf FROM fragments WHERE shard = ? AND seq = ?`,
 			rec.Shard, rec.Supersedes,
-		).Scan(&tHDP, &tLeaf)
+		).Scan(&tHDP, &tLeaf); qErr != nil && !errors.Is(qErr, sql.ErrNoRows) {
+			return fmt.Errorf("store: lookup superseded fragment %s#%d: %w", rec.Shard, rec.Supersedes, qErr)
+		}
 		if tLeaf == "" {
 			tLeaf = fmt.Sprintf("seq:%d", rec.Supersedes)
 		}
@@ -226,7 +228,9 @@ func indexFragmentAORGEdgesTx(tx *sql.Tx, rec FragmentRecord) error {
 		tHDP := strings.ToLower(strings.TrimSpace(e.TargetHDP))
 		tLeaf := strings.ToLower(strings.TrimSpace(e.TargetLeaf))
 		if toSeq <= 0 && tHDP != "" {
-			_ = tx.QueryRowContext(ctx, `SELECT seq, leaf FROM fragments WHERE shard = ? AND lower(hdp) = ?`, toShard, tHDP).Scan(&toSeq, &tLeaf)
+			if qErr := tx.QueryRowContext(ctx, `SELECT seq, leaf FROM fragments WHERE shard = ? AND lower(hdp) = ?`, toShard, tHDP).Scan(&toSeq, &tLeaf); qErr != nil && !errors.Is(qErr, sql.ErrNoRows) {
+				return fmt.Errorf("store: resolve aorg_edge target hdp %s/%s: %w", toShard, tHDP, qErr)
+			}
 		}
 		if tLeaf == "" {
 			tLeaf = fmt.Sprintf("seq:%d", toSeq)

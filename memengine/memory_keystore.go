@@ -137,9 +137,19 @@ func (g *dbGroupStore) LoadBorgGroups() ([]*bstack.BorgGroup, error) {
 			Epochs:       make(map[int64][32]byte),
 			EpochMembers: make(map[int64][]string),
 		}
-		_ = json.Unmarshal(r.MembersJSON, &bg.Members)
-		_ = json.Unmarshal(r.RevokedJSON, &bg.Revoked)
-		_ = json.Unmarshal(r.EpochMembersJSON, &bg.EpochMembers)
+		if err := json.Unmarshal(r.MembersJSON, &bg.Members); err != nil {
+			return nil, fmt.Errorf("borg: decode members for group %q: %w", r.GroupID, err)
+		}
+		if len(r.RevokedJSON) > 0 {
+			if err := json.Unmarshal(r.RevokedJSON, &bg.Revoked); err != nil {
+				return nil, fmt.Errorf("borg: decode revoked map for group %q: %w", r.GroupID, err)
+			}
+		}
+		if len(r.EpochMembersJSON) > 0 {
+			if err := json.Unmarshal(r.EpochMembersJSON, &bg.EpochMembers); err != nil {
+				return nil, fmt.Errorf("borg: decode epoch members for group %q: %w", r.GroupID, err)
+			}
+		}
 
 		var wrapped sealedEpochsBlob
 		if err := json.Unmarshal(r.EpochsJSON, &wrapped); err != nil || wrapped.EncHex == "" {
@@ -158,15 +168,18 @@ func (g *dbGroupStore) LoadBorgGroups() ([]*bstack.BorgGroup, error) {
 		}
 		defer core.ZeroBytes(pt)
 		var hexEpochs map[int64]string
-		if json.Unmarshal(pt, &hexEpochs) == nil {
-			for ep, hx := range hexEpochs {
-				if raw, decErr := hex.DecodeString(hx); decErr == nil && len(raw) == 32 {
-					var k [32]byte
-					copy(k[:], raw)
-					core.ZeroBytes(raw)
-					bg.Epochs[ep] = k
-				}
+		if err := json.Unmarshal(pt, &hexEpochs); err != nil {
+			return nil, fmt.Errorf("borg: decode decrypted epochs for group %q: %w", r.GroupID, err)
+		}
+		for ep, hx := range hexEpochs {
+			raw, decErr := hex.DecodeString(hx)
+			if decErr != nil || len(raw) != 32 {
+				return nil, fmt.Errorf("borg: invalid epoch %d key bytes for group %q", ep, r.GroupID)
 			}
+			var k [32]byte
+			copy(k[:], raw)
+			core.ZeroBytes(raw)
+			bg.Epochs[ep] = k
 		}
 		out = append(out, bg)
 	}
@@ -174,14 +187,26 @@ func (g *dbGroupStore) LoadBorgGroups() ([]*bstack.BorgGroup, error) {
 }
 
 func (g *dbGroupStore) SaveBorgGroup(bg *bstack.BorgGroup) error {
-	memJSON, _ := json.Marshal(bg.Members)
-	revJSON, _ := json.Marshal(bg.Revoked)
-	epMemJSON, _ := json.Marshal(bg.EpochMembers)
+	memJSON, err := json.Marshal(bg.Members)
+	if err != nil {
+		return fmt.Errorf("borg: marshal members for group %q: %w", bg.GroupID, err)
+	}
+	revJSON, err := json.Marshal(bg.Revoked)
+	if err != nil {
+		return fmt.Errorf("borg: marshal revoked map for group %q: %w", bg.GroupID, err)
+	}
+	epMemJSON, err := json.Marshal(bg.EpochMembers)
+	if err != nil {
+		return fmt.Errorf("borg: marshal epoch members for group %q: %w", bg.GroupID, err)
+	}
 	hexEpochs := make(map[int64]string, len(bg.Epochs))
 	for ep, k := range bg.Epochs {
 		hexEpochs[ep] = hex.EncodeToString(k[:])
 	}
-	epJSON, _ := json.Marshal(hexEpochs)
+	epJSON, err := json.Marshal(hexEpochs)
+	if err != nil {
+		return fmt.Errorf("borg: marshal epochs for group %q: %w", bg.GroupID, err)
+	}
 	defer core.ZeroBytes(epJSON)
 	if g.port == nil {
 		return fmt.Errorf("borg: wallet port required to encrypt epoch keys for group %q", bg.GroupID)
@@ -191,7 +216,10 @@ func (g *dbGroupStore) SaveBorgGroup(bg *bstack.BorgGroup) error {
 		// Fail closed: never fall back to persisting plaintext Borg epoch symmetric keys in SQLite.
 		return fmt.Errorf("borg: encrypt epoch keys at rest for group %q: %w", bg.GroupID, err)
 	}
-	persistEpochs, _ := json.Marshal(sealedEpochsBlob{EncHex: hex.EncodeToString(ct)})
+	persistEpochs, err := json.Marshal(sealedEpochsBlob{EncHex: hex.EncodeToString(ct)})
+	if err != nil {
+		return fmt.Errorf("borg: marshal sealed epochs for group %q: %w", bg.GroupID, err)
+	}
 	return g.db.SaveBorgGroup(store.BorgGroupRecord{
 		GroupID:          bg.GroupID,
 		Name:             bg.Name,

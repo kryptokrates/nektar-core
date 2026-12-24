@@ -78,7 +78,10 @@ func (s *Service) buildEncryptedSnapshotEntry(
 	if s.lattice != nil {
 		epoch = s.lattice.CurrentEpoch(repo)
 	}
-	privDigest := s.computePrivateContentDigest(ctx, repo, epoch, prev.Level, raw)
+	privDigest, pdErr := s.computePrivateContentDigest(ctx, repo, epoch, prev.Level, raw)
+	if pdErr != nil {
+		return nil, memrepo.TreeEntry{}, pdErr
+	}
 	if opts != nil && len(opts.ExistingByContent) > 0 {
 		if exact, ok := opts.ExistingByContent[normP+"\x00"+privDigest]; ok && exact.BlobHash != "" {
 			return nil, exact, nil

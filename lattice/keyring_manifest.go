@@ -171,7 +171,11 @@ func (m *Manager) ShardDomains(shard string) []string {
 // BuildManifestGGM constructs the canonical CBOR-hashed Manifest for (shard, epoch) with EdgeTokens
 // sealed under CLKA v4 GGM binary-HKDF domain epoch keys.
 func (m *Manager) BuildManifestGGM(ctx context.Context, shard string, epoch uint64) (*Manifest, error) {
-	return m.BuildManifestGGMWithCP(ctx, shard, epoch, m.resolveActiveCounterparty(ctx, shard))
+	cp, err := m.resolveActiveCounterparty(ctx, shard)
+	if err != nil {
+		return nil, err
+	}
+	return m.BuildManifestGGMWithCP(ctx, shard, epoch, cp)
 }
 
 // BuildManifestGGMWithCP constructs a GGM v4 Manifest under an explicit 2-party ECDH counterparty pubkey.

@@ -358,7 +358,9 @@ func (s *Service) anchorShardViaSponsorRelay(ctx context.Context, in sponsorBatc
 		}
 	}
 	if markSeq > 0 {
-		_ = s.db.MarkAdjudicationTransitionsAnchored(in.shard, markSeq, batch.N, batch.TxID)
+		if mErr := s.db.MarkAdjudicationTransitionsAnchored(in.shard, markSeq, batch.N, batch.TxID); mErr != nil {
+			return nil, fmt.Errorf("memory: mark adjudication transitions anchored: %w", mErr)
+		}
 	}
 	s.recordAnchorTag(ctx, in.shard, batch)
 	s.invalidateProjectionCache()

@@ -106,7 +106,11 @@ func (s *Service) OpenBlobPlaintext(ctx context.Context, b memrepo.BlobObject, o
 
 // LoadFragmentRefines returns the persisted Knowledge DAG refinement edges for (shard, seq).
 func (s *Service) LoadFragmentRefines(shard string, seq int64) []core.RefinementEdge {
-	return s.loadFragmentRefines(shard, seq)
+	refines, err := s.loadFragmentRefines(shard, seq)
+	if err != nil {
+		return nil
+	}
+	return refines
 }
 
 // AuthorizeRecallRecord evaluates read authorization for a recalled fragment.

@@ -12,7 +12,15 @@ func TestForgetFragmentClearsFTSAndV22DropsRetiredTables(t *testing.T) {
 	}
 	defer db.Close()
 
-	// H-08: ForgetFragmentRow MUST delete the plaintext row from fragments_fts so forgotten notes cannot leak via FTS5.
+	// Dead fragments_fts table must be dropped by latest migration (never populated in prod).
+	var ftsTableCount int
+	if err := db.sql.QueryRowContext(context.Background(),
+		`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='fragments_fts'`).Scan(&ftsTableCount); err != nil {
+		t.Fatalf("check fragments_fts absence: %v", err)
+	}
+	if ftsTableCount != 0 {
+		t.Fatalf("expected retired fragments_fts table to be dropped, found %d", ftsTableCount)
+	}
 	rec, _, err := db.AppendFragment(FragmentRecord{
 		Shard:      "private",
 		HDP:        "hdp-fts-1",
@@ -23,29 +31,15 @@ func TestForgetFragmentClearsFTSAndV22DropsRetiredTables(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AppendFragment: %v", err)
 	}
-	if _, err := db.sql.ExecContext(context.Background(),
-		`INSERT INTO fragments_fts (shard, seq, title, tags, text) VALUES (?, ?, ?, ?, ?)`,
-		"private", rec.Seq, "note", "", "uniqueforgottentokenxyz confidential note"); err != nil {
-		t.Fatalf("seed fragments_fts: %v", err)
-	}
-	var countBefore int
-	if err := db.sql.QueryRowContext(context.Background(),
-		`SELECT COUNT(*) FROM fragments_fts WHERE fragments_fts MATCH 'uniqueforgottentokenxyz'`).Scan(&countBefore); err != nil {
-		t.Fatalf("query fragments_fts before forget: %v", err)
-	}
-	if countBefore != 1 {
-		t.Fatalf("expected 1 FTS row before forget, got %d", countBefore)
-	}
 	if err := db.RunRepoTx(func(rtx *RepoTx) error { return rtx.ForgetFragmentRow("private", rec.Seq) }); err != nil {
 		t.Fatalf("ForgetFragmentRow: %v", err)
 	}
-	var countAfter int
-	if err := db.sql.QueryRowContext(context.Background(),
-		`SELECT COUNT(*) FROM fragments_fts WHERE fragments_fts MATCH 'uniqueforgottentokenxyz'`).Scan(&countAfter); err != nil {
-		t.Fatalf("query fragments_fts after forget: %v", err)
+	got, err := db.GetFragment("private", rec.Seq)
+	if err != nil {
+		t.Fatalf("GetFragment after forget: %v", err)
 	}
-	if countAfter != 0 {
-		t.Fatalf("H-08 regression: expected 0 FTS rows after ForgetFragmentRow, got %d", countAfter)
+	if !got.Forgotten || len(got.Data) != 0 {
+		t.Fatalf("expected forgotten fragment data shredded, got forgotten=%v len=%d", got.Forgotten, len(got.Data))
 	}
 
 	// Verify v22 migration dropped all retired off-spec tables.

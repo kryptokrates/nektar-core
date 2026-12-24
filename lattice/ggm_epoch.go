@@ -1,16 +1,14 @@
 package lattice
 
 import (
+	"crypto/hkdf"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"math/bits"
 	"strings"
-
-	"golang.org/x/crypto/hkdf"
 
 	"github.com/kryptokrates/nektar-core/core"
 )
@@ -62,11 +60,13 @@ func DeriveGGMShardDomainMaster(shardRoot [32]byte, shard, domain string) ([32]b
 }
 
 func hkdf32(ikm, salt, info []byte) ([32]byte, error) {
-	var out [32]byte
-	r := hkdf.New(sha256.New, ikm, salt, info)
-	if _, err := io.ReadFull(r, out[:]); err != nil {
+	derived, err := hkdf.Key(sha256.New, ikm, salt, string(info), 32)
+	if err != nil {
 		return [32]byte{}, fmt.Errorf("lattice: ggm hkdf: %w", err)
 	}
+	var out [32]byte
+	copy(out[:], derived)
+	clear(derived)
 	return out, nil
 }
 

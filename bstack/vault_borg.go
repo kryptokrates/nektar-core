@@ -121,12 +121,11 @@ func (r *GroupRegistry) CheckBorgPermission(ctx context.Context, groupID, pubHex
 	if permission == "" {
 		permission = "read"
 	}
-	verdict, err := enf.Allow(ctx, pubBytes, permission)
-	if err != nil {
-		return &verdict, fmt.Errorf("borg enforce %q: %w", groupID, err)
-	}
-	if !verdict.Allow {
-		return &verdict, fmt.Errorf("borg enforce %q denied (%s)", groupID, verdict.Reason)
-	}
-	return &verdict, nil
+	return r.EpochGuard().CheckPermissionGuarded(ctx, groupID, pubHex, permission, func(liveCtx context.Context) (*enforce.Verdict, error) {
+		verdict, err := enf.Allow(liveCtx, pubBytes, permission)
+		if err != nil {
+			return &verdict, fmt.Errorf("borg enforce %q: %w", groupID, err)
+		}
+		return &verdict, nil
+	})
 }

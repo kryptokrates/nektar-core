@@ -274,7 +274,6 @@ type recallQueryCtx struct {
 	qLower     string
 	records    []store.FragmentRecord
 	superseded map[int64]int64
-	ftsRank    map[int64]int
 	buildState *recallBuildState
 	openOpts   openPlaintextOpts
 }
@@ -465,7 +464,7 @@ func (s *Service) recallKeywordQuery(ctx context.Context, in RecallInput, qctx r
 		if i&31 == 0 && ctx.Err() != nil {
 			break
 		}
-		if r.Forgotten || (!in.IncludeSuperseded && (qctx.superseded[r.Seq] > 0 || r.Class == "retraction")) {
+		if r.Forgotten || (!in.IncludeSuperseded && (qctx.superseded[r.Seq] != 0 || r.Class == "retraction")) {
 			continue
 		}
 		if !s.authorizeRecallRecord(qctx.polText, qctx.principal, qctx.action, r) {
