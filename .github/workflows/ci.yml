@@ -61,3 +61,20 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ./...
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...
+
+  ipc-signer-cross-os:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5.4.0
+        with:
+          go-version-file: go.mod
+      - name: live OS IPC (SO_PEERCRED / LOCAL_PEERCRED / Named Pipe) and signer seal tests
+        run: go test -count=1 -v ./ipc ./signer
