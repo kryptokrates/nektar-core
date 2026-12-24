@@ -18,11 +18,11 @@ import (
 )
 
 const (
-	// CapsuleFormatVersion identifies the standard JSON shard bundle format.
-	CapsuleFormatVersion = "nektar-bundle/json"
-	// CapsuleEncryptedFormat identifies the standard AES-256-GCM encrypted JSON bundle wrapper.
-	CapsuleEncryptedFormat = "nektar-bundle-encrypted/json"
-	// MaxCapsuleDecodedBytes bounds in-memory decoded bundle payloads (256 MiB).
+	// CapsuleFormatVersion aliases the single canonical MemoryPacket wire format ("nektar-memory-packet").
+	CapsuleFormatVersion = MemoryPacketFormat
+	// CapsuleEncryptedFormat aliases the encrypted MemoryPacket wrapper ("nektar-memory-packet-encrypted").
+	CapsuleEncryptedFormat = MemoryPacketEncryptedFormat
+	// MaxCapsuleDecodedBytes bounds in-memory decoded packet payloads (256 MiB).
 	MaxCapsuleDecodedBytes = 256 << 20
 	// CapsuleBlobChunkSize is the maximum binary chunk size (1 MiB).
 	CapsuleBlobChunkSize = 1 << 20
@@ -70,9 +70,13 @@ type CapsuleHeader struct {
 	Extra          []cbor.Pair `json:"-"` // preserved non-critical odd CBOR extension keys
 }
 
-// MemoryCapsule is the in-memory view of a portable, self-verifying Open Memory Archive (.zip).
+// MemoryPacket is the single canonical transaction-style transfer object for Memory fragments.
+type MemoryPacket = MemoryCapsule
+
+// MemoryCapsule is the in-memory view of a canonical MemoryPacket ("nektar-memory-packet").
 type MemoryCapsule struct {
 	Format            string                           `json:"format"`
+	PacketID          string                           `json:"packetId,omitempty"`
 	Network           string                           `json:"network,omitempty"`
 	Repo              string                           `json:"repo"`
 	Branch            string                           `json:"branch"`
@@ -86,9 +90,12 @@ type MemoryCapsule struct {
 	BaseStateQ        []byte                           `json:"baseStateQ,omitempty"`
 	BasePhase         string                           `json:"basePhase,omitempty"`
 	BaseMmrRoot       []byte                           `json:"baseMmrRoot,omitempty"`
+	OwnerSync         bool                             `json:"ownerSync,omitempty"`
 	SelfContained     bool                             `json:"selfContained,omitempty"`
 	ExportedAt        int64                            `json:"exportedAt"`
 	HeaderExtra       []cbor.Pair                      `json:"-"` // preserved non-critical odd Header extension keys
+	Origins           []PacketOriginEntry              `json:"origins,omitempty"`
+	Parents           []PacketParentRef                `json:"parents,omitempty"`
 	Commits           []CommitObject                   `json:"commits"`
 	Trees             map[string]TreeObject            `json:"trees"`
 	Blobs             map[string]BlobObject            `json:"blobs"`
@@ -257,6 +264,13 @@ func VerifyCapsuleWithOpts(
 
 	if !verifyCapsuleObjects(cap, opts, rep) {
 		return rep, nil
+	}
+	for _, orig := range cap.Origins {
+		if err := VerifyTransferHopChain(orig, "", false); err != nil {
+			rep.OK = false
+			rep.Reason = err.Error()
+			return rep, nil //nolint:nilerr // verification failure is reported via CapsuleVerifyReport
+		}
 	}
 	if !verifyCapsuleTransitions(cap, rep) {
 		return rep, nil

@@ -124,19 +124,10 @@ func verifyFragmentLeafCommitment(f store.FragmentRecord) (string, bool) {
 		deltaBytes = db
 	}
 	recomputedLeaf := core.ToHex(core.ComputeLeaf(core.Fragment{
-		Data:           f.Data,
-		HDP:            hdpBytes,
-		Ciphertext:     f.Ciphertext,
-		MPERoot:        mpeBytes,
-		ContentSHA256:  contentBytes,
-		CommitHash:     commitBytes,
-		TransitionHash: transBytes,
-		RecordClass:    f.RecordClass,
-		Level:          f.Level,
-		Public:         f.Public,
-		Tainted:        f.Tainted,
-		Distilled:      f.Distilled,
-		DeltaPatchHash: deltaBytes,
+		Data: f.Data, HDP: hdpBytes, Ciphertext: f.Ciphertext, MPERoot: mpeBytes,
+		ContentSHA256: contentBytes, CommitHash: commitBytes, TransitionHash: transBytes,
+		RecordClass: f.RecordClass, Level: f.Level, Public: f.Public, Tainted: f.Tainted,
+		Distilled: f.Distilled, DeltaPatchHash: deltaBytes, OriginHash: originHashOrNil(f.OriginJSON),
 	}))
 	if recomputedLeaf != f.Leaf {
 		return fmt.Sprintf("leaf hash tamper detected at seq %d", f.Seq), false

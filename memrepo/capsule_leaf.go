@@ -106,6 +106,7 @@ func verifyFragmentCommitment(f store.FragmentRecord, rep *CapsuleVerifyReport) 
 		Tainted:        f.Tainted,
 		Distilled:      f.Distilled,
 		DeltaPatchHash: deltaBytes,
+		OriginHash:     OriginHashBytes(f.OriginJSON),
 	}))
 	if !strings.EqualFold(f.Leaf, wantLeaf) {
 		rep.OK = false

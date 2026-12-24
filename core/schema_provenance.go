@@ -29,6 +29,7 @@ type Fragment struct {
 	Tainted        bool       `json:"tainted,omitempty"`        // taint flag (bound in Leaf v3)
 	Distilled      bool       `json:"distilled,omitempty"`      // distilled flag (bound in Leaf v3)
 	DeltaPatchHash []byte     `json:"deltaPatchHash,omitempty"` // 32B delta patch digest (bound in Leaf v3)
+	OriginHash     []byte     `json:"originHash,omitempty"`     // optional 32B SHA-256(canonical origin_json); hashed only when non-empty
 }
 
 // Field prefixes b with its uint32 little-endian length.
@@ -452,7 +453,7 @@ func ComputeLeafWithEH(f Fragment, eh []byte) []byte {
 	if len(hdp) == 0 {
 		hdp = ComputeHDPV2(f.Data, f.Provenance)
 	}
-	return SHA256(Concat(
+	parts := [][]byte{
 		TagLeaf,
 		pad32(hdp),
 		pad32(eh),
@@ -466,7 +467,11 @@ func ComputeLeafWithEH(f Fragment, eh []byte) []byte {
 		boolByte(f.Tainted),
 		boolByte(f.Distilled),
 		pad32(f.DeltaPatchHash),
-	))
+	}
+	if len(f.OriginHash) > 0 {
+		parts = append(parts, pad32(f.OriginHash))
+	}
+	return SHA256(Concat(parts...))
 }
 
 // ComputeLogicalLeaf computes a ciphertext-independent content commitment over HDP, MPERoot,

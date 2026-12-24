@@ -108,18 +108,9 @@ func verifyStoredFragmentLeaf(r store.FragmentRecord) bool {
 		deltaBytes = db
 	}
 	want := core.ToHex(core.ComputeLeaf(core.Fragment{
-		HDP:            hdpBytes,
-		Ciphertext:     r.Ciphertext,
-		MPERoot:        mpeBytes,
-		ContentSHA256:  contentBytes,
-		CommitHash:     commitBytes,
-		TransitionHash: transBytes,
-		RecordClass:    r.RecordClass,
-		Level:          r.Level,
-		Public:         r.Public,
-		Tainted:        r.Tainted,
-		Distilled:      r.Distilled,
-		DeltaPatchHash: deltaBytes,
+		HDP: hdpBytes, Ciphertext: r.Ciphertext, MPERoot: mpeBytes, ContentSHA256: contentBytes,
+		CommitHash: commitBytes, TransitionHash: transBytes, RecordClass: r.RecordClass, Level: r.Level,
+		Public: r.Public, Tainted: r.Tainted, Distilled: r.Distilled, DeltaPatchHash: deltaBytes, OriginHash: originHashOrNil(r.OriginJSON),
 	}))
 	return strings.EqualFold(want, r.Leaf)
 }

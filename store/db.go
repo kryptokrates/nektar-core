@@ -64,6 +64,7 @@ type FragmentRecord struct {
 	PrevTraceHash  string   `json:"prevTraceHash,omitempty"`  // 64-hex predecessor TransitionHash within (Shard, SessionID)
 	DerivedFromIDs []string `json:"derivedFromIds,omitempty"` // upstream "<space>#<seq>" or Trace UUIDv7 IDs
 	DeltaPatchHash string   `json:"deltaPatchHash,omitempty"` // 64-hex delta patch commitment bound into ComputeLeaf
+	OriginJSON     string   `json:"originJson,omitempty"`     // canonical immutable MemoryPacket origin + per-fragment hops/parents (SHA-256 bound in ComputeLeaf when non-empty)
 }
 
 // BatchAnchor tracks one closed & anchored batch for a shard.
@@ -343,6 +344,7 @@ CREATE TABLE IF NOT EXISTS fragments (
 	prev_trace_hash  TEXT NOT NULL DEFAULT '',
 	derived_from_json BLOB,
 	delta_patch_hash  TEXT NOT NULL DEFAULT '',
+	origin_json       TEXT NOT NULL DEFAULT '',
 	created_at       INTEGER NOT NULL,
 	PRIMARY KEY (shard, seq),
 	UNIQUE (shard, hdp)
@@ -496,6 +498,7 @@ func ensureCoreColumnsTx(tx *sql.Tx) error {
 		{"fragments", "anchor_block_height", "INTEGER NOT NULL DEFAULT 0"},
 		{"fragments", "anchor_mtp", "INTEGER NOT NULL DEFAULT 0"},
 		{"fragments", "delta_patch_hash", "TEXT NOT NULL DEFAULT ''"},
+		{"fragments", "origin_json", "TEXT NOT NULL DEFAULT ''"},
 		{"anchors", "beef", "BLOB"},
 		{"anchors", "settled", "INTEGER NOT NULL DEFAULT 0"},
 		{"anchors", "block_height", "INTEGER NOT NULL DEFAULT 0"},

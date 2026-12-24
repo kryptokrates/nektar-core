@@ -576,6 +576,7 @@ type LeafGovernanceMeta struct {
 	Tainted        bool
 	Distilled      bool
 	DeltaPatchHash string
+	OriginHash     string // optional 64-hex SHA-256(canonical origin_json)
 }
 
 // VerifyAnchoredMPEProof verifies a complete L1-bound selective-disclosure proof offline:
@@ -649,6 +650,14 @@ func VerifyAnchoredMPEProof(
 		}
 		deltaHash = b
 	}
+	var originHash []byte
+	if s := strings.TrimSpace(meta.OriginHash); s != "" {
+		b, dErr := hex.DecodeString(s)
+		if dErr != nil || len(b) != 32 {
+			return VerifyResult{OK: false, Reason: "BadBundle", Detail: "originHash must be 32-byte hex"}
+		}
+		originHash = b
+	}
 	expectedLeaf := core.ComputeLeafWithEH(core.Fragment{
 		HDP:            hdp,
 		MPERoot:        mpeRoot,
@@ -661,6 +670,7 @@ func VerifyAnchoredMPEProof(
 		Tainted:        meta.Tainted,
 		Distilled:      meta.Distilled,
 		DeltaPatchHash: deltaHash,
+		OriginHash:     originHash,
 	}, eh)
 	if !strings.EqualFold(bundle.Leaf, hex.EncodeToString(expectedLeaf)) {
 		return VerifyResult{OK: false, Reason: "MPELeafMismatch", Detail: "MPE/commit/transition root is not committed inside anchored leaf"}

@@ -242,46 +242,29 @@ func persistCapsuleFragmentsAndCommitsTx(
 	localSeqByCommit := make(map[string]int64, len(capObj.Fragments))
 	localSeqByOriginSeq := make(map[int64]int64, len(capObj.Fragments))
 	localSeqByOriginHDP := make(map[string]int64, len(capObj.Fragments))
+	originByHDP, originHDPBySeq := memrepo.IndexPacketOriginsAndHDPs(capObj)
 	var out persistedCapsuleFragStats
 	for _, f := range capObj.Fragments {
 		if f.Forgotten && isForeignImport {
 			continue
 		}
-		origSeq := f.Seq
-		origHDP := strings.ToLower(strings.TrimSpace(f.HDP))
-		f.Shard = targetRepo
-		f.Tainted = !ownerSync
-		if f.Supersedes > 0 {
-			if mapped, ok := localSeqByOriginSeq[f.Supersedes]; ok {
-				f.Supersedes = mapped
-			} else if isForeignImport || !strings.EqualFold(targetRepo, capObj.Repo) {
-				f.Supersedes = 0
-			}
+		origSeq, origHDP := f.Seq, strings.ToLower(strings.TrimSpace(f.HDP))
+		if err := memrepo.ApplyImportedFragmentOrigin(&f, memrepo.ImportOriginCtx{
+			CapObj: capObj, TargetRepo: targetRepo, IsForeignImport: isForeignImport,
+			OriginByHDP: originByHDP, LocalSeqByOriginSeq: localSeqByOriginSeq, OriginHDPBySeq: originHDPBySeq,
+		}); err != nil {
+			return out, err
 		}
-		if len(f.DerivedFromIDs) > 0 {
-			f.DerivedFromIDs = memrepo.RebindDerivedFromIDs(f.DerivedFromIDs, capObj.Repo, targetRepo, localSeqByOriginSeq)
-		}
+		f.Shard, f.Tainted = targetRepo, !ownerSync
 		if isForeignImport {
-			// Never trust a foreign capsule's self-declared Distilled flag (prevents autonomous resale laundering).
-			f.Distilled = false
-			f.BatchN = -1
-			f.LeafIndex = -1
-			f.AnchorTxID = ""
-			// Recompute local draft leaf after setting Tainted/Distilled so verifyStoredFragmentLeaf stays strict.
+			f.Distilled, f.BatchN, f.LeafIndex, f.AnchorTxID = false, -1, -1, ""
 			if core.NormalizeRecordClass(f.RecordClass) != core.RecordClassTrace {
 				f.Leaf = core.ToHex(core.ComputeLeaf(core.Fragment{
-					HDP:            decodeHex32(f.HDP),
-					Ciphertext:     f.Ciphertext,
-					MPERoot:        decodeHex32(f.MPERoot),
-					ContentSHA256:  decodeHex32(f.ContentSHA256),
-					CommitHash:     decodeHex32(f.CommitHash),
-					TransitionHash: decodeHex32(f.TransitionHash),
-					RecordClass:    f.RecordClass,
-					Level:          f.Level,
-					Public:         f.Public,
-					Tainted:        f.Tainted,
-					Distilled:      f.Distilled,
-					DeltaPatchHash: decodeHex32(f.DeltaPatchHash),
+					HDP: decodeHex32(f.HDP), Ciphertext: f.Ciphertext, MPERoot: decodeHex32(f.MPERoot),
+					ContentSHA256: decodeHex32(f.ContentSHA256), CommitHash: decodeHex32(f.CommitHash),
+					TransitionHash: decodeHex32(f.TransitionHash), RecordClass: f.RecordClass,
+					Level: f.Level, Public: f.Public, Tainted: f.Tainted, Distilled: f.Distilled,
+					DeltaPatchHash: decodeHex32(f.DeltaPatchHash), OriginHash: memrepo.OriginHashBytes(f.OriginJSON),
 				}))
 			}
 		}
@@ -522,6 +505,12 @@ func (s *Service) importDecodedCapsule(ctx context.Context, req importCapsuleReq
 	defer unlock()
 
 	isForeignImport, anchorTargetShard, importBranch := s.resolveCapsuleImportShards(targetRepo, dstBranch, req.mergeIntoMain, cap)
+
+	if isForeignImport && !req.ownerSync && !cap.OwnerSync {
+		if sErr := s.validateForeignPacketSafety(ctx, cap, false); sErr != nil {
+			return nil, sErr
+		}
+	}
 
 	var lastHead memrepo.CommitObject
 	if len(cap.Commits) > 0 {
