@@ -131,8 +131,8 @@ func (d *DB) BusyErrorCount() uint64 {
 	return d.busyErrors.Load()
 }
 
-// PolicyEpoch returns a monotonically increasing epoch bumped whenever operator_policies,
-// market_kill_switch, or daily market spend mutates in SQLite (enabling 0-SQLite-read Policy.Refresh fast paths).
+// PolicyEpoch returns a monotonically increasing epoch bumped whenever operator_policies
+// mutates in SQLite (enabling 0-SQLite-read Policy.Refresh fast paths).
 func (d *DB) PolicyEpoch() uint64 {
 	if d == nil {
 		return 0
@@ -546,9 +546,6 @@ func (d *DB) SetJSON(key string, v any) error {
 		return err
 	}
 	_, err = d.sql.ExecContext(context.Background(), `INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)`, key, b)
-	if err == nil && (key == "market_kill_switch" || strings.HasPrefix(key, "market_daily_spend:") || strings.HasPrefix(key, "hub_fee_daily_spend:")) {
-		d.policyEpoch.Add(1)
-	}
 	return err
 }
 
@@ -595,9 +592,6 @@ func (d *DB) DeleteKV(key string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	_, err := d.sql.ExecContext(context.Background(), `DELETE FROM kv WHERE key = ?`, key)
-	if err == nil && (key == "market_kill_switch" || strings.HasPrefix(key, "market_daily_spend:") || strings.HasPrefix(key, "hub_fee_daily_spend:")) {
-		d.policyEpoch.Add(1)
-	}
 	return err
 }
 
@@ -614,35 +608,6 @@ func (d *DB) HasKV(key string) (bool, error) {
 		return false, err
 	}
 	return true, nil
-}
-
-// ListKVPrefixRaw returns raw JSON/blob values whose key starts with prefix (ordered by key, up to limit if > 0).
-func (d *DB) ListKVPrefixRaw(prefix string, limit int) ([][]byte, error) {
-	rdb, release := d.rdb()
-	defer release()
-	hi := prefix + "\xff"
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	if limit > 0 {
-		rows, err = rdb.QueryContext(context.Background(), `SELECT value FROM kv WHERE key >= ? AND key < ? ORDER BY key ASC LIMIT ?`, prefix, hi, limit)
-	} else {
-		rows, err = rdb.QueryContext(context.Background(), `SELECT value FROM kv WHERE key >= ? AND key < ? ORDER BY key ASC`, prefix, hi)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out [][]byte
-	for rows.Next() {
-		var raw []byte
-		if sErr := rows.Scan(&raw); sErr != nil {
-			return nil, sErr
-		}
-		out = append(out, append([]byte(nil), raw...))
-	}
-	return out, rows.Err()
 }
 
 type scanner interface{ Scan(dest ...any) error }

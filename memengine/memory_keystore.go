@@ -53,9 +53,8 @@ func (l *dbLatticeStore) SaveLatticeState(st lattice.ShardState) error {
 }
 
 // LoadOrCreateProtectedKey loads or creates a 32-byte key in SQLite wrapped at rest via BRC-43
-// wallet EncryptAtRest/DecryptAtRest (transparently migrating any legacy plaintext key, failing closed
-// on read or encryption errors so existing keys are never overwritten and fresh keys are never
-// persisted in plaintext SQLite/WAL). Serialized under s.keyMu to eliminate concurrent TOCTOU races.
+// wallet EncryptAtRest/DecryptAtRest (failing closed on read or encryption errors so existing
+// keys are never overwritten and fresh keys are never persisted in plaintext SQLite/WAL). Serialized under s.keyMu to eliminate concurrent TOCTOU races.
 func (s *Service) LoadOrCreateProtectedKey(name string, gen func() ([]byte, error)) ([]byte, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("memory: db unavailable")

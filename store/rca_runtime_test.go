@@ -1,10 +1,8 @@
 package store
 
 import (
-	"bytes"
 	"encoding/json"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -78,22 +76,6 @@ func TestRCA_StoreReceiptChainAndAtomicAnchorBinding(t *testing.T) {
 	}
 	if r2.AnchorTxID != "tx_rcp_0" {
 		t.Fatalf("expected receipts.anchor_txid stamped atomically to tx_rcp_0, got %q", r2.AnchorTxID)
-	}
-}
-
-func TestRCA_CorruptKVCountersFailClosed(t *testing.T) {
-	db, err := Open(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-
-	today := time.Now().UTC().Format("2006-01-02")
-	if _, err := db.sql.Exec(`INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)`, "market_daily_spend:"+today, []byte("{corrupt")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.AddDailySpend("market_daily_spend", 10); err == nil || !strings.Contains(err.Error(), "corrupt") {
-		t.Fatalf("expected AddDailySpend to fail closed on corrupt KV JSON, got err=%v", err)
 	}
 }
 
@@ -199,51 +181,5 @@ func TestRCA_MigrateMarketDoesNotAdvanceVersionOnError(t *testing.T) {
 	}
 	if ver != 0 {
 		t.Fatalf("expected user_version to stay 0 after failed migration, got %d", ver)
-	}
-}
-
-func TestLoadOrCreateStableKeySerializedAndFailClosedOnCorrupt(t *testing.T) {
-	db, err := Open(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-
-	// Concurrent callers must observe one identical generated key (no TOCTOU race).
-	const workers = 8
-	results := make([][]byte, workers)
-	var wg sync.WaitGroup
-	wg.Add(workers)
-	for i := range workers {
-		idx := i
-		go func() {
-			defer wg.Done()
-			k, kErr := db.LoadOrCreateStableKey("stable_test_key", func() ([]byte, error) {
-				b := make([]byte, 32)
-				b[0] = byte(idx + 1)
-				return b, nil
-			})
-			if kErr != nil {
-				t.Errorf("LoadOrCreateStableKey(%d): %v", idx, kErr)
-				return
-			}
-			results[idx] = k
-		}()
-	}
-	wg.Wait()
-	for i := 1; i < workers; i++ {
-		if !bytes.Equal(results[0], results[i]) {
-			t.Fatalf("concurrent LoadOrCreateStableKey diverged: [0]=%x [%d]=%x", results[0], i, results[i])
-		}
-	}
-
-	// Corrupt stored KV entry must fail closed without overwriting the key.
-	if _, err := db.sql.Exec(`INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)`, "corrupt_key", []byte(`"not-64-hex"`)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.LoadOrCreateStableKey("corrupt_key", func() ([]byte, error) {
-		return make([]byte, 32), nil
-	}); err == nil {
-		t.Fatal("expected LoadOrCreateStableKey to fail closed on corrupt existing KV entry")
 	}
 }

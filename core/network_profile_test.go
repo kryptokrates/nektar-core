@@ -35,7 +35,7 @@ func TestNetworkProfileIsolationAndMigration(t *testing.T) {
 	if got := ResolveEffectiveNetwork("", base); got != "testnet" {
 		t.Fatalf("expected reboot-sticky testnet profile, got %q", got)
 	}
-	if err := WriteActiveProfile(base, ActiveProfile{Network: "main", MainnetConfirm: true}); err != nil {
+	if err := WriteActiveProfile(base, ActiveProfile{Network: "main"}); err != nil {
 		t.Fatalf("WriteActiveProfile: %v", err)
 	}
 	if got := ResolveEffectiveNetwork("", base); got != "main" {

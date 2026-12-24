@@ -11,9 +11,6 @@ import (
 	"github.com/kryptokrates/nektar-core/core"
 )
 
-// DefaultSubscriptionDurationSec is the default 7-day Shard Feed subscription window.
-const DefaultSubscriptionDurationSec int64 = 7 * 86400
-
 // HostRecord tracks a configured, discovered, or user-blocked hub host URL.
 type HostRecord struct {
 	URL      string `json:"url"`
@@ -41,57 +38,11 @@ type OperatorPolicyRecord struct {
 	RevokedAt    int64    `json:"revokedAt,omitempty"`
 }
 
-// DealRecord persists a buyer or seller deal across restarts with optimistic CAS revision.
-type DealRecord struct {
-	DealID             string `json:"dealId"`
-	Role               string `json:"role"`   // buyer | seller
-	Status             string `json:"status"` // open | collecting | offered | approval_pending | paid | settled | failed | expired
-	Shard              string `json:"shard,omitempty"`
-	ChosenOfferID      string `json:"chosenOfferId,omitempty"`
-	WantJSON           []byte `json:"wantJson,omitempty"`
-	ChosenOfferJSON    []byte `json:"chosenOfferJson,omitempty"`
-	MatchAuditJSON     []byte `json:"matchAuditJson,omitempty"`
-	DealReceiptJSON    []byte `json:"dealReceiptJson,omitempty"`
-	PaymentTxID        string `json:"paymentTxid,omitempty"`
-	PaymentBEEF        []byte `json:"paymentBeef,omitempty"`
-	PaymentOutputIndex uint32 `json:"paymentOutputIndex,omitempty"`
-	PaymentDerivPrefix string `json:"paymentDerivPrefix,omitempty"`
-	PaymentDerivSuffix string `json:"paymentDerivSuffix,omitempty"`
-	PaymentSenderKey   string `json:"paymentSenderKey,omitempty"`
-	ClaimKeyHex        string `json:"claimKeyHex,omitempty"`
-	ChirpURL           string `json:"chirpUrl,omitempty"`
-	DeliveredText      string `json:"deliveredText,omitempty"`
-	CounterpartyPub    string `json:"counterpartyPub,omitempty"`
-	PriceSats          uint64 `json:"priceSats"`
-	IsHubSeller        bool   `json:"isHubSeller,omitempty"`
-	FirstOfferMs       int64  `json:"firstOfferMs,omitempty"`
-	ConfirmHeight      int64  `json:"confirmHeight,omitempty"`
-	Error              string `json:"error,omitempty"`
-	Revision           int64  `json:"revision"`
-	CreatedAt          int64  `json:"createdAt"`
-	UpdatedAt          int64  `json:"updatedAt"`
-}
-
 // Error sentinels for atomic CAS and replay-protection operations.
 var (
 	ErrPaymentClaimReplay   = errors.New("store: payment txid already claimed")
 	ErrPaymentClaimConflict = errors.New("store: payment input outpoint already claimed by another tx")
-	ErrApprovalNotPending   = errors.New("store: approval is not pending or has expired")
-	ErrDealConflict         = errors.New("store: deal revision conflict")
-	ErrSpendCapExceeded     = errors.New("store: spend cap exceeded")
 )
-
-// ApprovalRecord tracks an out-of-policy spend awaiting explicit operator consent.
-type ApprovalRecord struct {
-	ID           string `json:"id"`
-	DealID       string `json:"dealId"`
-	Reason       string `json:"reason"`
-	MaxExtraSats uint64 `json:"maxExtraSats"`
-	Status       string `json:"status"` // pending | approved | consumed | denied | expired
-	AwakeableID  string `json:"awakeableId,omitempty"`
-	ExpiresAt    int64  `json:"expiresAt"`
-	CreatedAt    int64  `json:"createdAt"`
-}
 
 // BorgGroupRecord persists a Borg group and its epoch keys in SQLite.
 type BorgGroupRecord struct {
@@ -121,26 +72,6 @@ CREATE TABLE IF NOT EXISTS hosts (
 	last_seen INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE TABLE IF NOT EXISTS sell_listings (
-	shard                     TEXT PRIMARY KEY,
-	domains_json              TEXT NOT NULL DEFAULT '[]',
-	price_sats                INTEGER NOT NULL DEFAULT 0,
-	price_per_unit            INTEGER NOT NULL DEFAULT 0,
-	query_price_sats          INTEGER NOT NULL DEFAULT 0,
-	subscription_price_sats   INTEGER NOT NULL DEFAULT 0,
-	subscription_duration_sec INTEGER NOT NULL DEFAULT 0,
-	freshness_class           TEXT NOT NULL DEFAULT '',
-	usage_rights              TEXT NOT NULL DEFAULT 'inference_only',
-	min_advertised_grade      TEXT NOT NULL DEFAULT '',
-	description               TEXT NOT NULL DEFAULT '',
-	preview_sample            TEXT NOT NULL DEFAULT '',
-	ontology_id               TEXT NOT NULL DEFAULT '',
-	allow_raw                 INTEGER NOT NULL DEFAULT 0,
-	dynamic_pricing_json      BLOB,
-	active                    INTEGER NOT NULL DEFAULT 1,
-	created_at                INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS operator_policies (
 	policy_id      TEXT PRIMARY KEY,
 	policy_hash    TEXT NOT NULL,
@@ -158,46 +89,6 @@ CREATE TABLE IF NOT EXISTS operator_policies (
 	revoked_at     INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE TABLE IF NOT EXISTS deals (
-	deal_id              TEXT PRIMARY KEY,
-	role                 TEXT NOT NULL,
-	status               TEXT NOT NULL,
-	shard                TEXT NOT NULL DEFAULT '',
-	want_json            BLOB,
-	chosen_offer_json    BLOB,
-	match_audit_json     BLOB,
-	deal_receipt_json    BLOB,
-	payment_txid         TEXT NOT NULL DEFAULT '',
-	payment_beef         BLOB,
-	payment_output_index INTEGER NOT NULL DEFAULT 0,
-	payment_deriv_prefix TEXT NOT NULL DEFAULT '',
-	payment_deriv_suffix TEXT NOT NULL DEFAULT '',
-	payment_sender_key   TEXT NOT NULL DEFAULT '',
-	claim_key_hex        TEXT NOT NULL DEFAULT '',
-	chirp_url            TEXT NOT NULL DEFAULT '',
-	delivered_text       TEXT NOT NULL DEFAULT '',
-	counterparty_pub     TEXT NOT NULL DEFAULT '',
-	price_sats           INTEGER NOT NULL DEFAULT 0,
-	is_hub_seller        INTEGER NOT NULL DEFAULT 0,
-	first_offer_ms       INTEGER NOT NULL DEFAULT 0,
-	confirm_height       INTEGER NOT NULL DEFAULT 0,
-	error                TEXT NOT NULL DEFAULT '',
-	revision             INTEGER NOT NULL DEFAULT 1,
-	created_at           INTEGER NOT NULL,
-	updated_at           INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS approvals (
-	id             TEXT PRIMARY KEY,
-	deal_id        TEXT NOT NULL,
-	reason         TEXT NOT NULL,
-	max_extra_sats INTEGER NOT NULL DEFAULT 0,
-	status         TEXT NOT NULL DEFAULT 'pending',
-	awakeable_id   TEXT NOT NULL DEFAULT '',
-	expires_at     INTEGER NOT NULL,
-	created_at     INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS borg_groups (
 	group_id           TEXT PRIMARY KEY,
 	name               TEXT NOT NULL,
@@ -207,20 +98,6 @@ CREATE TABLE IF NOT EXISTS borg_groups (
 	epochs_json        BLOB NOT NULL,
 	epoch_members_json BLOB NOT NULL,
 	updated_at         INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS pending_sales (
-	offer_id          TEXT PRIMARY KEY,
-	want_id           TEXT NOT NULL,
-	buyer_pub         TEXT NOT NULL,
-	shard             TEXT NOT NULL,
-	seq               INTEGER NOT NULL,
-	sale_offer_json   BLOB NOT NULL,
-	reveal_key_hex    TEXT NOT NULL,
-	chirp_url         TEXT NOT NULL,
-	proof_bundle_json BLOB,
-	expires_at        INTEGER NOT NULL,
-	settled           INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS payment_claims (
@@ -235,42 +112,6 @@ CREATE TABLE IF NOT EXISTS payment_claim_inputs (
 	claimed_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_payment_claim_inputs_txid ON payment_claim_inputs(txid);
-
-CREATE TABLE IF NOT EXISTS spend_reservations (
-	op_id       TEXT NOT NULL,
-	attempt     INTEGER NOT NULL,
-	amount_sats INTEGER NOT NULL,
-	status      TEXT NOT NULL DEFAULT 'reserved',
-	created_at  INTEGER NOT NULL,
-	PRIMARY KEY (op_id, attempt)
-);
-
-CREATE TABLE IF NOT EXISTS unmatched_wants (
-	want_id  TEXT PRIMARY KEY,
-	domain   TEXT NOT NULL,
-	query    TEXT NOT NULL,
-	max_sats INTEGER NOT NULL DEFAULT 0,
-	seen_at  INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS obligations (
-	id              TEXT PRIMARY KEY,
-	deal_id         TEXT NOT NULL,
-	role            TEXT NOT NULL,
-	kind            TEXT NOT NULL,
-	counterparty    TEXT NOT NULL DEFAULT '',
-	amount_sats     INTEGER NOT NULL DEFAULT 0,
-	txid            TEXT NOT NULL DEFAULT '',
-	deadline_unix   INTEGER NOT NULL DEFAULT 0,
-	deadline_height INTEGER NOT NULL DEFAULT 0,
-	status          TEXT NOT NULL DEFAULT 'open',
-	payload_json    BLOB,
-	attempts        INTEGER NOT NULL DEFAULT 0,
-	last_error      TEXT NOT NULL DEFAULT '',
-	created_at      INTEGER NOT NULL,
-	updated_at      INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_obligations_status ON obligations(status, deadline_unix);
 `
 
 func (d *DB) migrateMarket() error {
@@ -298,9 +139,6 @@ func migrateMarketTx(tx *sql.Tx, userVer int) error {
 	}{
 		{2, func(tx *sql.Tx) error { return migrateMarketV2Tx(tx, userVer) }},
 		{3, migrateMarketV3Tx},
-		{4, func(tx *sql.Tx) error {
-			return ensureColumnTx(tx, "deals", "confirm_height", "INTEGER NOT NULL DEFAULT 0")
-		}},
 		{5, migrateMarketV5Tx},
 		{11, migrateMarketV11Tx},
 	}
@@ -312,6 +150,7 @@ func migrateMarketTx(tx *sql.Tx, userVer int) error {
 		}
 	}
 	_, err := tx.ExecContext(context.Background(), `
+		DROP TABLE IF EXISTS sell_listings;
 		DROP TABLE IF EXISTS deals;
 		DROP TABLE IF EXISTS approvals;
 		DROP TABLE IF EXISTS obligations;
@@ -325,19 +164,6 @@ func migrateMarketTx(tx *sql.Tx, userVer int) error {
 }
 
 func migrateMarketV2Tx(tx *sql.Tx, userVer int) error {
-	cols := []struct{ table, col, def string }{
-		{"deals", "shard", "TEXT NOT NULL DEFAULT ''"},
-		{"deals", "payment_output_index", "INTEGER NOT NULL DEFAULT 0"},
-		{"deals", "payment_deriv_prefix", "TEXT NOT NULL DEFAULT ''"},
-		{"deals", "payment_deriv_suffix", "TEXT NOT NULL DEFAULT ''"},
-		{"deals", "payment_sender_key", "TEXT NOT NULL DEFAULT ''"},
-		{"approvals", "awakeable_id", "TEXT NOT NULL DEFAULT ''"},
-	}
-	for _, c := range cols {
-		if err := ensureColumnTx(tx, c.table, c.col, c.def); err != nil {
-			return err
-		}
-	}
 	if userVer < 1 {
 		return backfillPaymentClaimInputsTx(tx)
 	}
@@ -393,72 +219,23 @@ func backfillPaymentClaimInputsTx(tx *sql.Tx) error {
 }
 
 func migrateMarketV3Tx(tx *sql.Tx) error {
-	if err := ensureColumnTx(tx, "operator_policies", "ai_policy_json", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-	return ensureColumnTx(tx, "deals", "match_audit_json", "BLOB")
+	return ensureColumnTx(tx, "operator_policies", "ai_policy_json", "TEXT NOT NULL DEFAULT ''")
 }
 
 func migrateMarketV5Tx(tx *sql.Tx) error {
 	if err := ensureColumnTx(tx, "operator_policies", "operator_pub", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := ensureColumnTx(tx, "operator_policies", "operator_sig", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-	return ensureColumnTx(tx, "deals", "deal_receipt_json", "BLOB")
-}
-
-func backfillChosenOfferIDTx(tx *sql.Tx) error {
-	rows, qErr := tx.QueryContext(context.Background(), `SELECT deal_id, chosen_offer_json FROM deals WHERE chosen_offer_id = '' AND chosen_offer_json IS NOT NULL AND length(chosen_offer_json) > 2`)
-	if qErr != nil {
-		return nil
-	}
-	defer func() { _ = rows.Close() }()
-	type pair struct{ id, off string }
-	var pairs []pair
-	for rows.Next() {
-		var did string
-		var raw []byte
-		if rows.Scan(&did, &raw) == nil && len(raw) > 0 {
-			if oid := extractOfferIDJSON(raw); oid != "" {
-				pairs = append(pairs, pair{id: did, off: oid})
-			}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	_ = rows.Close()
-	for _, p := range pairs {
-		if _, err := tx.ExecContext(context.Background(), `UPDATE deals SET chosen_offer_id = ? WHERE deal_id = ?`, p.off, p.id); err != nil {
-			return err
-		}
-	}
-	return nil
+	return ensureColumnTx(tx, "operator_policies", "operator_sig", "TEXT NOT NULL DEFAULT ''")
 }
 
 func migrateMarketV11Tx(tx *sql.Tx) error {
-	if err := ensureColumnTx(tx, "deals", "chosen_offer_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-	// Backfill chosen_offer_id from existing chosen_offer_json rows once on upgrade.
-	if err := backfillChosenOfferIDTx(tx); err != nil {
-		return err
-	}
 	const scaleDDL = `
 CREATE TABLE IF NOT EXISTS public_chirp_hashes (
 	hash       TEXT PRIMARY KEY,
 	created_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_deals_status_updated ON deals(status, updated_at DESC);
-CREATE INDEX IF NOT EXISTS idx_deals_role_status_shard ON deals(role, status, shard);
-CREATE INDEX IF NOT EXISTS idx_deals_chosen_offer ON deals(chosen_offer_id);
-CREATE INDEX IF NOT EXISTS idx_deals_confirm_height ON deals(confirm_height);
-CREATE INDEX IF NOT EXISTS idx_pending_sales_settled_exp ON pending_sales(settled, expires_at);
-CREATE INDEX IF NOT EXISTS idx_approvals_status_exp ON approvals(status, expires_at);
 CREATE INDEX IF NOT EXISTS idx_payment_claims_at ON payment_claims(claimed_at);
-CREATE INDEX IF NOT EXISTS idx_obligations_status_updated ON obligations(status, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_fragments_leaf ON fragments(shard, leaf);
 CREATE INDEX IF NOT EXISTS idx_fragments_distilled ON fragments(distilled);
 CREATE INDEX IF NOT EXISTS idx_anchors_settled ON anchors(settled, block_height);
@@ -467,19 +244,6 @@ CREATE INDEX IF NOT EXISTS idx_receipts_created ON receipts(created_at DESC);
 `
 	_, err := tx.ExecContext(context.Background(), scaleDDL)
 	return err
-}
-
-func extractOfferIDJSON(raw []byte) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var minimal struct {
-		OfferID string `json:"offerId"`
-	}
-	if json.Unmarshal(raw, &minimal) == nil {
-		return strings.TrimSpace(minimal.OfferID)
-	}
-	return ""
 }
 
 // AllowPublicChirpHashes inserts hex-encoded 32-byte CHIRP hashes into public_chirp_hashes in O(k).

@@ -50,32 +50,6 @@ func TestClaimPaymentAtomicCrossInterfaceAndInputConflict(t *testing.T) {
 	}
 }
 
-// TestAtomicDailySpend covers F15 atomic UTC-day KV accumulation under concurrency.
-func TestAtomicDailySpend(t *testing.T) {
-	db, err := Open(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-
-	// 10 concurrent AddDailySpend(100) must total exactly 1000!
-	var wg sync.WaitGroup
-	wg.Add(10)
-	for range 10 {
-		go func() {
-			defer wg.Done()
-			if _, err := db.AddDailySpend("test_daily", 100); err != nil {
-				t.Errorf("AddDailySpend: %v", err)
-			}
-		}()
-	}
-	wg.Wait()
-	got, err := db.DailySpend("test_daily")
-	if err != nil || got != 1000 {
-		t.Fatalf("expected exact daily spend 1000, got %d err=%v", got, err)
-	}
-}
-
 // TestForgetFragmentWipesKeyedMeta covers F18.
 func TestForgetFragmentWipesKeyedMeta(t *testing.T) {
 	db, err := Open(":memory:")

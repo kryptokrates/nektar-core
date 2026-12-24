@@ -390,7 +390,7 @@ const fragmentSelectCols = `shard, seq, hdp, leaf, COALESCE(prev_leaf, ''), COAL
 		       COALESCE(path, ''), COALESCE(media_type, ''), COALESCE(chirp_url, ''),
 		       COALESCE(content_sha256, ''), COALESCE(mpe_root, ''), COALESCE(commit_hash, ''), COALESCE(transition_hash, ''), COALESCE(blob_hash, ''),
 		       COALESCE(distilled, 0), COALESCE(ontology_id, ''), triples_json,
-		       COALESCE(record_class, 'note'), COALESCE(session_id, ''), COALESCE(trace_id, ''), COALESCE(prev_trace_hash, ''), derived_from_json`
+		       COALESCE(record_class, 'fragment'), COALESCE(session_id, ''), COALESCE(trace_id, ''), COALESCE(prev_trace_hash, ''), derived_from_json`
 
 // GetFragment fetches a single fragment by (shard, seq).
 func (d *DB) GetFragment(shard string, seq int64) (FragmentRecord, error) {

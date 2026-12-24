@@ -616,15 +616,3 @@ func BuildSuperMerkleBatch(entries []SuperBatchEntry) (*SuperMerkleBatch, error)
 		Proofs:       proofs,
 	}, nil
 }
-
-// Compatibility aliases for callers referencing the historical CT v1 naming.
-type (
-	RFC6962InclusionProof    = RFC9162InclusionProof
-	RFC6962ConsistencyBundle = RFC9162ConsistencyBundle
-	RFC6962Tree              = RFC9162Tree
-)
-
-func HashRFC6962Leaf(entry []byte) []byte                          { return HashRFC9162Leaf(entry) }
-func BuildRFC6962Tree(entries [][]byte) (*RFC9162Tree, error)      { return BuildRFC9162Tree(entries) }
-func VerifyRFC6962Inclusion(p *RFC9162InclusionProof) error        { return VerifyRFC9162Inclusion(p) }
-func VerifyRFC6962Consistency(b *RFC9162ConsistencyBundle) error   { return VerifyRFC9162Consistency(b) }

@@ -290,7 +290,6 @@ func TestArchPackageSizeRatchet(t *testing.T) {
 		"wallet":    13600,
 		"hub":       12500,
 		"chain":     9100,
-		"store":     7800,
 		"discovery": 7500,
 	}
 

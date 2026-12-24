@@ -913,11 +913,6 @@ func (s *Service) ConsistencyProofRFC9162(shard string, fromN, toN int64) (*core
 	return tr.ProveConsistency(uint64(fromN+1), uint64(toN+1))
 }
 
-// ConsistencyProofRFC6962 is retained as a compatibility alias for ConsistencyProofRFC9162.
-func (s *Service) ConsistencyProofRFC6962(shard string, fromN, toN int64) (*core.RFC9162ConsistencyBundle, error) {
-	return s.ConsistencyProofRFC9162(shard, fromN, toN)
-}
-
 // ShardRFC9162Checkpoint signs an RFC 9162 / Merklon-style transparency-log checkpoint over shard's anchored batch roots.
 func (s *Service) ShardRFC9162Checkpoint(ctx context.Context, shard string) (*core.RFC9162Checkpoint, error) {
 	if err := ValidateShardName(shard, true); err != nil {

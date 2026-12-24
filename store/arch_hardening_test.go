@@ -53,6 +53,7 @@ func TestForgetFragmentClearsFTSAndV22DropsRetiredTables(t *testing.T) {
 		"economics_events",
 		"subscriptions",
 		"subscription_events",
+		"sell_listings",
 		"deals",
 		"approvals",
 		"obligations",

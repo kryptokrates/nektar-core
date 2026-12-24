@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,24 +16,6 @@ func isConstraintErr(err error) bool {
 	}
 	low := strings.ToLower(err.Error())
 	return strings.Contains(low, "constraint") || strings.Contains(low, "unique")
-}
-
-// readKVUint64Tx reads a uint64 counter from kv inside tx.
-// Missing rows return (0, nil); any DB error or malformed JSON fails closed.
-func readKVUint64Tx(tx *sql.Tx, key string) (uint64, error) {
-	var raw []byte
-	err := tx.QueryRowContext(context.Background(), `SELECT value FROM kv WHERE key = ?`, key).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, fmt.Errorf("store: read kv %s: %w", key, err)
-	}
-	var v uint64
-	if err := json.Unmarshal(raw, &v); err != nil {
-		return 0, fmt.Errorf("store: corrupt kv counter %s: %w", key, err)
-	}
-	return v, nil
 }
 
 // ClaimPaymentAtomic atomically claims txid and all of its spent input outpoints inside one
@@ -131,103 +112,4 @@ func (d *DB) ListPaymentClaims(limits ...int) ([]PaymentClaimRecord, error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
-}
-
-// DailySpend returns a UTC-day accumulator stored in KV under prefix:YYYY-MM-DD.
-func (d *DB) DailySpend(prefix string) (uint64, error) {
-	key := prefix + ":" + time.Now().UTC().Format("2006-01-02")
-	var v uint64
-	ok, err := d.GetJSON(key, &v)
-	if err != nil || !ok {
-		return 0, err
-	}
-	return v, nil
-}
-
-// AddDailySpend atomically increments a UTC-day accumulator in KV inside a single SQLite transaction.
-func (d *DB) AddDailySpend(prefix string, delta uint64) (uint64, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	tx, err := d.sql.BeginTx(context.Background(), nil)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	key := prefix + ":" + time.Now().UTC().Format("2006-01-02")
-	cur, err := readKVUint64Tx(tx, key)
-	if err != nil {
-		return 0, err
-	}
-	next := cur + delta
-	nb, err := json.Marshal(next)
-	if err != nil {
-		return 0, err
-	}
-	if _, err := tx.ExecContext(context.Background(), `INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)`, key, nb); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	d.policyEpoch.Add(1)
-	return next, nil
-}
-
-// LoadOrCreateStableKey loads or generates a persistent 32-byte hex private key in KV
-// so market offers and directory announcements keep a stable pubkey across restarts.
-// Serialized under d.mu inside one SQLite transaction so concurrent boots never generate
-// conflicting keys, and fails closed on read/corrupt errors without overwriting existing keys.
-func (d *DB) LoadOrCreateStableKey(keyName string, gen func() ([]byte, error)) ([]byte, error) {
-	if keyName == "" || gen == nil {
-		return nil, errors.New("store: keyName and generator are required")
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	tx, err := d.sql.BeginTx(context.Background(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("store: begin stable key %s: %w", keyName, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var rawJSON []byte
-	qErr := tx.QueryRowContext(context.Background(), `SELECT value FROM kv WHERE key = ?`, keyName).Scan(&rawJSON)
-	if qErr == nil {
-		var hexKey string
-		if uErr := json.Unmarshal(rawJSON, &hexKey); uErr != nil {
-			return nil, fmt.Errorf("store: decode stable key %s: %w", keyName, uErr)
-		}
-		if len(hexKey) != 64 {
-			return nil, fmt.Errorf("store: corrupt stable key %s (len=%d)", keyName, len(hexKey))
-		}
-		raw, decErr := hex.DecodeString(hexKey)
-		if decErr != nil || len(raw) != 32 {
-			return nil, fmt.Errorf("store: corrupt stable key hex %s: %w", keyName, decErr)
-		}
-		return raw, nil
-	}
-	if !errors.Is(qErr, sql.ErrNoRows) {
-		return nil, fmt.Errorf("store: read stable key %s: %w", keyName, qErr)
-	}
-
-	raw, err := gen()
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) != 32 {
-		return nil, fmt.Errorf("store: stable key %s must be 32 bytes (got %d)", keyName, len(raw))
-	}
-	encoded, err := json.Marshal(hex.EncodeToString(raw))
-	if err != nil {
-		return nil, err
-	}
-	if _, err := tx.ExecContext(context.Background(), `INSERT INTO kv (key, value) VALUES (?, ?)`, keyName, encoded); err != nil {
-		return nil, fmt.Errorf("store: persist stable key %s: %w", keyName, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("store: commit stable key %s: %w", keyName, err)
-	}
-	cp := make([]byte, 32)
-	copy(cp, raw)
-	return cp, nil
 }

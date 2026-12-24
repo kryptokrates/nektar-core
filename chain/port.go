@@ -66,7 +66,6 @@ type Config struct {
 	RPCUser                  string
 	RPCPass                  string
 	WoCKey                   string
-	MainnetConfirm           string // deprecated no-op kept for struct compatibility
 	SpendGuard               core.SpendGuardOpts
 	// TestTracker optionally overrides the ChainTracker strictly for offline unit tests.
 	TestTracker chaintracker.ChainTracker

@@ -59,9 +59,8 @@ type NetworkSpec struct {
 // ActiveProfile is persisted at ~/.nektar/active-profile.json as the single source of truth
 // across CLI commands, UI switchboards, MCP stdio bridges, and OS reboots.
 type ActiveProfile struct {
-	Network        string `json:"network"`                  // "main" | "testnet" | "regtest"
-	MainnetConfirm bool   `json:"mainnetConfirm,omitempty"` // deprecated no-op kept for JSON compatibility
-	UpdatedAt      int64  `json:"updatedAt"`
+	Network   string `json:"network"` // "main" | "testnet" | "regtest"
+	UpdatedAt int64  `json:"updatedAt"`
 }
 
 // NormalizeNetwork maps user/wire aliases ("main", "mainnet", "test", "testnet", "bsv-testnet",
