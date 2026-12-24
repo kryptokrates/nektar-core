@@ -156,7 +156,7 @@ func TestOpenMemoryArchiveZIPReadableDeterministicAndTamperEvident(t *testing.T)
 		}
 	}
 
-	// 2. Standalone verifycore offline verification (exact same code as `nektar verify` & browser WASM).
+	// 2. Standalone verifycore offline verification (exact same code as `nektar verify`).
 	vRep, err := verifycore.VerifySpaceArchive(ctx, zipA, verifycore.ArchiveVerifyOptions{
 		OfflineStructural: true,
 		RequireSignature:  true,

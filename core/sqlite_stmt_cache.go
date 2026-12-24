@@ -1,5 +1,3 @@
-//go:build !nektar_lite
-
 package core
 
 import (

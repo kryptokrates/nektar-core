@@ -4,7 +4,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
-	"sync/atomic"
 
 	"github.com/lightwebinc/bcommon/cbor"
 
@@ -23,19 +22,6 @@ const (
 	// MaxDerivationDepth caps recursive proof-tree height.
 	MaxDerivationDepth = 128
 )
-
-var mangleFullCalls atomic.Uint64
-
-// MangleFullCalls returns the monotonic count of operations in the nektar_lite build that
-// required the full Mangle Datalog engine/parser (analogous to NLPHeuristicCalls).
-func MangleFullCalls() uint64 {
-	return mangleFullCalls.Load()
-}
-
-// RecordMangleFullRequired records that a proof or receipt required full Mangle evaluation.
-func RecordMangleFullRequired() {
-	mangleFullCalls.Add(1)
-}
 
 // CommittedFact links a ground Mangle atom back to the exact committed ABox fragment (Ref, HDP).
 type CommittedFact struct {

@@ -36,7 +36,7 @@ var (
 
 // VerifyBfingerHandleProof strictly verifies an embedded LightBSV `bfinger` handle proof (`bf\x01`
 // PushDrop state token BEEF + `bfr\x01` carrier AtomicBEEF) 100% offline with zero `go-sdk/wallet`,
-// zero `net/http`, and zero `bdns` dependencies (identical across CLI, server, and `verifycore.wasm`).
+// zero `net/http`, and zero `bdns` dependencies (identical across CLI and server).
 func VerifyBfingerHandleProof(
 	ctx context.Context,
 	fp *core.BfingerHandleProof,

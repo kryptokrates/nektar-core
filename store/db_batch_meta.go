@@ -8,7 +8,7 @@ import (
 )
 
 // BatchAnchorMeta is an alias of core.BatchAnchorMeta, moved to the SQLite-free core leaf so the
-// offline receipt verifier (including its js/wasm browser build) never links the store package.
+// offline receipt verifier (`internal/verifycore`) never links the store package.
 type BatchAnchorMeta = core.BatchAnchorMeta
 
 // RecomputeBatchMetaHash delegates to core.RecomputeBatchMetaHash.

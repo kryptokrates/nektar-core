@@ -55,7 +55,7 @@ Scripts catch structural and citation drift; you must verify **4 semantic deltas
 
 1. **All-Entrypoint Chokepoint Check:** For each Hard Invariant (`I1..In`), list *every* production caller/route (CLI command, loopback HTTP handler, MCP tool, Hub/marketplace publisher, background sync). Can any entrypoint reach durable state or network I/O without passing the invariant gate? Watch specifically for high-frequency semantic defect classes: empty-list guard skips (`len(Derivations) == 0`), empty `Principal{}` elevating to `Owner`, missing `withAuth` on sync/wallet/key endpoints, `NEKTAR_OFFLINE=1` bypasses, non-loopback `server_url` fallbacks, and `os.Environ()` token leakage into child daemons.
 2. **Default / Zero-Value Wiring Check:** When a spec promises automatic behavior (e.g., *"recalled notes check workspace freshness automatically"*, *"scoped exports omit global policies"*), inspect what CLI, MCP, and HTTP handlers pass by default. Does Go's zero-value `Options{}` silently turn the feature off?
-3. **Mutation / Fail-Closed Verification Check:** Pick the highest-blast-radius `if` check for each spec. If an agent commented out that check tomorrow, which exact named test fails — across **both** native Go and `verifycore.wasm` (for L1–L2 formal packages)?
+3. **Mutation / Fail-Closed Verification Check:** Pick the highest-blast-radius `if` check for each spec. If an agent commented out that check tomorrow, which exact named test fails — in `internal/verifycore` / native Go (for L1–L2 formal packages)?
 4. **Silent Trade-Off & Shadow-Behavior Check:** Inspect `uncitedSubsystemFiles` and dirty/recent diffs from Phase 1. Did code introduce magic thresholds, silent fallbacks, or new public flags/endpoints not ratified in `docs/specs/`?
 
 ---

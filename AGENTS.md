@@ -16,5 +16,5 @@
 ## 2. Verification & Multi-Repo Release Order
 
 - **Release `nektar-core` first:** Verify standalone with **`GOWORK=off`** (`CGO_ENABLED=0 go test -race ./...` and `golangci-lint run ./...`), tag `vX.Y.Z`, and push before bumping `nektar` and `nektar-memory` `go.mod` pins.
-- **WASM impact:** `archive`, `artifactsig`, `buildinfo`, `contracts`, `core`, `guard`, `lattice`, and `receipt` compile into `nektar`'s browser `verifycore.wasm` (`-tags nektar_lite`) — never pull `database/sql`, `modernc.org/sqlite`, `os/exec`, or `net/http` into their transitive graph.
+- **Offline-verifier purity:** `archive`, `artifactsig`, `buildinfo`, `contracts`, `core`, `guard`, `lattice`, and `receipt` stay in `nektar`'s SQLite-free `internal/verifycore` graph — never pull `database/sql`, `modernc.org/sqlite`, `os/exec`, or `net/http` into their transitive graph.
 - **GitHub Push Protection (`GH013`):** Construct synthetic test secret prefixes dynamically (`"sk-" + "proj-..."`) — never as literal strings.

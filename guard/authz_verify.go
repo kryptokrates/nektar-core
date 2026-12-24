@@ -27,7 +27,7 @@ const (
 
 // VerifyDecisionReceipt cryptographically verifies an embedded LightBSV `bcommon/authz.Signed`
 // receipt (`azr\x01` CBOR + BRC-43 `[1, "authz decision"]` key `"receipt"` ECDSA signature)
-// across CLI, server, AND `verifycore.wasm` (`-tags nektar_lite`) with zero `go-sdk/wallet` dependency.
+// across CLI, server, and `internal/verifycore` with zero `go-sdk/wallet` dependency.
 func VerifyDecisionReceipt(dr DecisionReceipt) error {
 	if dr.IssuerPub == "" || dr.Signature == "" || dr.AuthzRecordHex == "" {
 		return errors.New("policy: unsigned authz decision receipt")

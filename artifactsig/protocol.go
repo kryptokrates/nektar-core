@@ -1,5 +1,3 @@
-//go:build !nektar_lite
-
 package artifactsig
 
 import sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"

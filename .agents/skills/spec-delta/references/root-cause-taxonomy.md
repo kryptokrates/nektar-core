@@ -40,7 +40,7 @@ When a spec and codebase diverge, patching the immediate line you noticed almost
 - **Why symptom band-aids fail:** More happy-path E2E tests raise coverage % without testing the invariant boundary at all.
 - **Root-cause fix:**
   1. Construct a **minimally invalid, validly signed/authenticated** test vector that reaches the exact invariant line (e.g., properly signed `.zip` containing a non-monotonic tier-25 override or logical contradiction; valid `BRC-105` payment replayed on a 1-byte-different query; `@OWNER` tag forged by non-owner caller).
-  2. Assert fail-closed rejection with the specific error sentinel — and include it in `TestWASMDifferentialParity` whenever the invariant touches `reasoning`, `policy`, `render`, or `verifycore`.
+  2. Assert fail-closed rejection with the specific error sentinel — and cover it in `internal/verifycore` tests whenever the invariant touches `reasoning`, `policy`, `render`, or `verifycore`.
 
 ### `RC6` — Unratified Code Evolution (Spec Rot or Silent Vagueness Branch)
 - **Diagnostic signature:** Code moved ahead of `docs/specs/*.md`: either legitimately (750-LOC file split shifted functions from `store.go` to `store_brc105.go`; `site/verify/` was intentionally retired in `84e9f855`) OR via an unapproved agent *"vagueness branch"* (magic forgiveness heuristic, silent timeout/fallback, extra CLI flag).
@@ -75,7 +75,7 @@ When running `spec-delta` across `nektar` + `../nektar-core` + `../nektar-memory
    - Does `siphonInlineLocksOnRemember` run on *every* write path (MCP `remember`, HTTP `/v1/remember`, `mdsync` file-watcher ingest, `importer`), or can a synced Markdown file with `> [!LOCK]` land in FTS5 unsiphoned?
 2. **Pillar 2 (`02-immune-system-and-zip-proof.md`):**
    - Do all `.zip` export callers (`cli`, HTTP export, `PublishLawBook`, `PublishDefaultPackToHub`) omit node-global `PolicyDAG` rules on non-owner/public exports?
-   - Do `VerifyLawBookZip` (native Go) and `cmd/verifywasm` (`-tags nektar_lite`) run identical monotonicity, consistency, and **non-empty canonical derivation equality** checks (`len(Derivations) == 0` must not skip validation)?
+   - Does `VerifyLawBookZip` run monotonicity, consistency, and **non-empty canonical derivation equality** checks (`len(Derivations) == 0` must not skip validation)?
 3. **Pillar 3 (`03-scoped-handoff-keyrings.md`):**
    - Do `OpenWithKeyRing` and `EvaluateLawBookWithKeyRing` default to **`SchemeV4GGM` (`clka-ggm-brc369-v4`)** (distinct from legacy `SchemeV3`), hold zero master-key / wallet reference, enforce `ExpiresAt` + `AllowOwnerVaultInternal` gating, and zeroize intermediate 32-byte key buffers via `defer core.Zero32Array(...)`?
 4. **Pillar 4 (`04-bsv-brain-pack-exchange.md`):**

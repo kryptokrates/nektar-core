@@ -2,7 +2,7 @@
 // protocol [1, "nektar"], key "artifact", counterparty anyone) without importing the LightBSV
 // overlay stack or go-sdk/wallet (which transitively links stretchr/testify, testing, yaml, and httptest).
 // It is the single implementation used by internal/bstack (VerifyArtifactRaw) and the
-// SQLite-free offline receipt verifier (internal/verifycore, including its js/wasm browser build).
+// SQLite-free offline receipt verifier (internal/verifycore).
 package artifactsig
 
 import (

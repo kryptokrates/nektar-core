@@ -130,7 +130,7 @@ type ArchiveAnchorProof struct {
 	CreatedAt     int64  `json:"createdAt,omitempty"`
 }
 
-// ArchiveProofDoc is the `.nektar/proof.json` subset verified offline by verifycore (CLI & browser WASM).
+// ArchiveProofDoc is the `.nektar/proof.json` subset verified offline by verifycore (CLI & server).
 type ArchiveProofDoc struct {
 	Fragments         []ArchiveFragmentProof                `json:"fragments,omitempty"`
 	FragmentFiles     map[int64]string                      `json:"fragmentFiles,omitempty"` // seq -> ZIP path (or "traces/<s>.jsonl#<line>")
@@ -833,7 +833,7 @@ func verifyArchiveFragmentsAndBatches(
 }
 
 // VerifySpaceArchive verifies a standard Open Memory Archive (`.zip`) completely offline
-// (zero SQLite, zero daemon, zero Zstd — runs identically in `nektar verify` and browser WASM).
+// (zero SQLite, zero daemon, zero Zstd — runs identically in `nektar verify` and `verifycore`).
 func VerifySpaceArchive(ctx context.Context, zipBytes []byte, opts ArchiveVerifyOptions) (*ArchiveVerifyReport, error) {
 	return verifySpaceArchiveDepth(ctx, zipBytes, opts, 0)
 }
