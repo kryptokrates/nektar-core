@@ -2,7 +2,6 @@ package memengine
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -294,7 +293,7 @@ func (s *Service) prepareFragmentCommitWithExtrasTx(ctx context.Context, rtx *st
 		Timestamp:      now,
 		AnchorN:        -1,
 	}, func(digest []byte) ([]byte, error) {
-		return s.port.SignDigest(ctx, digest)
+		return s.signerSignDigest(ctx, digest)
 	})
 	if err != nil {
 		return memrepo.CommitObject{}, "", err
@@ -303,10 +302,10 @@ func (s *Service) prepareFragmentCommitWithExtrasTx(ctx context.Context, rtx *st
 }
 
 func (s *Service) commitAuthorPubHex(ctx context.Context) string {
-	if pub, err := s.port.SigningPubKey(ctx); err == nil && pub != nil {
-		return hex.EncodeToString(pub.Compressed())
+	if pub, err := s.signerSigningPubHex(ctx); err == nil && pub != "" {
+		return pub
 	}
-	return s.port.IdentityPubHex()
+	return s.signerIdentityPubHex()
 }
 
 func decodeStoredTreeObject(raw []byte) (*memrepo.TreeObject, error) {

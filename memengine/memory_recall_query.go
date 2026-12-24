@@ -22,7 +22,7 @@ import (
 // `__access__` vertex on clearance denials (`!allowed`) or when verbose read-auditing is explicitly
 // enabled via `NEKTAR_ACCESS_LOG=1` (preventing unbounded SQLite fragment growth on routine reads).
 func (s *Service) logAccessEvent(ctx context.Context, action, shard string, seq int64, principal policy.Principal, allowed bool) {
-	if s == nil || s.db == nil || s.port == nil || IsSystemShard(shard) {
+	if s == nil || s.db == nil || (s.port == nil && s.remoteSigner == nil) || IsSystemShard(shard) {
 		return
 	}
 	accessEnv := strings.TrimSpace(os.Getenv("NEKTAR_ACCESS_LOG"))
@@ -60,7 +60,7 @@ func (s *Service) logAccessEvent(ctx context.Context, action, shard string, seq 
 		SignerPub:   signerPub,
 		SignerEpoch: signerEpoch,
 	}
-	sigBytes, sErr := s.port.SignDigest(ctx, core.ProvenanceDigest(bodyJSON, prov))
+	sigBytes, sErr := s.signerSignDigest(ctx, core.ProvenanceDigest(bodyJSON, prov))
 	if sErr != nil {
 		return
 	}
@@ -711,8 +711,11 @@ func (s *Service) proveWithMemo(ctx context.Context, shard string, seq int64, pr
 		ChainTail:  tail,
 		AnchorBEEF: target.Beef,
 	}
+	if s.port == nil {
+		return bundle, &contracts.VerifyResult{OK: false, Reason: "no chain tracker in keyless mode"}, memo, nil
+	}
 	minDepth := 1
-	if s.port != nil && s.port.SettleDepth() > 0 {
+	if s.port.SettleDepth() > 0 {
 		minDepth = s.port.SettleDepth()
 	}
 	vr, outMemo := contracts.VerifyFragmentWithMemo(ctx, *bundle, s.port.Tracker(), minDepth, memo)

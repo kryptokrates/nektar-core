@@ -22,8 +22,11 @@ type Backend interface {
 	IdentityPubHex() string
 	SigningPubKeyHex(ctx context.Context) (string, error)
 	SignDigest(ctx context.Context, digest32 []byte) (sigHex string, pubHex string, err error)
-	MintKeyRing(ctx context.Context, req lattice.KeyRingRequest) (*lattice.KeyRing, error)
+	MintKeyRing(ctx context.Context, req lattice.KeyRingRequest, allowLockedVault bool) (*lattice.KeyRing, error)
 	UnlockLockedVaultItem(ctx context.Context, shard string, seq int64) ([]byte, error)
+	SealFragment(ctx context.Context, in lattice.GGMSealInput) (*lattice.SealedEnvelope, error)
+	ComputeTierHMAC(ctx context.Context, shard string, epoch uint64, level int, plaintext []byte) (string, error)
+	BuildManifest(ctx context.Context, shard string, epoch uint64) (*lattice.Manifest, error)
 }
 
 // Config configures the §7 custody Broker HTTP handler.
@@ -75,6 +78,25 @@ type SignDigestRequest struct {
 	DigestHex string `json:"digestHex"`
 }
 
+// SealFragmentRequest requests blind write-only CLKA GGM encryption inside the signer.
+// No contentKey or plaintext is ever returned to the caller (safe for Locked Vault deposits).
+type SealFragmentRequest struct {
+	Shard        string              `json:"shard"`
+	Level        int                 `json:"level"`
+	Domain       string              `json:"domain"`
+	SealContext  lattice.SealContext `json:"sealContext"`
+	ContentIDHex string              `json:"contentIdHex"`
+	PlaintextHex string              `json:"plaintextHex"`
+}
+
+// TierHMACRequest requests a keyed tier content HMAC computed inside the signer.
+type TierHMACRequest struct {
+	Shard        string `json:"shard"`
+	Epoch        uint64 `json:"epoch"`
+	Level        int    `json:"level"`
+	PlaintextHex string `json:"plaintextHex"`
+}
+
 // MintLockedVaultApprovalDigest returns the canonical digest an operator cold key signs to permit tier >= 80 grants.
 func MintLockedVaultApprovalDigest(req lattice.KeyRingRequest, nonce string) []byte {
 	raw, _ := json.Marshal(req)
@@ -119,6 +141,9 @@ func (b *Broker) Handler() http.Handler {
 	mux.HandleFunc("POST /signer/v1/mint-keyring", b.handleMintKeyRing)
 	mux.HandleFunc("POST /signer/v1/unlock-locked-vault", b.handleUnlockItem)
 	mux.HandleFunc("POST /signer/v1/sign-digest", b.handleSignDigest)
+	mux.HandleFunc("POST /signer/v1/seal-fragment", b.handleSealFragment)
+	mux.HandleFunc("POST /signer/v1/tier-hmac", b.handleTierHMAC)
+	mux.HandleFunc("GET /signer/v1/manifest", b.handleManifest)
 	if b.walletHandler != nil {
 		mux.Handle("/", b.walletHandler)
 	}
@@ -156,14 +181,16 @@ func (b *Broker) handleMintKeyRing(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	if requestTargetsLockedVault(in.Request) {
+	allowLV := requestTargetsLockedVault(in.Request)
+	if allowLV {
 		dig := MintLockedVaultApprovalDigest(in.Request, in.Nonce)
 		if err := b.verifyOperatorApproval(dig, in.OperatorSigHex); err != nil {
 			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
 	}
-	kr, err := b.backend.MintKeyRing(r.Context(), in.Request)
+	in.Request.AllowOwnerVaultInternal = allowLV
+	kr, err := b.backend.MintKeyRing(r.Context(), in.Request, allowLV)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -211,4 +238,77 @@ func (b *Broker) handleSignDigest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sigHex": sigHex, "pubHex": pubHex})
+}
+
+func (b *Broker) handleSealFragment(w http.ResponseWriter, r *http.Request) {
+	var in SealFragmentRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	cidBytes, err := hex.DecodeString(strings.TrimSpace(in.ContentIDHex))
+	if err != nil || len(cidBytes) != 32 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "signer: contentIdHex must be 32-byte hex"})
+		return
+	}
+	pt, err := hex.DecodeString(strings.TrimSpace(in.PlaintextHex))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "signer: invalid plaintextHex"})
+		return
+	}
+	var cid [32]byte
+	copy(cid[:], cidBytes)
+	env, err := b.backend.SealFragment(r.Context(), lattice.GGMSealInput{
+		Shard:       in.Shard,
+		Level:       in.Level,
+		Domain:      in.Domain,
+		SealContext: in.SealContext,
+		ContentID:   cid,
+		Plaintext:   pt,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "envelope": env})
+}
+
+func (b *Broker) handleTierHMAC(w http.ResponseWriter, r *http.Request) {
+	var in TierHMACRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	pt, err := hex.DecodeString(strings.TrimSpace(in.PlaintextHex))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "signer: invalid plaintextHex"})
+		return
+	}
+	macHex, err := b.backend.ComputeTierHMAC(r.Context(), in.Shard, in.Epoch, in.Level, pt)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "hmacHex": macHex})
+}
+
+func (b *Broker) handleManifest(w http.ResponseWriter, r *http.Request) {
+	shard := strings.TrimSpace(r.URL.Query().Get("shard"))
+	if shard == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "signer: shard query param is required"})
+		return
+	}
+	var epoch uint64
+	if raw := strings.TrimSpace(r.URL.Query().Get("epoch")); raw != "" {
+		if _, err := fmt.Sscanf(raw, "%d", &epoch); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "signer: invalid epoch"})
+			return
+		}
+	}
+	man, err := b.backend.BuildManifest(r.Context(), shard, epoch)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "manifest": man})
 }

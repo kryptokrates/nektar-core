@@ -90,18 +90,27 @@ type openPlaintextOpts struct {
 }
 
 func (s *Service) openLatticeEnvelope(ctx context.Context, env *lattice.SealedEnvelope, opts openPlaintextOpts) ([]byte, error) {
+	kr := opts.keyRing
+	if kr == nil && s.custodyMode == CustodyKeylessBroker {
+		if env == nil || env.Level >= lockedVaultTierFloor {
+			lvl := 0
+			if env != nil {
+				lvl = env.Level
+			}
+			return nil, fmt.Errorf("%w: keyless mode refuses Locked Vault level %d", lattice.ErrUpwardTraversal, lvl)
+		}
+		kr = s.activeKeyRing
+	}
 	switch {
-	case opts.keyRing != nil:
+	case kr != nil:
 		var manifests map[string]*lattice.Manifest
-		if s.lattice != nil {
-			if man, err := s.lattice.BuildManifestGGM(ctx, env.Shard, env.Epoch); err == nil && man != nil {
-				manifests = map[string]*lattice.Manifest{
-					lattice.ManifestEpochKey(env.Shard, env.Epoch): man,
-					env.Shard: man,
-				}
+		if man, err := s.buildManifestGGM(ctx, env.Shard, env.Epoch); err == nil && man != nil {
+			manifests = map[string]*lattice.Manifest{
+				lattice.ManifestEpochKey(env.Shard, env.Epoch): man,
+				env.Shard: man,
 			}
 		}
-		plain, ok, err := lattice.OpenWithKeyRing(env, opts.keyRing, manifests)
+		plain, ok, err := lattice.OpenWithKeyRing(env, kr, manifests)
 		if err != nil {
 			return nil, err
 		}
@@ -141,7 +150,7 @@ func (s *Service) openFragmentPlaintext(ctx context.Context, r store.FragmentRec
 	var plaintext []byte
 	switch {
 	case r.BorgGroup != "":
-		if opts.disallowBorg || opts.callerPub == "" || len(r.KeyedMeta) == 0 {
+		if s.groups == nil || opts.disallowBorg || opts.callerPub == "" || len(r.KeyedMeta) == 0 {
 			return nil, false
 		}
 		var env bstack.SealedEnvelope
@@ -218,7 +227,7 @@ func (s *Service) OpenLocalFragmentPreview(ctx context.Context, r store.Fragment
 	plain, ok := s.openFragmentPlaintext(ctx, r, openPlaintextOpts{
 		disallowBorg: true,
 		principal:    policy.Principal{Type: "Agent", ID: "owner", Level: 100},
-		callerPub:    s.port.IdentityPubHex(),
+		callerPub:    s.signerIdentityPubHex(),
 	})
 	if !ok {
 		return "", false
@@ -444,7 +453,7 @@ func (s *Service) normalizeRecallDefaults(in *RecallInput) (policy.Principal, st
 	}
 	callerPub := in.CallerPub
 	if callerPub == "" && !in.DisallowBorg {
-		callerPub = s.port.IdentityPubHex()
+		callerPub = s.signerIdentityPubHex()
 	}
 	return principal, action, callerPub
 }

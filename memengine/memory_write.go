@@ -338,9 +338,12 @@ func (s *Service) prepareRememberPayload(in RememberInput, normPath string, isEn
 }
 
 func (s *Service) sealBorgFragment(in RememberInput, contentID [32]byte, sealTarget []byte, rec *store.FragmentRecord) error {
+	if s.groups == nil {
+		return errors.New("memory: BorgGroup encryption unavailable in keyless-broker mode")
+	}
 	caller := in.CallerPub
 	if caller == "" {
-		caller = s.port.IdentityPubHex()
+		caller = s.signerIdentityPubHex()
 	}
 	grp, ok := s.groups.GetGroup(in.BorgGroup)
 	if !ok {
@@ -412,10 +415,21 @@ func (s *Service) buildLatticeSealContext(shard, contextTag string, nowUnix int6
 }
 
 func (s *Service) computePrivateContentDigest(ctx context.Context, shard string, epoch uint64, level int, plaintext []byte) (string, error) {
-	if s == nil || s.lattice == nil {
+	if s == nil {
+		return "", errors.New("memory: nil service")
+	}
+	var (
+		macHex string
+		err    error
+	)
+	switch {
+	case s.custodyMode == CustodyKeylessBroker && s.remoteSigner != nil:
+		macHex, err = s.remoteSigner.ComputeTierHMAC(ctx, shard, epoch, level, plaintext)
+	case s.lattice != nil:
+		macHex, err = s.lattice.ComputeTierContentHMAC(ctx, shard, epoch, level, plaintext)
+	default:
 		return "", errors.New("memory: lattice manager required for private tier content HMAC")
 	}
-	macHex, err := s.lattice.ComputeTierContentHMAC(ctx, shard, epoch, level, plaintext)
 	if err != nil {
 		return "", fmt.Errorf("memory: compute private tier content HMAC: %w", err)
 	}
@@ -446,7 +460,7 @@ func (s *Service) sealRememberFragment(ctx context.Context, in RememberInput, hd
 	if dom == "" {
 		dom = lattice.DefaultDomain
 	}
-	env, contentKey, err := s.lattice.SealFragmentGGM(ctx, lattice.GGMSealInput{
+	env, err := s.sealFragmentGGM(ctx, lattice.GGMSealInput{
 		Shard:       in.Shard,
 		Level:       in.Level,
 		Domain:      dom,
@@ -454,7 +468,6 @@ func (s *Service) sealRememberFragment(ctx context.Context, in RememberInput, hd
 		ContentID:   contentID,
 		Plaintext:   sealTarget,
 	})
-	core.Zero32Array(&contentKey)
 	if err != nil {
 		return fmt.Errorf("memory: lattice seal fragment: %w", err)
 	}
@@ -576,7 +589,7 @@ func (s *Service) buildFullFileTreeBlob(ctx context.Context, in RememberInput, n
 		if dom == "" {
 			dom = lattice.DefaultDomain
 		}
-		env, ck, err := s.lattice.SealFragmentGGM(ctx, lattice.GGMSealInput{
+		env, err := s.sealFragmentGGM(ctx, lattice.GGMSealInput{
 			Shard:       in.Shard,
 			Level:       in.Level,
 			Domain:      dom,
@@ -584,7 +597,6 @@ func (s *Service) buildFullFileTreeBlob(ctx context.Context, in RememberInput, n
 			ContentID:   fileSum,
 			Plaintext:   in.TreeFileBytes,
 		})
-		core.Zero32Array(&ck)
 		if err != nil {
 			return nil, fmt.Errorf("memory: lattice seal tree file %s: %w", normPath, err)
 		}

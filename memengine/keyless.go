@@ -2,11 +2,13 @@ package memengine
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/bstack"
+	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/eventbus"
 	"github.com/kryptokrates/nektar-core/lattice"
 	"github.com/kryptokrates/nektar-core/receipt"
@@ -25,11 +27,15 @@ const (
 	lockedVaultTierFloor = 80
 )
 
-// RemoteSigner delegates signing outside nektar-memory's address space (zero private keys in RAM).
+// RemoteSigner delegates signing, blind GGM sealing, tier HMAC, and manifest lookup outside
+// nektar-memory's address space (zero private keys or Locked Vault read seeds in RAM).
 type RemoteSigner interface {
 	IdentityPubHex() string
 	SigningPubKeyHex(ctx context.Context) (string, error)
 	SignDigest(ctx context.Context, digest32 []byte) (sigHex string, pubHex string, err error)
+	SealFragment(ctx context.Context, in lattice.GGMSealInput) (*lattice.SealedEnvelope, error)
+	ComputeTierHMAC(ctx context.Context, shard string, epoch uint64, level int, plaintext []byte) (string, error)
+	BuildManifest(ctx context.Context, shard string, epoch uint64) (*lattice.Manifest, error)
 }
 
 // NewKeyless constructs a §7 keyless verifiable memory Service holding ONLY a bounded KeyRing
@@ -107,4 +113,83 @@ func (s *Service) ActiveKeyRing() *lattice.KeyRing {
 		return nil
 	}
 	return s.activeKeyRing
+}
+
+func (s *Service) signerIdentityPubHex() string {
+	if s == nil {
+		return ""
+	}
+	if s.custodyMode == CustodyKeylessBroker && s.remoteSigner != nil {
+		return strings.ToLower(strings.TrimSpace(s.remoteSigner.IdentityPubHex()))
+	}
+	if s.port != nil {
+		return strings.ToLower(strings.TrimSpace(s.port.IdentityPubHex()))
+	}
+	return ""
+}
+
+func (s *Service) signerSigningPubHex(ctx context.Context) (string, error) {
+	if s == nil {
+		return "", errors.New("memory: nil service")
+	}
+	if s.custodyMode == CustodyKeylessBroker && s.remoteSigner != nil {
+		pub, err := s.remoteSigner.SigningPubKeyHex(ctx)
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(pub) == "" {
+			pub = s.remoteSigner.IdentityPubHex()
+		}
+		return strings.ToLower(strings.TrimSpace(pub)), nil
+	}
+	if s.port == nil {
+		return "", errors.New("memory: nil chain port")
+	}
+	signPub, err := s.port.SigningPubKey(ctx)
+	if err != nil || signPub == nil {
+		if err == nil {
+			err = errors.New("nil signing public key")
+		}
+		return "", err
+	}
+	return hex.EncodeToString(signPub.Compressed()), nil
+}
+
+func (s *Service) signerSignDigest(ctx context.Context, digest32 []byte) ([]byte, error) {
+	if s == nil {
+		return nil, errors.New("memory: nil service")
+	}
+	if s.custodyMode == CustodyKeylessBroker && s.remoteSigner != nil {
+		sigHex, _, err := s.remoteSigner.SignDigest(ctx, digest32)
+		if err != nil {
+			return nil, err
+		}
+		return hex.DecodeString(strings.TrimSpace(sigHex))
+	}
+	if s.port == nil {
+		return nil, errors.New("memory: signing port unavailable")
+	}
+	return s.port.SignDigest(ctx, digest32)
+}
+
+func (s *Service) sealFragmentGGM(ctx context.Context, in lattice.GGMSealInput) (*lattice.SealedEnvelope, error) {
+	if s.custodyMode == CustodyKeylessBroker && s.remoteSigner != nil {
+		return s.remoteSigner.SealFragment(ctx, in)
+	}
+	if s.lattice == nil {
+		return nil, errors.New("memory: lattice manager unavailable")
+	}
+	env, ck, err := s.lattice.SealFragmentGGM(ctx, in)
+	core.Zero32Array(&ck)
+	return env, err
+}
+
+func (s *Service) buildManifestGGM(ctx context.Context, shard string, epoch uint64) (*lattice.Manifest, error) {
+	if s.custodyMode == CustodyKeylessBroker && s.remoteSigner != nil {
+		return s.remoteSigner.BuildManifest(ctx, shard, epoch)
+	}
+	if s.lattice != nil {
+		return s.lattice.BuildManifestGGM(ctx, shard, epoch)
+	}
+	return nil, nil
 }

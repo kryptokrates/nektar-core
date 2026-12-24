@@ -17,6 +17,15 @@ func (stubRemoteSigner) SigningPubKeyHex(context.Context) (string, error) {
 func (stubRemoteSigner) SignDigest(context.Context, []byte) (string, string, error) {
 	return "", "0200", nil
 }
+func (stubRemoteSigner) SealFragment(_ context.Context, in lattice.GGMSealInput) (*lattice.SealedEnvelope, error) {
+	return &lattice.SealedEnvelope{Shard: in.Shard, Level: in.Level, Epoch: 1, Domain: in.Domain}, nil
+}
+func (stubRemoteSigner) ComputeTierHMAC(context.Context, string, uint64, int, []byte) (string, error) {
+	return "0000000000000000000000000000000000000000000000000000000000000000", nil
+}
+func (stubRemoteSigner) BuildManifest(_ context.Context, shard string, epoch uint64) (*lattice.Manifest, error) {
+	return &lattice.Manifest{Shard: shard, Epoch: epoch}, nil
+}
 
 func TestNewKeylessRejectsLockedVaultAndHoldsNoMasterKey(t *testing.T) {
 	db, err := store.Open(":memory:")
@@ -53,5 +62,12 @@ func TestNewKeylessRejectsLockedVaultAndHoldsNoMasterKey(t *testing.T) {
 	}
 	if svc.port != nil || svc.lattice != nil {
 		t.Fatal("keyless Service must hold nil port and nil master lattice manager")
+	}
+
+	// 3. openLatticeEnvelope refuses Locked Vault (tier 80) unconditionally in keyless mode.
+	if _, err := svc.openLatticeEnvelope(context.Background(), &lattice.SealedEnvelope{Shard: "main", Epoch: 1, Level: 80}, openPlaintextOpts{
+		principal: ownerPrincipal(),
+	}); err == nil {
+		t.Fatal("SECURITY FAILURE: keyless openLatticeEnvelope allowed Locked Vault level 80!")
 	}
 }

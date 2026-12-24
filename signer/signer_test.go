@@ -29,11 +29,29 @@ func (s *stubBackend) SigningPubKeyHex(context.Context) (string, error) {
 func (s *stubBackend) SignDigest(context.Context, []byte) (string, string, error) {
 	return "deadbeef", s.signPub, nil
 }
-func (s *stubBackend) MintKeyRing(_ context.Context, req lattice.KeyRingRequest) (*lattice.KeyRing, error) {
+func (s *stubBackend) MintKeyRing(_ context.Context, req lattice.KeyRingRequest, allowLockedVault bool) (*lattice.KeyRing, error) {
+	if !allowLockedVault {
+		for _, g := range req.Grants {
+			for _, tier := range g.AllowedTiers {
+				if tier >= LockedVaultMinTier {
+					return nil, fmt.Errorf("unexpected tier %d without allowLockedVault", tier)
+				}
+			}
+		}
+	}
 	return &lattice.KeyRing{IssuerPubHex: s.signPub, Scope: lattice.KeyRingScope{ExpiresAt: req.ExpiresAt}}, nil
 }
 func (s *stubBackend) UnlockLockedVaultItem(context.Context, string, int64) ([]byte, error) {
 	return []byte("top-secret-item"), nil
+}
+func (s *stubBackend) SealFragment(_ context.Context, in lattice.GGMSealInput) (*lattice.SealedEnvelope, error) {
+	return &lattice.SealedEnvelope{Shard: in.Shard, Level: in.Level, Epoch: 1, Domain: in.Domain}, nil
+}
+func (s *stubBackend) ComputeTierHMAC(context.Context, string, uint64, int, []byte) (string, error) {
+	return "0000000000000000000000000000000000000000000000000000000000000000", nil
+}
+func (s *stubBackend) BuildManifest(_ context.Context, shard string, epoch uint64) (*lattice.Manifest, error) {
+	return &lattice.Manifest{Shard: shard, Epoch: epoch}, nil
 }
 
 func TestOSKeySealProviderRoundTrip(t *testing.T) {
@@ -132,5 +150,32 @@ func TestBrokerLockedVaultRequiresOperatorColdSig(t *testing.T) {
 	// 4. Single-item unlock MUST fail 403 without valid cold operator signature.
 	if code := postJSON("/signer/v1/unlock-locked-vault", UnlockItemRequest{Shard: "main", Seq: 7, Nonce: "u-1"}); code != http.StatusForbidden {
 		t.Fatalf("SECURITY FAILURE: expected 403 for unsigned unlock, got %d", code)
+	}
+
+	// 5. Blind write-only Locked Vault (tier 80) deposit succeeds and returns only envelope metadata (no plaintext/contentKey).
+	sealReq := SealFragmentRequest{
+		Shard:        "main",
+		Level:        80,
+		Domain:       "default",
+		ContentIDHex: "0101010101010101010101010101010101010101010101010101010101010101",
+		PlaintextHex: hex.EncodeToString([]byte("blind-secret")),
+	}
+	raw, _ := json.Marshal(sealReq)
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://nektar-signer/signer/v1/seal-fragment", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	resp, dErr := cli.Do(req)
+	if dErr != nil {
+		t.Fatal(dErr)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for blind Locked Vault seal-fragment, got %d", resp.StatusCode)
+	}
+	var sealOut map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&sealOut); err != nil {
+		t.Fatal(err)
+	}
+	if _, leaked := sealOut["contentKey"]; leaked {
+		t.Fatal("SECURITY FAILURE: seal-fragment leaked contentKey")
 	}
 }

@@ -70,7 +70,7 @@ func (s *Service) recallAtCommit(ctx context.Context, in RecallInput) ([]Recalle
 	}
 	callerPub := in.CallerPub
 	if callerPub == "" && !in.DisallowBorg {
-		callerPub = s.port.IdentityPubHex()
+		callerPub = s.signerIdentityPubHex()
 	}
 	s.mu.RLock()
 	_ = s.policyText

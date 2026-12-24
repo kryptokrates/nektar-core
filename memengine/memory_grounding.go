@@ -199,10 +199,10 @@ func (s *Service) signAndCommitReceipt(
 		return "", "", "", err
 	}
 	// F-32: strictly sign every receipt under core.TagReceiptSig using the node's BRC-43 signing key (fail closed).
-	signPub, pErr := s.port.SigningPubKey(ctx)
-	if pErr != nil || signPub == nil {
+	signPubHex, pErr := s.signerSigningPubHex(ctx)
+	if pErr != nil || signPubHex == "" {
 		if pErr == nil {
-			pErr = errors.New("nil signing public key")
+			pErr = errors.New("empty signing public key")
 		}
 		return "", "", "", fmt.Errorf("memory: load receipt signing key: %w", pErr)
 	}
@@ -211,12 +211,12 @@ func (s *Service) signAndCommitReceipt(
 			rcp.Network = n
 		}
 	}
-	rcp.IssuerPub = hex.EncodeToString(signPub.Compressed())
+	rcp.IssuerPub = signPubHex
 	signDigest, dErr := reasoning.ReceiptSignDigest(*rcp)
 	if dErr != nil {
 		return "", "", "", fmt.Errorf("memory: compute receipt sign digest: %w", dErr)
 	}
-	issuerSig, sErr := s.port.SignDigest(ctx, signDigest)
+	issuerSig, sErr := s.signerSignDigest(ctx, signDigest)
 	if sErr != nil || len(issuerSig) == 0 {
 		if sErr == nil {
 			sErr = errors.New("empty signature")
@@ -258,7 +258,7 @@ func (s *Service) signAndCommitReceipt(
 		SignerPub:   rcp.IssuerPub,
 		SignerEpoch: s.SignerEpochForPub(rcp.IssuerPub),
 	}
-	sigBytes, err := s.port.SignDigest(ctx, core.ProvenanceDigest(bodyJSON, prov))
+	sigBytes, err := s.signerSignDigest(ctx, core.ProvenanceDigest(bodyJSON, prov))
 	if err != nil {
 		return "", "", "", fmt.Errorf("memory: sign receipt provenance: %w", err)
 	}
@@ -295,7 +295,10 @@ func (s *Service) signAndCommitReceipt(
 	storeReceiptBody := bodyJSON
 	var storeCiphertext []byte
 	isPublicReceipt := !hasPrivateCite
-	if hasPrivateCite && s.port != nil {
+	if hasPrivateCite {
+		if s.port == nil {
+			return "", "", "", errors.New("memory: private receipt encryption unavailable in keyless-broker mode")
+		}
 		ct, eErr := s.port.EncryptAtRest(ctx, fmt.Sprintf("nektar-rcpt-v1:lvl=%d:%s", maxCitedLevel, rcpHash), bodyJSON)
 		if eErr != nil {
 			return "", "", "", fmt.Errorf("memory: seal private receipt body: %w", eErr)

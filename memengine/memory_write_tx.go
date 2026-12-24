@@ -606,7 +606,7 @@ func (s *Service) buildRememberTxParams(ctx context.Context, in RememberInput, b
 		return rememberTxParams{}, err
 	}
 
-	sigBytes, err := s.port.SignDigest(ctx, core.ProvenanceDigest(data, prov))
+	sigBytes, err := s.signerSignDigest(ctx, core.ProvenanceDigest(data, prov))
 	if err != nil {
 		return rememberTxParams{}, fmt.Errorf("memory: sign provenance: %w", err)
 	}

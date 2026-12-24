@@ -330,7 +330,7 @@ func (s *Service) SignerEpochForPub(pubHex string) uint64 {
 }
 
 func (s *Service) activeSignerIdentity(ctx context.Context) (string, uint64) {
-	if s == nil || s.port == nil {
+	if s == nil || (s.port == nil && s.remoteSigner == nil) {
 		return "", 0
 	}
 	pubHex := strings.ToLower(strings.TrimSpace(s.commitAuthorPubHex(ctx)))
