@@ -335,6 +335,100 @@ func TestReceiptSigningTokensDerivationsAndDelegations(t *testing.T) {
 	}
 }
 
+func TestDelegationV3AsyncAndDelegationsDigest(t *testing.T) {
+	subPriv, err := ec.NewPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	subPub := hex.EncodeToString(subPriv.PubKey().Compressed())
+	subTrHash := strings.Repeat("1", 64)
+	subRcptHash := strings.Repeat("2", 64)
+
+	msg := DelegationDigestV3(subPub, "sub_verdict:PROVEN", subTrHash, subRcptHash)
+	sig, err := subPriv.Sign(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	del := Delegation{
+		Version:           3,
+		Delegator:         subPub,
+		Decision:          "sub_verdict:PROVEN",
+		Signature:         hex.EncodeToString(sig.Serialize()),
+		SubTransitionHash: subTrHash,
+		SubReceiptHash:    subRcptHash,
+	}
+
+	r := Receipt{
+		Answer:      "Parent decision composed after sub-agent finished.",
+		CheckResult: "verified",
+		Delegations: []Delegation{del},
+	}
+	if err := VerifyDelegations(r); err != nil {
+		t.Fatalf("VerifyDelegations(v3 valid): %v", err)
+	}
+	// Async property: parent Answer can be chosen after sub-agent signed v3 delegation.
+	rDiffAns := r
+	rDiffAns.Answer = "Different parent wording incorporating verified sub-verdict."
+	if err := VerifyDelegations(rDiffAns); err != nil {
+		t.Fatalf("expected v3 async delegation to remain valid across parent answer formatting: %v", err)
+	}
+
+	// Tampering with Decision, SubTransitionHash, or SubReceiptHash MUST fail closed.
+	for _, tc := range []struct {
+		name string
+		mut  func(*Delegation)
+	}{
+		{"tampered decision", func(d *Delegation) { d.Decision = "sub_verdict:DENIED" }},
+		{"tampered subTransitionHash", func(d *Delegation) { d.SubTransitionHash = strings.Repeat("9", 64) }},
+		{"tampered subReceiptHash", func(d *Delegation) { d.SubReceiptHash = strings.Repeat("8", 64) }},
+		{"invalid subTransitionHash hex", func(d *Delegation) { d.SubTransitionHash = "not-hex" }},
+		{"invalid subReceiptHash hex", func(d *Delegation) { d.SubReceiptHash = "abcd" }},
+		{"empty decision", func(d *Delegation) { d.Decision = "   " }},
+		{"unsupported version 4", func(d *Delegation) { d.Version = 4 }},
+	} {
+		bad := del
+		tc.mut(&bad)
+		if err := VerifyDelegations(Receipt{Answer: r.Answer, Delegations: []Delegation{bad}}); err == nil {
+			t.Fatalf("expected %s to fail VerifyDelegations", tc.name)
+		}
+	}
+
+	// ComputeDelegationsDigest determinism & tamper sensitivity.
+	emptyDig, err := ComputeDelegationsDigest(nil)
+	if err != nil || emptyDig != "" {
+		t.Fatalf("expected empty digest for nil delegations, got %q err=%v", emptyDig, err)
+	}
+	d1, err := ComputeDelegationsDigest([]Delegation{del})
+	if err != nil || len(d1) != 64 {
+		t.Fatalf("ComputeDelegationsDigest: %q err=%v", d1, err)
+	}
+	d2, err := ComputeDelegationsDigest([]Delegation{del})
+	if err != nil || d1 != d2 {
+		t.Fatalf("ComputeDelegationsDigest non-deterministic: %s vs %s", d1, d2)
+	}
+	mutDel := del
+	mutDel.SubReceiptHash = strings.Repeat("3", 64)
+	d3, err := ComputeDelegationsDigest([]Delegation{mutDel})
+	if err != nil || d3 == d1 {
+		t.Fatalf("expected ComputeDelegationsDigest to change on SubReceiptHash mutation")
+	}
+
+	// ReceiptHash commits SubTransitionHash & SubReceiptHash via CBOR keys 5 & 6.
+	h1, err := ReceiptHash(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rMut := r
+	rMut.Delegations = []Delegation{mutDel}
+	h2, err := ReceiptHash(rMut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h1 == h2 {
+		t.Fatal("expected ReceiptHash to commit v3 SubReceiptHash")
+	}
+}
+
 func TestGroundWithProofsAndEntailerStrictVerbatimAndCausalTime(t *testing.T) {
 	corpus := map[FragmentRef]string{
 		{Shard: "work", Seq: 1}: "Initial approved project budget is 45,000 CHF.\nPrimary contact is Dr. Lukas Meier.",

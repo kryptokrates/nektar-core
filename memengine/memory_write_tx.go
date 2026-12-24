@@ -190,11 +190,18 @@ func (s *Service) persistRememberTx(ctx context.Context, rtx *store.RepoTx, p re
 	if trSeqErr != nil {
 		return rememberTxOutcome{}, trSeqErr
 	}
+	fromPhase, fpErr := resolvePrevAutomatonPhase(prevTrBody)
+	if fpErr != nil {
+		return rememberTxOutcome{}, fpErr
+	}
+	if fromPhase == core.AutomatonPhaseHalted {
+		return rememberTxOutcome{}, core.ErrShardHalted
+	}
 	trRow, trHashBytes, trErr := buildStepTransition(stepTransitionSpec{
 		shard:        p.in.Shard,
 		nextTrSeq:    nextTrSeq,
 		prevQBytes:   prevQBytes,
-		fromPhase:    resolvePrevAutomatonPhase(prevTrBody),
+		fromPhase:    fromPhase,
 		symbol:       remSym,
 		inputDigest:  p.hdp,
 		commitHash:   cObj.CommitHash,
@@ -202,8 +209,9 @@ func (s *Service) persistRememberTx(ctx context.Context, rtx *store.RepoTx, p re
 		policyHash:   p.policyHashHex,
 		ontologyHash: p.ontologyHashHex,
 		now:          p.now,
-		signerPub:    p.prov.SignerPub,
-		signFn:       s.transitionSignFn(ctx),
+		signerPub:     p.prov.SignerPub,
+		signFn:        s.transitionSignFn(ctx),
+		allowUnsigned: !s.HasMasterKey(),
 	})
 	if trErr != nil {
 		return rememberTxOutcome{}, trErr

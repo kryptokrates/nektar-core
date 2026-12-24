@@ -366,6 +366,7 @@ func (s *Service) anchorShardViaSponsorRelay(ctx context.Context, in sponsorBatc
 			return nil, fmt.Errorf("memory: mark adjudication transitions anchored: %w", mErr)
 		}
 	}
+	s.emitAnchorTransition(ctx, in.shard, batch)
 	s.recordAnchorTag(ctx, in.shard, batch)
 	s.invalidateProjectionCache()
 	return &batch, nil

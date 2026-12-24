@@ -139,6 +139,26 @@ func quoteCiteToCBOR(q QuoteCite) cbor.Map {
 	return m
 }
 
+func delegationsToCBOR(dels []Delegation) []cbor.Value {
+	arr := make([]cbor.Value, len(dels))
+	for i, d := range dels {
+		dm := cbor.Map{
+			{Key: uint64(1), Val: int64(d.Version)},
+			{Key: uint64(2), Val: d.Delegator},
+			{Key: uint64(3), Val: d.Decision},
+			{Key: uint64(4), Val: d.Signature},
+		}
+		if d.SubTransitionHash != "" {
+			dm = append(dm, cbor.Pair{Key: uint64(5), Val: d.SubTransitionHash})
+		}
+		if d.SubReceiptHash != "" {
+			dm = append(dm, cbor.Pair{Key: uint64(6), Val: d.SubReceiptHash})
+		}
+		arr[i] = dm
+	}
+	return arr
+}
+
 func claimsToCBOR(claims []Claim) []cbor.Value {
 	arr := make([]cbor.Value, len(claims))
 	for i, c := range claims {
@@ -218,16 +238,7 @@ func EncodeReceiptCBOR(r Receipt) ([]byte, error) {
 		m = append(m, cbor.Pair{Key: uint64(12), Val: ds})
 	}
 	if len(r.Delegations) > 0 {
-		dels := make([]cbor.Value, len(r.Delegations))
-		for i, d := range r.Delegations {
-			dels[i] = cbor.Map{
-				{Key: uint64(1), Val: int64(d.Version)},
-				{Key: uint64(2), Val: d.Delegator},
-				{Key: uint64(3), Val: d.Decision},
-				{Key: uint64(4), Val: d.Signature},
-			}
-		}
-		m = append(m, cbor.Pair{Key: uint64(14), Val: dels})
+		m = append(m, cbor.Pair{Key: uint64(14), Val: delegationsToCBOR(r.Delegations)})
 	}
 	if r.Payment != nil {
 		pm := cbor.Map{

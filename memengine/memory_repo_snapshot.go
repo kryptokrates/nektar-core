@@ -340,18 +340,13 @@ type stepTransitionSpec struct {
 	policyHash   string
 	ontologyHash string
 	now          int64
-	signerPub    string
-	signFn       func([]byte) ([]byte, error)
+	signerPub     string
+	signFn        func([]byte) ([]byte, error)
+	allowUnsigned bool
 }
 
-func resolvePrevAutomatonPhase(bodyCBOR []byte) core.AutomatonPhase {
-	if len(bodyCBOR) == 0 {
-		return core.AutomatonPhaseGenesis
-	}
-	if dec, err := core.DecodeTransitionCBOR(bodyCBOR); err == nil && dec.ToPhase != "" {
-		return core.AutomatonPhase(dec.ToPhase)
-	}
-	return core.AutomatonPhaseIngested
+func resolvePrevAutomatonPhase(bodyCBOR []byte) (core.AutomatonPhase, error) {
+	return core.ResolvePrevAutomatonPhase(bodyCBOR)
 }
 
 func (s *Service) transitionSignFn(ctx context.Context) func([]byte) ([]byte, error) {
@@ -362,73 +357,22 @@ func (s *Service) transitionSignFn(ctx context.Context) func([]byte) ([]byte, er
 }
 
 func buildStepTransition(spec stepTransitionSpec) (store.TransitionRow, []byte, error) {
-	commitHashBytes, _ := hex.DecodeString(spec.commitHash)
-	treeHashBytes, _ := hex.DecodeString(spec.treeHash)
-	var polBytes, ontBytes []byte
-	if spec.policyHash != "" {
-		polBytes, _ = hex.DecodeString(spec.policyHash)
-	}
-	if spec.ontologyHash != "" {
-		ontBytes, _ = hex.DecodeString(spec.ontologyHash)
-	}
-	fromPhase := spec.fromPhase
-	if fromPhase == "" {
-		fromPhase = core.AutomatonPhaseGenesis
-	}
-	sym := spec.symbol
-	if sym == "" {
-		sym = core.AutomatonSymRemember
-	}
-	toPhase, okP := core.EvalAutomatonPhase(fromPhase, sym)
-	if !okP {
-		return store.TransitionRow{}, nil, fmt.Errorf("memory: invalid automaton transition delta(%q, %q)", fromPhase, sym)
-	}
-	nextQBytes, qnErr := core.NextStepStateQ(spec.prevQBytes, spec.inputDigest, commitHashBytes, treeHashBytes, polBytes, ontBytes)
-	if qnErr != nil {
-		return store.TransitionRow{}, nil, fmt.Errorf("memory: compute commit stateQ: %w", qnErr)
-	}
-	trRec := core.TransitionRecord{
-		Shard:        spec.shard,
-		Seq:          spec.nextTrSeq,
-		PrevStateQ:   spec.prevQBytes,
-		InputDigest:  spec.inputDigest,
-		NextStateQ:   nextQBytes,
-		CommitHash:   commitHashBytes,
-		TreeHash:     treeHashBytes,
-		PolicyHash:   polBytes,
-		OntologyHash: ontBytes,
-		Timestamp:    spec.now,
-		FromPhase:    string(fromPhase),
-		Symbol:       string(sym),
-		ToPhase:      string(toPhase),
-	}
-	if spec.signFn != nil && strings.TrimSpace(spec.signerPub) != "" {
-		if sErr := core.SignTransitionRecord(&trRec, strings.ToLower(strings.TrimSpace(spec.signerPub)), spec.signFn); sErr != nil {
-			return store.TransitionRow{}, nil, fmt.Errorf("memory: sign commit transition: %w", sErr)
-		}
-	}
-	trHashBytes, trErr := core.ComputeTransitionHash(trRec)
-	if trErr != nil {
-		return store.TransitionRow{}, nil, fmt.Errorf("memory: compute commit transition hash: %w", trErr)
-	}
-	trRec.Hash = trHashBytes
-	trCBOR, trErr := core.EncodeTransitionCBOR(trRec)
-	if trErr != nil {
-		return store.TransitionRow{}, nil, fmt.Errorf("memory: encode commit transition CBOR: %w", trErr)
+	trRec, trCBOR, err := core.BuildSignedTransition(core.BuildTransitionSpec{
+		Shard: spec.shard, Seq: spec.nextTrSeq, PrevStateQ: spec.prevQBytes,
+		FromPhase: spec.fromPhase, Symbol: spec.symbol, InputDigest: spec.inputDigest,
+		CommitHash: spec.commitHash, TreeHash: spec.treeHash, PolicyHash: spec.policyHash,
+		OntologyHash: spec.ontologyHash, Timestamp: spec.now, SignerPub: spec.signerPub, SignFn: spec.signFn,
+		AllowUnsigned: spec.allowUnsigned,
+	})
+	if err != nil {
+		return store.TransitionRow{}, nil, fmt.Errorf("memory: %w", err)
 	}
 	return store.TransitionRow{
-		Shard:        spec.shard,
-		Seq:          spec.nextTrSeq,
-		Hash:         core.ToHex(trHashBytes),
-		PrevQ:        core.ToHex(spec.prevQBytes),
-		NextQ:        core.ToHex(nextQBytes),
-		CommitHash:   spec.commitHash,
-		TreeHash:     spec.treeHash,
-		PolicyHash:   spec.policyHash,
-		OntologyHash: spec.ontologyHash,
-		BodyCBOR:     trCBOR,
-		CreatedAt:    spec.now,
-	}, trHashBytes, nil
+		Shard: spec.shard, Seq: spec.nextTrSeq, Hash: core.ToHex(trRec.Hash),
+		PrevQ: core.ToHex(spec.prevQBytes), NextQ: core.ToHex(trRec.NextStateQ),
+		CommitHash: spec.commitHash, TreeHash: spec.treeHash, PolicyHash: spec.policyHash,
+		OntologyHash: spec.ontologyHash, BodyCBOR: trCBOR, CreatedAt: spec.now,
+	}, trRec.Hash, nil
 }
 
 type snapshotTxState struct {
@@ -465,7 +409,13 @@ func resolveSnapshotTxState(rtx *store.RepoTx, repo, branch string, opts *commit
 	if qb := decodeHex32(prevQHex); qb != nil {
 		st.prevQBytes = qb
 	}
-	st.fromPhase = resolvePrevAutomatonPhase(prevBody)
+	st.fromPhase, err = resolvePrevAutomatonPhase(prevBody)
+	if err != nil {
+		return snapshotTxState{}, err
+	}
+	if st.fromPhase == core.AutomatonPhaseHalted {
+		return snapshotTxState{}, core.ErrShardHalted
+	}
 	return st, nil
 }
 

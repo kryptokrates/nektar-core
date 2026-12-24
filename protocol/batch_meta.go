@@ -3,9 +3,11 @@ package protocol
 import (
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 // Anchor transition reasons recorded inside signed BatchAnchorMeta when a shard
@@ -17,17 +19,19 @@ const (
 	ReanchorEvidenceRenewal     = "evidence_renewal"
 )
 
-// BatchAnchorMeta records the exact preimage components hashed into ComputeBatchMetaHashWithState
+// BatchAnchorMeta records the exact preimage components hashed into ComputeBatchMetaHashWithState / V4
 // so verifiers can recompute NektarAnchor.StateHash and confirm policyHash, headStepStateQ,
-// and revocationSmtRoot are consensus-committed on BSV L1.
+// transitionMerkleRoot, adjudicationPostStateRoot, and revocationSmtRoot are consensus-committed on BSV L1.
 type BatchAnchorMeta struct {
-	Version           int             `json:"v"` // 1 = ComputeBatchMetaHash, 3 = ComputeBatchMetaHashWithState
-	TreeHash          string          `json:"treeHash,omitempty"`
-	PolicyHash        string          `json:"policyHash,omitempty"`
-	OntologyHash      string          `json:"ontologyHash,omitempty"`
-	HeadStepStateQ    string          `json:"headStepStateQ,omitempty"`
-	RevocationSMTRoot string          `json:"revocationSmtRoot,omitempty"`
-	IdentityRootHex   string          `json:"identityRootHex,omitempty"`
+	Version                   int             `json:"v"` // 1 = v1, 2 = legacy v2, 3 = v3, 4 = v4 (Paper §3 transitionMerkleRoot + split adj root)
+	TreeHash                  string          `json:"treeHash,omitempty"`
+	PolicyHash                string          `json:"policyHash,omitempty"`
+	OntologyHash              string          `json:"ontologyHash,omitempty"`
+	HeadStepStateQ            string          `json:"headStepStateQ,omitempty"`
+	RevocationSMTRoot         string          `json:"revocationSmtRoot,omitempty"`
+	TransitionMerkleRoot      string          `json:"transitionMerkleRoot,omitempty"`
+	AdjudicationPostStateRoot string          `json:"adjudicationPostStateRoot,omitempty"`
+	IdentityRootHex           string          `json:"identityRootHex,omitempty"`
 	PrevStateQ        string          `json:"prevStateQ,omitempty"`
 	MmrRoot           string          `json:"mmrRoot,omitempty"`
 	RootHex           string          `json:"rootHex,omitempty"`
@@ -74,7 +78,9 @@ func RecomputeBatchMetaHash(rawJSON []byte) ([]byte, bool) {
 	ontB, ok3 := decodeMetaHex32(m.OntologyHash)
 	stepQB, ok4 := decodeMetaHex32(m.HeadStepStateQ)
 	smtB, ok5 := decodeMetaHex32(m.RevocationSMTRoot)
-	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {
+	trRootB, ok6 := decodeMetaHex32(m.TransitionMerkleRoot)
+	adjRootB, ok7 := decodeMetaHex32(m.AdjudicationPostStateRoot)
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 {
 		return nil, false
 	}
 	if m.Version == 1 && len(stepQB) == 0 && len(smtB) == 0 {
@@ -82,6 +88,13 @@ func RecomputeBatchMetaHash(rawJSON []byte) ([]byte, bool) {
 	}
 	if m.Version == 2 && len(smtB) == 0 {
 		return recomputeLegacyMainnetV2BatchMetaHash(rawJSON, treeB, polB, ontB, stepQB)
+	}
+	if m.Version >= 4 || len(trRootB) > 0 || len(adjRootB) > 0 {
+		return core.ComputeBatchMetaHashV4(core.BatchMetaV4Input{
+			TreeHash: treeB, PolicyHash: polB, OntologyHash: ontB,
+			HeadStepStateQ: stepQB, RevocationSMTRoot: smtB,
+			TransitionMerkleRoot: trRootB, AdjudicationPostStateRoot: adjRootB,
+		}), true
 	}
 	return core.ComputeBatchMetaHashWithState(treeB, polB, ontB, stepQB, smtB), true
 }
@@ -96,4 +109,29 @@ func RecomputeBatchMetaHashMust(m *BatchAnchorMeta) ([]byte, bool) {
 		return nil, false
 	}
 	return RecomputeBatchMetaHash(raw)
+}
+
+// IsV4BatchMetaJSON reports whether rawJSON encodes a v4+ BatchAnchorMeta.
+func IsV4BatchMetaJSON(rawJSON []byte) bool {
+	if len(rawJSON) == 0 {
+		return false
+	}
+	var m BatchAnchorMeta
+	return json.Unmarshal(rawJSON, &m) == nil && m.Version >= 4
+}
+
+// VerifyV4BatchMetaTransitionRoot verifies a v4+ anchor meta's TransitionMerkleRoot against the
+// prefix of records ending at HeadStepStateQ. Returns nil for legacy (<v4) or empty roots.
+func VerifyV4BatchMetaTransitionRoot(rawJSON []byte, records []core.TransitionRecord) error {
+	if len(rawJSON) == 0 {
+		return nil
+	}
+	var m BatchAnchorMeta
+	if err := json.Unmarshal(rawJSON, &m); err != nil || m.Version < 4 || m.TransitionMerkleRoot == "" {
+		return nil //nolint:nilerr // malformed or legacy (<v4) metadata is validated by RecomputeBatchMetaHash
+	}
+	if err := merkle.VerifyTransitionPrefixMerkleRoot(records, m.HeadStepStateQ, m.TransitionMerkleRoot); err != nil {
+		return fmt.Errorf("transitionMerkleRoot: %w", err)
+	}
+	return nil
 }

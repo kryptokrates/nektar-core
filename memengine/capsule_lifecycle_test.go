@@ -298,8 +298,8 @@ func TestIncrementalDeltaCapsuleMMR(t *testing.T) {
 	if err != nil || !imp.Verification.OK {
 		t.Fatalf("incremental delta ImportCapsule failed: imp=%+v err=%v", imp, err)
 	}
-	if imp.Verification.AnchorsVerified != 1 || imp.Verification.TransitionsVerified != 1 {
-		t.Fatalf("expected 1 delta anchor and 1 transition verified, got %+v", imp.Verification)
+	if imp.Verification.AnchorsVerified != 1 || imp.Verification.TransitionsVerified != 2 || !imp.Verification.Accepting || imp.Verification.HeadPhase != "anchored" {
+		t.Fatalf("expected 1 delta anchor, 2 transitions (remember+anchor), and accepting anchored phase, got %+v", imp.Verification)
 	}
 }
 

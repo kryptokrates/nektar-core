@@ -28,9 +28,12 @@ type ShardChainReport struct {
 	OK              bool   `json:"ok"`
 	FragmentCount   int    `json:"fragmentCount"`
 	VerifiedCount   int    `json:"verifiedCount"`
-	TransitionCount int    `json:"transitionCount,omitempty"`
-	HeadStateQ      string `json:"headStateQ,omitempty"`
-	HeadMmrRoot     string `json:"headMmrRoot,omitempty"`
+	TransitionCount      int    `json:"transitionCount,omitempty"`
+	HeadStateQ           string `json:"headStateQ,omitempty"`
+	HeadPhase            string `json:"headPhase,omitempty"`
+	Accepting            bool   `json:"accepting,omitempty"`
+	TransitionMerkleRoot string `json:"transitionMerkleRoot,omitempty"`
+	HeadMmrRoot          string `json:"headMmrRoot,omitempty"`
 	BrokenSeq       int64  `json:"brokenSeq,omitempty"`
 	Reason          string `json:"reason,omitempty"`
 	HeadChainHash   string `json:"headChainHash,omitempty"`
@@ -191,9 +194,9 @@ func verifyShardFragments(frags []store.FragmentRecord, rep *ShardChainReport) b
 	return true
 }
 
-func verifyShardTransitions(transitions []store.TransitionRow, rep *ShardChainReport) bool {
+func verifyShardTransitions(transitions []store.TransitionRow, rep *ShardChainReport) ([]core.TransitionRecord, bool) {
 	if len(transitions) == 0 {
-		return true
+		return nil, true
 	}
 	rep.TransitionCount = len(transitions)
 	decoded := make([]core.TransitionRecord, 0, len(transitions))
@@ -203,7 +206,7 @@ func verifyShardTransitions(transitions []store.TransitionRow, rep *ShardChainRe
 			rep.OK = false
 			rep.BrokenSeq = tr.Seq
 			rep.Reason = fmt.Sprintf("corrupt transition CBOR at seq %d: %v", tr.Seq, dErr)
-			return false
+			return nil, false
 		}
 		if !strings.EqualFold(core.ToHex(dec.Hash), tr.Hash) ||
 			!strings.EqualFold(core.ToHex(dec.PrevStateQ), tr.PrevQ) ||
@@ -211,18 +214,23 @@ func verifyShardTransitions(transitions []store.TransitionRow, rep *ShardChainRe
 			rep.OK = false
 			rep.BrokenSeq = tr.Seq
 			rep.Reason = fmt.Sprintf("transition column/CBOR mismatch at seq %d", tr.Seq)
-			return false
+			return nil, false
 		}
 		decoded = append(decoded, dec)
 	}
-	finalQ, err := core.VerifyTransitionChain(core.Zero32Bytes(), decoded)
+	res, err := core.VerifyTransitionChainWithOptions(core.Zero32Bytes(), decoded, core.TransitionVerifyOptions{})
 	if err != nil {
 		rep.OK = false
 		rep.Reason = fmt.Sprintf("automaton transition chain invalid: %v", err)
-		return false
+		return nil, false
 	}
-	rep.HeadStateQ = core.ToHex(finalQ)
-	return true
+	rep.HeadStateQ = core.ToHex(res.FinalQ)
+	rep.HeadPhase = string(res.FinalPhase)
+	rep.Accepting = res.Accepting
+	if mr, mErr := merkle.ComputeTransitionMerkleRoot(decoded); mErr == nil {
+		rep.TransitionMerkleRoot = core.ToHex(mr)
+	}
+	return decoded, true
 }
 
 type anchorChainCursor struct {
@@ -435,7 +443,8 @@ func (s *Service) VerifyShardChainAuthorized(shard string, principal policy.Prin
 	if tErr != nil {
 		return nil, fmt.Errorf("memory: list transitions for %s: %w", shard, tErr)
 	}
-	if !verifyShardTransitions(transitions, rep) {
+	decodedTrs, trOK := verifyShardTransitions(transitions, rep)
+	if !trOK {
 		return rep, nil
 	}
 	if adjRows, aErr := s.db.ListAdjudicationTransitionRows(shard); aErr != nil {
@@ -474,6 +483,18 @@ func (s *Service) VerifyShardChainAuthorized(shard string, principal policy.Prin
 		if !verifySingleAnchor(i, len(anchors), a, cur, rep) {
 			return rep, nil
 		}
+		if len(decodedTrs) > 0 {
+			if mErr := protocol.VerifyV4BatchMetaTransitionRoot(a.BatchMetaJSON, decodedTrs); mErr != nil {
+				rep.OK, rep.AnchorsOK = false, false
+				rep.Reason = fmt.Sprintf("anchor n=%d %v", a.N, mErr)
+				return rep, nil
+			}
+		}
+	}
+	if len(decodedTrs) > 0 && hasV4StoreAnchor(anchors) && !shardHasAcceptingPhase(decodedTrs) {
+		rep.OK = false
+		rep.Reason = fmt.Sprintf("v4-anchored shard %s automaton trace has no accepting state in F (phase=%s)", shard, rep.HeadPhase)
+		return rep, nil
 	}
 
 	return rep, nil

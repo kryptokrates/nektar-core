@@ -80,6 +80,9 @@ func PrepareAdjudicationForIssuerLog(t *AdjudicationTransition) (string, error) 
 		}
 		t.ID = id
 	}
+	t.IssuerLogRoot = strings.ToLower(strings.TrimSpace(t.IssuerLogRoot))
+	t.CausalLinksDigest = strings.ToLower(strings.TrimSpace(t.CausalLinksDigest))
+	t.DelegationsDigest = strings.ToLower(strings.TrimSpace(t.DelegationsDigest))
 	z := strings.Repeat("0", 64)
 	for _, p := range []*string{&t.PreStateRoot, &t.ABoxRoot, &t.RulesRoot, &t.PolicyRoot, &t.ClearanceRoot, &t.DerivationDigest} {
 		if strings.TrimSpace(*p) == "" {

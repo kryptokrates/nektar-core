@@ -17,20 +17,44 @@ var TagDecisionV1 = []byte("nektar:decision:v1")
 type CausalRole string
 
 const (
-	CausalRolePremise       CausalRole = "premise"
-	CausalRolePolicy        CausalRole = "policy"
-	CausalRoleOntology      CausalRole = "ontology"
-	CausalRoleBoxExec       CausalRole = "box_exec"
-	CausalRoleMarketDeal    CausalRole = "market_deal"
-	CausalRolePriorDecision CausalRole = "prior_decision"
+	CausalRolePremise           CausalRole = "premise"
+	CausalRoleInferenceStep     CausalRole = "inference_step"
+	CausalRoleConditionalBranch CausalRole = "conditional_branch"
+	CausalRoleRefines           CausalRole = "refines"
+	CausalRoleDelegation        CausalRole = "delegation"
+	CausalRolePolicy            CausalRole = "policy"
+	CausalRoleOntology          CausalRole = "ontology"
+	CausalRoleBoxExec           CausalRole = "box_exec"
+	CausalRoleMarketDeal        CausalRole = "market_deal"
+	CausalRolePriorDecision     CausalRole = "prior_decision"
 )
 
-// CausalLink binds an antecedent decision hash or anchored memory coordinate with its causal role.
+// CausalLink binds an antecedent decision hash or anchored memory coordinate with its causal role (Paper §16).
 type CausalLink struct {
 	DecisionHash  string     `json:"decisionHash,omitempty"`
+	TransitionID  string     `json:"transitionId,omitempty"`
 	Ref           string     `json:"ref,omitempty"`
+	Delegator     string     `json:"delegator,omitempty"`
 	Role          CausalRole `json:"role"`
 	ConsensusTime int64      `json:"consensusTime,omitempty"`
+}
+
+// ComputeCausalLinksDigest computes a canonical 64-hex commitment over C(d_k) = {(T_j, r_j)}
+// for cryptographic binding inside AdjudicationTransition (Paper §16). Returns "" when links is empty.
+func ComputeCausalLinksDigest(links []CausalLink) (string, error) {
+	if len(links) == 0 {
+		return "", nil
+	}
+	for i, cl := range links {
+		if strings.TrimSpace(string(cl.Role)) == "" {
+			return "", fmt.Errorf("causal link[%d]: role is required", i)
+		}
+	}
+	raw, err := core.CanonicalJSON(links)
+	if err != nil {
+		return "", err
+	}
+	return core.ToHex(core.DSHA256(core.Concat(core.TagCausalLinksV1, raw))), nil
 }
 
 // DecisionTuple represents one verifiable agent decision T_i = (d_i, H(s_i), H(I_i), H(G_i), tau_i)

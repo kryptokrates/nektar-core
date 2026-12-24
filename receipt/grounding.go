@@ -389,12 +389,17 @@ type ModelIdentity struct {
 	Name          string `json:"name,omitempty"`
 }
 
-// Delegation signs sub-agent authorship over a sub-decision bound to the final answer.
+// Delegation signs sub-agent authorship over a sub-decision (Paper §16 Delta_i).
+// Version 2 binds (delegator, decision, parent Receipt.Answer);
+// Version 3 supports asynchronous multi-agent chains where sub-agent A' signs its own
+// (delegator, decision, subTransitionHash, subReceiptHash) before parent A computes d_i.
 type Delegation struct {
-	Version   int    `json:"v,omitempty"` // 2 = TagDelegationV2 framed; 0/1 = legacy v1
-	Delegator string `json:"delegator"`
-	Decision  string `json:"decision"`
-	Signature string `json:"signature"`
+	Version           int    `json:"v,omitempty"`                 // 2 = TagDelegationV2; 3 = TagDelegationV3 (async)
+	Delegator         string `json:"delegator"`
+	Decision          string `json:"decision"`
+	Signature         string `json:"signature"`
+	SubTransitionHash string `json:"subTransitionHash,omitempty"` // optional 64-hex PostStateRoot of sub-agent T'_j (v3)
+	SubReceiptHash    string `json:"subReceiptHash,omitempty"`    // optional 64-hex ReceiptHash of sub-agent receipt (v3)
 }
 
 // PaymentSummary records an auditable BSV settlement attached to a paid answer.
@@ -519,7 +524,7 @@ func ParseReceiptToken(tok string) (string, error) {
 	return hex.EncodeToString(raw), nil
 }
 
-// DelegationDigestV2 computes the domain-separated 32-byte digest signed by a sub-agent delegator (§16).
+// DelegationDigestV2 computes the domain-separated 32-byte digest signed by a sub-agent delegator (§16 v2).
 func DelegationDigestV2(delegator, decision, answer string) []byte {
 	return core.DSHA256(core.Concat(
 		core.TagDelegationV2,
@@ -529,11 +534,44 @@ func DelegationDigestV2(delegator, decision, answer string) []byte {
 	))
 }
 
-func delegationDigestV2(delegator, decision, answer string) []byte {
-	return DelegationDigestV2(delegator, decision, answer)
+// DelegationDigestV3 computes the domain-separated 32-byte digest for asynchronous §16 multi-agent delegation:
+// sub-agent A' signs its own sub-decision and optional sub-transition/receipt hashes before parent A produces d_i.
+func DelegationDigestV3(delegator, decision, subTransitionHash, subReceiptHash string) []byte {
+	return core.DSHA256(core.Concat(
+		core.TagDelegationV3,
+		core.Field([]byte(strings.ToLower(strings.TrimSpace(delegator)))),
+		core.Field([]byte(strings.TrimSpace(decision))),
+		core.Field([]byte(strings.ToLower(strings.TrimSpace(subTransitionHash)))),
+		core.Field([]byte(strings.ToLower(strings.TrimSpace(subReceiptHash)))),
+	))
 }
 
-// VerifyDelegations checks every delegation signature on a receipt using strict compressed pubkey and low-S DER rules.
+// ComputeDelegationsDigest computes a canonical 64-hex commitment over Delta_i = {(A', d'_j, sigma_j)}
+// for binding inside AdjudicationTransition (Paper §16). Returns "" when dels is empty.
+func ComputeDelegationsDigest(dels []Delegation) (string, error) {
+	if len(dels) == 0 {
+		return "", nil
+	}
+	raw, err := core.EncodeCBOR(delegationsToCBOR(dels))
+	if err != nil {
+		return "", err
+	}
+	return core.ToHex(core.DSHA256(core.Concat(core.TagDelegationMapV1, raw))), nil
+}
+
+func validateOptionalHex32(name, val string) error {
+	s := strings.TrimSpace(val)
+	if s == "" {
+		return nil
+	}
+	b, err := hex.DecodeString(s)
+	if err != nil || len(b) != 32 {
+		return fmt.Errorf("reasoning: delegation %s must be 64-char hex (32 bytes)", name)
+	}
+	return nil
+}
+
+// VerifyDelegations checks every v2/v3 delegation signature on a receipt using strict compressed pubkey and low-S DER rules.
 func VerifyDelegations(r Receipt) error {
 	for _, d := range r.Delegations {
 		pub, _, err := core.ParseStrictCompressedPubKey(d.Delegator)
@@ -544,10 +582,24 @@ func VerifyDelegations(r Receipt) error {
 		if err != nil {
 			return err
 		}
-		if d.Version < 2 {
-			return fmt.Errorf("reasoning: unsupported legacy delegation version %d (v2 required)", d.Version)
+		var msg []byte
+		switch d.Version {
+		case 2:
+			msg = DelegationDigestV2(d.Delegator, d.Decision, r.Answer)
+		case 3:
+			if strings.TrimSpace(d.Decision) == "" {
+				return errors.New("reasoning: v3 delegation requires non-empty decision")
+			}
+			if err := validateOptionalHex32("subTransitionHash", d.SubTransitionHash); err != nil {
+				return err
+			}
+			if err := validateOptionalHex32("subReceiptHash", d.SubReceiptHash); err != nil {
+				return err
+			}
+			msg = DelegationDigestV3(d.Delegator, d.Decision, d.SubTransitionHash, d.SubReceiptHash)
+		default:
+			return fmt.Errorf("reasoning: unsupported delegation version %d (v2 or v3 required)", d.Version)
 		}
-		msg := delegationDigestV2(d.Delegator, d.Decision, r.Answer)
 		if !sig.Verify(msg, pub) {
 			return fmt.Errorf("reasoning: invalid delegation signature for %q", d.Decision)
 		}

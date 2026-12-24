@@ -36,6 +36,7 @@ var (
 	TagBatchMeta             = []byte("nektar:batch-meta:v1")
 	TagBatchMetaV2           = []byte("nektar:batch-meta:v2")
 	TagBatchMetaV3           = []byte("nektar:batch-meta:v3")
+	TagBatchMetaV4           = []byte("nektar:batch-meta:v4")
 	TagStateQ                = []byte("nektar:state-q:v1")
 	TagTransitionV1          = []byte("nektar:transition:v1")
 	TagAutomatonDelta        = []byte("nektar:automaton:delta:v1")
@@ -86,6 +87,9 @@ var (
 	TagProvSig               = []byte("nektar:provsig:v1")
 	TagReceiptSig            = []byte("nektar:rcptsig:v1")
 	TagDelegationV2          = []byte("nektar:delegation:v2")
+	TagDelegationV3          = []byte("nektar:delegation:v3")
+	TagDelegationMapV1       = []byte("nektar:delegation-map:v1")
+	TagCausalLinksV1         = []byte("nektar:causal-links:v1")
 
 	// MetaFlag is the 4-byte Metanet prefix ("META") pushed at the start of NektarAnchor state.
 	MetaFlag = []byte{0x4d, 0x45, 0x54, 0x41}
@@ -193,6 +197,32 @@ func ComputeBatchMetaHashWithState(treeHash, policyHash, ontologyHash, headStepS
 		pad32(ontologyHash),
 		pad32(headStepStateQ),
 		pad32(revocationSMTRoot),
+	))
+}
+
+// BatchMetaV4Input holds the named 32-byte commitments hashed into TagBatchMetaV4 (Paper §3).
+type BatchMetaV4Input struct {
+	TreeHash                  []byte
+	PolicyHash                []byte
+	OntologyHash              []byte
+	HeadStepStateQ            []byte
+	RevocationSMTRoot         []byte
+	TransitionMerkleRoot      []byte
+	AdjudicationPostStateRoot []byte
+}
+
+// ComputeBatchMetaHashV4 separates the pure TransitionRecord chain head Q from the adjudication
+// post-state root and commits the Merkle root over {h_1, ..., h_n} (Paper §3).
+func ComputeBatchMetaHashV4(in BatchMetaV4Input) []byte {
+	return DSHA256(Concat(
+		TagBatchMetaV4,
+		pad32(in.TreeHash),
+		pad32(in.PolicyHash),
+		pad32(in.OntologyHash),
+		pad32(in.HeadStepStateQ),
+		pad32(in.RevocationSMTRoot),
+		pad32(in.TransitionMerkleRoot),
+		pad32(in.AdjudicationPostStateRoot),
 	))
 }
 

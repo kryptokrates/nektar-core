@@ -18,6 +18,13 @@ func decodeTransitionExtraPairs(m map[uint64]cbor.Value, tr *TransitionRecord) e
 			return err
 		}
 	}
+	if v, ok := m[23]; ok {
+		sv, okU := v.(uint64)
+		if !okU {
+			return errors.New("transition: cbor field 23 expected uint64")
+		}
+		tr.StateVersion = sv
+	}
 	return nil
 }
 
@@ -30,6 +37,9 @@ func appendTransitionExtraPairs(m cbor.Map, tr TransitionRecord) cbor.Map {
 	}
 	if tr.SignatureHex != "" {
 		m = append(m, cbor.Pair{Key: uint64(21), Val: tr.SignatureHex})
+	}
+	if tr.StateVersion > 0 {
+		m = append(m, cbor.Pair{Key: uint64(23), Val: tr.StateVersion})
 	}
 	return m
 }

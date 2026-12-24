@@ -64,6 +64,7 @@ type ArchiveManifest struct {
 	BaseAnchorN    int64             `json:"baseAnchorN"`
 	BaseAnchorTxID string            `json:"baseAnchorTxid,omitempty"`
 	BaseStateQ     []byte            `json:"baseStateQ,omitempty"`
+	BasePhase      string            `json:"basePhase,omitempty"`
 	BaseMmrRoot    []byte            `json:"baseMmrRoot,omitempty"`
 	SelfContained  bool              `json:"selfContained,omitempty"`
 	IncludesTraces bool              `json:"includesTraces,omitempty"`
@@ -188,9 +189,12 @@ type ArchiveVerifyReport struct {
 	EncryptedVault      bool                  `json:"encryptedVault,omitempty"`
 	FilesVerified       int                   `json:"filesVerified"`
 	NotesVerified       int                   `json:"notesVerified"`
-	TracesVerified      int                   `json:"tracesVerified"`
-	TransitionsVerified int                   `json:"transitionsVerified,omitempty"`
-	AnchorsVerified     int                   `json:"anchorsVerified"`
+	TracesVerified       int                   `json:"tracesVerified"`
+	TransitionsVerified  int                   `json:"transitionsVerified,omitempty"`
+	HeadPhase            string                `json:"headPhase,omitempty"`
+	Accepting            bool                  `json:"accepting,omitempty"`
+	TransitionMerkleRoot string                `json:"transitionMerkleRoot,omitempty"`
+	AnchorsVerified      int                   `json:"anchorsVerified"`
 	SettledAnchors      int                   `json:"settledAnchors"`
 	Notes               []VerifiedArchiveNote `json:"notes,omitempty"`
 	Reason              string                `json:"reason,omitempty"`
@@ -814,10 +818,27 @@ func verifySpaceArchiveDepth(ctx context.Context, zipBytes []byte, opts ArchiveV
 		if len(baseQ) == 0 {
 			baseQ = core.Zero32Bytes()
 		}
-		if _, err := core.VerifyTransitionChain(baseQ, proof.Transitions); err != nil {
+		isFull := m.BaseAnchorN < 0 && len(m.BaseStateQ) == 0
+		res, err := core.VerifyTransitionChainWithOptions(baseQ, proof.Transitions, core.TransitionVerifyOptions{
+			BasePhase: core.AutomatonPhase(m.BasePhase),
+		})
+		if err != nil {
 			return failArchive(rep, "Merkle automaton transition replay failed: "+err.Error()), nil //nolint:nilerr // verification failure is returned in ArchiveVerifyReport
 		}
-		rep.TransitionsVerified = len(proof.Transitions)
+		if isFull && archiveHasV4AnchorMeta(proof.Anchors) && archiveAllAnchored(proof.Fragments) && !core.HasAcceptingPhase(proof.Transitions) {
+			return failArchive(rep, "Merkle automaton transition replay failed: "+core.ErrTransitionNotAccepting.Error()), nil
+		}
+		if isFull {
+			if err := verifyArchiveTransitionMerkleRoots(proof.Anchors, proof.Transitions); err != nil {
+				return failArchive(rep, "Merkle automaton transition root failed: "+err.Error()), nil //nolint:nilerr // verification failure is returned in ArchiveVerifyReport
+			}
+		}
+		rep.TransitionsVerified = res.Count
+		rep.HeadPhase = string(res.FinalPhase)
+		rep.Accepting = res.Accepting
+		if mr, mErr := merkle.ComputeTransitionMerkleRoot(proof.Transitions); mErr == nil {
+			rep.TransitionMerkleRoot = core.ToHex(mr)
+		}
 	}
 	anchorByN, heightByN, ok := verifyArchiveAnchors(ctx, m, &proof, opts, rep)
 	if !ok {

@@ -287,7 +287,7 @@ func TestArchFileSizeRatchet(t *testing.T) {
 func TestArchPackageSizeRatchet(t *testing.T) {
 	const defaultMaxPkgProdLines = 6000
 	legacyPkgCeilings := map[string]int{
-		"memengine": 19880, // +memengine/keyless.go wired across Remember/Recall/signing (arXiv:2506.13246 §7)
+		"memengine": 20020, // +memengine/automaton_lifecycle.go (arXiv:2506.13246 §3 full alphabet, HaltShard, BatchMeta v4)
 		"bstack":    16600,
 		"wallet":    13600,
 		"hub":       12500,

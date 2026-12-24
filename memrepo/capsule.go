@@ -61,6 +61,7 @@ type CapsuleHeader struct {
 	BaseAnchorN    int64       `json:"baseAnchorN"` // -1 for full capsule starting at n=0; >=0 for incremental delta
 	BaseAnchorTxID string      `json:"baseAnchorTxid,omitempty"`
 	BaseStateQ     []byte      `json:"baseStateQ,omitempty"`  // 32B q_base for incremental automaton replay
+	BasePhase      string      `json:"basePhase,omitempty"`   // finite automaton control phase at BaseStateQ
 	BaseMmrRoot    []byte      `json:"baseMmrRoot,omitempty"` // 32B MMR root at BaseAnchorN for MMRConsistencyProof
 	ExportedAt     int64       `json:"exportedAt"`
 	SelfContained  bool        `json:"selfContained,omitempty"`
@@ -82,6 +83,7 @@ type MemoryCapsule struct {
 	BaseAnchorN       int64                            `json:"baseAnchorN"`
 	BaseAnchorTxID    string                           `json:"baseAnchorTxid,omitempty"`
 	BaseStateQ        []byte                           `json:"baseStateQ,omitempty"`
+	BasePhase         string                           `json:"basePhase,omitempty"`
 	BaseMmrRoot       []byte                           `json:"baseMmrRoot,omitempty"`
 	SelfContained     bool                             `json:"selfContained,omitempty"`
 	ExportedAt        int64                            `json:"exportedAt"`
@@ -149,6 +151,9 @@ type CapsuleVerifyReport struct {
 	BlobsMissingExternal int             `json:"blobsMissingExternal,omitempty"`
 	EdgesVerified        int             `json:"edgesVerified,omitempty"`
 	TransitionsVerified  int             `json:"transitionsVerified,omitempty"`
+	HeadPhase            string          `json:"headPhase,omitempty"`
+	Accepting            bool            `json:"accepting,omitempty"`
+	TransitionMerkleRoot string          `json:"transitionMerkleRoot,omitempty"`
 	AnchorsVerified      int             `json:"anchorsVerified"`
 	SettledAnchors       int             `json:"settledAnchors"`
 	TrailerVerified      bool            `json:"trailerVerified"`

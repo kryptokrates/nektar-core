@@ -678,9 +678,8 @@ func (s *Service) verifyReceiptShardTransitions(rcp *reasoning.Receipt, out *Rec
 			}
 			records = append(records, dec)
 		}
-		if _, err := core.VerifyTransitionChain(core.Zero32Bytes(), records); err != nil {
-			out.Verdict = "red"
-			out.OK = false
+		if err := s.verifyShardTransitionsAccepting(ref.Shard, records); err != nil {
+			out.Verdict, out.OK = "red", false
 			out.Reason = fmt.Sprintf("shard %s automaton transition chain invalid: %v", ref.Shard, err)
 			return false
 		}

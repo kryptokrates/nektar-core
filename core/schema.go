@@ -163,6 +163,8 @@ func IsAcceptingAutomatonPhase(p AutomatonPhase) bool {
 }
 
 // EvalAutomatonPhase evaluates the deterministic finite control transition delta(cur, sym) -> (next, ok).
+// Genesis only accepts ingestion symbols (remember/snapshot); halted is a terminal sink; halt is only
+// reachable from accepting states anchored/grounded.
 func EvalAutomatonPhase(cur AutomatonPhase, sym AutomatonSymbol) (AutomatonPhase, bool) {
 	if cur == "" {
 		cur = AutomatonPhaseGenesis
@@ -171,7 +173,12 @@ func EvalAutomatonPhase(cur AutomatonPhase, sym AutomatonSymbol) (AutomatonPhase
 		return "", false
 	}
 	switch cur {
-	case AutomatonPhaseGenesis, AutomatonPhaseIngested, AutomatonPhaseAnchored, AutomatonPhaseGrounded, AutomatonPhaseRevised:
+	case AutomatonPhaseGenesis:
+		if sym == AutomatonSymRemember || sym == AutomatonSymSnapshot {
+			return AutomatonPhaseIngested, true
+		}
+		return "", false
+	case AutomatonPhaseIngested, AutomatonPhaseAnchored, AutomatonPhaseGrounded, AutomatonPhaseRevised:
 	default:
 		return "", false
 	}
@@ -212,6 +219,7 @@ type TransitionRecord struct {
 	ToPhase      string      `json:"toPhase,omitempty"`      // finite control target state q_j in Q
 	SignerPub    string      `json:"signerPub,omitempty"`    // 33B compressed signer pubkey hex
 	SignatureHex string      `json:"signatureHex,omitempty"` // strict low-S DER ECDSA signature hex
+	StateVersion uint64      `json:"stateVersion,omitempty"` // 0 = legacy NextStepStateQ, 2 = NextStepStateQWithControl
 	Hash         []byte      `json:"h,omitempty"`            // 32B DSHA256(TagTransitionV1 || CBOR(body))
 	Extra        []cbor.Pair `json:"-"`                      // preserved non-critical odd CBOR extension keys
 }
@@ -281,6 +289,7 @@ var transitionKnownKeys = func() map[uint64]struct{} {
 	m[17] = struct{}{}
 	m[19] = struct{}{}
 	m[21] = struct{}{}
+	m[23] = struct{}{}
 	return m
 }()
 
@@ -362,9 +371,11 @@ type transitionChainCursor struct {
 	prevShard    string
 	curPhase     AutomatonPhase
 	phaseTracked bool
+	firstSigner  string
+	lastSigner   string
 }
 
-func verifySingleTransitionStep(i int, tr TransitionRecord, cur *transitionChainCursor, expectedSignerPub string) error {
+func verifySingleTransitionStep(i int, tr TransitionRecord, cur *transitionChainCursor, opts TransitionVerifyOptions) error {
 	if i > 0 && tr.Seq != cur.prevSeq+1 {
 		return fmt.Errorf("transition[%d] seq=%d: expected contiguous seq %d", i, tr.Seq, cur.prevSeq+1)
 	}
@@ -373,10 +384,6 @@ func verifySingleTransitionStep(i int, tr TransitionRecord, cur *transitionChain
 	}
 	if len(tr.PrevStateQ) != 32 || !EqualBytes(tr.PrevStateQ, cur.curQ) {
 		return fmt.Errorf("transition[%d] seq=%d: prevStateQ link broken", i, tr.Seq)
-	}
-	wantNextQ, err := NextStepStateQ(tr.PrevStateQ, tr.InputDigest, tr.CommitHash, tr.TreeHash, tr.PolicyHash, tr.OntologyHash)
-	if err != nil || len(tr.NextStateQ) != 32 || !EqualBytes(tr.NextStateQ, wantNextQ) {
-		return fmt.Errorf("transition[%d] seq=%d: nextStateQ mismatch: %w", i, tr.Seq, err)
 	}
 	if tr.FromPhase == "" || tr.Symbol == "" || tr.ToPhase == "" {
 		return fmt.Errorf("transition[%d] seq=%d: missing mandatory finite automaton phase/symbol fields", i, tr.Seq)
@@ -388,12 +395,20 @@ func verifySingleTransitionStep(i int, tr TransitionRecord, cur *transitionChain
 	if wantPhase, okP := EvalAutomatonPhase(fromP, sym); !okP || wantPhase != toP {
 		return fmt.Errorf("transition[%d] seq=%d: invalid finite automaton delta(%q, %q) -> %q", i, tr.Seq, fromP, sym, toP)
 	}
+	wantNextQ, err := expectedNextStateQForRecord(tr)
+	if err != nil || len(tr.NextStateQ) != 32 || !EqualBytes(tr.NextStateQ, wantNextQ) {
+		return fmt.Errorf("transition[%d] seq=%d: nextStateQ mismatch: %w", i, tr.Seq, err)
+	}
 	cur.curPhase, cur.phaseTracked = toP, true
 	if wantHash, hErr := ComputeTransitionHash(tr); hErr != nil || len(tr.Hash) != 32 || !EqualBytes(tr.Hash, wantHash) {
 		return fmt.Errorf("transition[%d] seq=%d: hash mismatch: %w", i, tr.Seq, hErr)
 	}
-	if sErr := VerifyTransitionSignature(tr, expectedSignerPub); sErr != nil {
+	if sErr := VerifyTransitionSignature(tr, opts.ExpectedSignerPub); sErr != nil {
 		return fmt.Errorf("transition[%d] seq=%d: signature invalid: %w", i, tr.Seq, sErr)
+	}
+	signer := strings.ToLower(strings.TrimSpace(tr.SignerPub))
+	if err := checkTransitionSignerContinuity(i, tr.Seq, signer, cur, opts); err != nil {
+		return err
 	}
 	cur.curQ, cur.prevSeq, cur.prevShard = wantNextQ, tr.Seq, tr.Shard
 	return nil
@@ -402,22 +417,23 @@ func verifySingleTransitionStep(i int, tr TransitionRecord, cur *transitionChain
 // VerifyTransitionChain replays an ordered slice of TransitionRecords starting from baseQ
 // (Zero32Bytes() when baseQ is empty), mandating each record's CBOR commitment hash, PrevStateQ
 // continuity, contiguous Seq/Shard progression, finite control delta(FromPhase, Symbol) = ToPhase,
-// strict low-S DER ECDSA signature, and deterministic NextStepStateQ transition (Paper §2-§3).
+// strict low-S DER ECDSA signature, signer continuity, and deterministic NextStepStateQ transition (Paper §2-§3).
 func VerifyTransitionChain(baseQ []byte, records []TransitionRecord) ([]byte, error) {
-	return VerifyTransitionChainForSigner(baseQ, records, "")
+	res, err := VerifyTransitionChainWithOptions(baseQ, records, TransitionVerifyOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return res.FinalQ, nil
 }
 
 // VerifyTransitionChainForSigner is like VerifyTransitionChain and additionally pins every
 // record's SignerPub to expectedSignerPub when non-empty.
 func VerifyTransitionChainForSigner(baseQ []byte, records []TransitionRecord, expectedSignerPub string) ([]byte, error) {
-	initQ := pad32(baseQ)
-	cur := transitionChainCursor{curQ: initQ, curPhase: AutomatonPhaseGenesis, phaseTracked: EqualBytes(initQ, Zero32Bytes())}
-	for i, tr := range records {
-		if err := verifySingleTransitionStep(i, tr, &cur, expectedSignerPub); err != nil {
-			return nil, err
-		}
+	res, err := VerifyTransitionChainWithOptions(baseQ, records, TransitionVerifyOptions{ExpectedSignerPub: expectedSignerPub})
+	if err != nil {
+		return nil, err
 	}
-	return cur.curQ, nil
+	return res.FinalQ, nil
 }
 
 // Fragment is the canonical unit of Nektar verifiable memory: (d, p, H(d|p), E(d)),

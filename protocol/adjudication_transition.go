@@ -61,12 +61,21 @@ type AdjudicationTransition struct {
 	Detached          bool                `json:"detached,omitempty"`          // true for stateless zero-retention paid verdicts (Seq=0, PreStateRoot=64x0, never chained)
 	IssuerSeq         uint64              `json:"issuerSeq,omitempty"`         // strictly monotonic 1..M node-global issuance counter across all shards
 	IssuerLogRoot     string              `json:"issuerLogRoot,omitempty"`     // 64-hex rolling transparency commitment R_k preventing Stock-Scam cherry-picking
+	CausalLinksDigest string              `json:"causalLinksDigest,omitempty"` // 64-hex §16 commitment over structured CausalLinks C(d_k)
+	DelegationsDigest string              `json:"delegationsDigest,omitempty"` // 64-hex §16 commitment over signed multi-agent Delegation map Delta_i
 }
 
 // ComputeAdjudicationInputDigest computes deterministic sigma_i = DSHA256("nektar:adj-input:v2" || query || atAnchor || ctxAttrs).
 // Nil and empty map[string]string{} normalize identically to nil ("null") so empty-context fixtures
 // and JSON round-trips hash deterministically.
 func ComputeAdjudicationInputDigest(queryAtom string, atAnchor int64, ctxAttrs map[string]string) (string, error) {
+	return ComputeAdjudicationInputDigestWithFacts(queryAtom, atAnchor, ctxAttrs, nil)
+}
+
+// ComputeAdjudicationInputDigestWithFacts computes deterministic sigma_i = H(I_i) (Paper §16),
+// preserving bit-identical output with ComputeAdjudicationInputDigest when queryFacts is empty
+// and canonically committing ephemeral input_*/req_*/case_* queryFacts when non-empty.
+func ComputeAdjudicationInputDigestWithFacts(queryAtom string, atAnchor int64, ctxAttrs map[string]string, queryFacts []string) (string, error) {
 	if len(ctxAttrs) == 0 {
 		ctxAttrs = nil
 	}
@@ -78,13 +87,28 @@ func ComputeAdjudicationInputDigest(queryAtom string, atAnchor int64, ctxAttrs m
 	// Encode signed int64 deterministically as two's complement uint64 little-endian.
 	uAnchor := uint64(atAnchor) // #nosec G115 -- deterministic wire representation of signed int64
 	copy(anchorBytes[:], core.U64LE(uAnchor))
-	d := core.DSHA256(core.Concat(
+	parts := [][]byte{
 		[]byte("nektar:adj-input:v2"),
 		core.Field([]byte(strings.TrimSpace(queryAtom))),
 		anchorBytes[:],
 		core.Field(ctxRaw),
-	))
-	return core.ToHex(d), nil
+	}
+	if len(queryFacts) > 0 {
+		norm := make([]string, 0, len(queryFacts))
+		for _, f := range queryFacts {
+			if s := strings.TrimSpace(f); s != "" {
+				norm = append(norm, s)
+			}
+		}
+		if len(norm) > 0 {
+			factsRaw, fErr := core.CanonicalJSON(norm)
+			if fErr != nil {
+				return "", fErr
+			}
+			parts = append(parts, []byte("query_facts:v1"), core.Field(factsRaw))
+		}
+	}
+	return core.ToHex(core.DSHA256(core.Concat(parts...))), nil
 }
 
 // ComputeAdjudicationPostStateRoot deterministically computes q_i from the transition's committed roots and digests.
@@ -128,6 +152,20 @@ func ComputeAdjudicationPostStateRoot(t AdjudicationTransition) (string, error) 
 		// preserving bit-identical PostStateRoot hashes for all stateful transitions.
 		parts = append(parts, []byte("detached:v1"), core.Field([]byte(strings.TrimSpace(t.ID))))
 	}
+	if causalDig := strings.TrimSpace(t.CausalLinksDigest); causalDig != "" {
+		if err := validateHex32Lower("causalLinksDigest", causalDig); err != nil {
+			return "", err
+		}
+		rawCausal, _ := hex.DecodeString(causalDig)
+		parts = append(parts, []byte("causal:v1"), rawCausal)
+	}
+	if delDig := strings.TrimSpace(t.DelegationsDigest); delDig != "" {
+		if err := validateHex32Lower("delegationsDigest", delDig); err != nil {
+			return "", err
+		}
+		rawDel, _ := hex.DecodeString(delDig)
+		parts = append(parts, []byte("delegations:v1"), rawDel)
+	}
 	return core.ToHex(core.DSHA256(core.Concat(parts...))), nil
 }
 
@@ -170,6 +208,12 @@ func EncodeUnsignedAdjudicationCBOR(t AdjudicationTransition) ([]byte, error) {
 	if logRoot := strings.ToLower(strings.TrimSpace(t.IssuerLogRoot)); logRoot != "" {
 		m = append(m, cbor.Map{{Key: uint64(22), Val: logRoot}}...)
 	}
+	if causalDig := strings.ToLower(strings.TrimSpace(t.CausalLinksDigest)); causalDig != "" {
+		m = append(m, cbor.Map{{Key: uint64(23), Val: causalDig}}...)
+	}
+	if delDig := strings.ToLower(strings.TrimSpace(t.DelegationsDigest)); delDig != "" {
+		m = append(m, cbor.Map{{Key: uint64(24), Val: delDig}}...)
+	}
 	return cbor.Encode(m)
 }
 
@@ -190,6 +234,8 @@ func FinalizeAdjudicationTransition(
 	signDigest func(digest32 []byte) ([]byte, error),
 ) (AdjudicationTransition, error) {
 	t.IssuerLogRoot = strings.ToLower(strings.TrimSpace(t.IssuerLogRoot))
+	t.CausalLinksDigest = strings.ToLower(strings.TrimSpace(t.CausalLinksDigest))
+	t.DelegationsDigest = strings.ToLower(strings.TrimSpace(t.DelegationsDigest))
 	if _, err := PrepareAdjudicationForIssuerLog(&t); err != nil {
 		return AdjudicationTransition{}, err
 	}

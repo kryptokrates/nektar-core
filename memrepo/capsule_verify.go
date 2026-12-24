@@ -216,20 +216,7 @@ func verifyCapsuleObjects(cap *MemoryCapsule, opts CapsuleVerifyOpts, rep *Capsu
 }
 
 func verifyCapsuleTransitions(cap *MemoryCapsule, rep *CapsuleVerifyReport) bool {
-	if len(cap.Transitions) == 0 {
-		return true
-	}
-	baseQ := cap.BaseStateQ
-	if len(baseQ) == 0 {
-		baseQ = core.Zero32Bytes()
-	}
-	if _, err := core.VerifyTransitionChain(baseQ, cap.Transitions); err != nil {
-		rep.OK = false
-		rep.Reason = fmt.Sprintf("merkle automaton transition replay failed: %v", err)
-		return false
-	}
-	rep.TransitionsVerified = len(cap.Transitions)
-	return true
+	return verifyCapsuleAutomaton(cap, rep)
 }
 
 type anchorChainCursor struct {

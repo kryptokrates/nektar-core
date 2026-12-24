@@ -258,8 +258,8 @@ func extractAnchorHeaderFields(metaJSON []byte) (headerHex string, headerTime in
 }
 
 func (s *Service) buildAnchorBatchMetaStruct(shard string, prevStateQ, mmrRoot []byte) ([]byte, store.BatchAnchorMeta) {
-	var treeHashBytes, policyHashBytes, ontologyHashBytes, stepQBytes []byte
-	var treeHex, policyHex, ontologyHex, stepQHex, identityRootHex string
+	var treeHashBytes, policyHashBytes, ontologyHashBytes, stepQBytes, adjQBytes []byte
+	var treeHex, policyHex, ontologyHex, stepQHex, adjQHex, identityRootHex string
 	if latestCommits, cErr := s.db.ListMemCommits(shard, "", 1); cErr == nil && len(latestCommits) > 0 && latestCommits[0].TreeHash != "" {
 		treeHex = latestCommits[0].TreeHash
 		treeHashBytes = decodeHex32(treeHex)
@@ -272,36 +272,40 @@ func (s *Service) buildAnchorBatchMetaStruct(shard string, prevStateQ, mmrRoot [
 		ontologyHex = oh
 		ontologyHashBytes = decodeHex32(ontologyHex)
 	}
+	if trRow, qErr := s.db.GetLatestTransition(shard); qErr == nil && trRow.NextQ != "" {
+		if b := decodeHex32(trRow.NextQ); b != nil && !core.EqualBytes(b, core.Zero32Bytes()) {
+			stepQHex, stepQBytes = trRow.NextQ, b
+		}
+	}
 	if adjQ, _, adjErr := s.db.LatestAdjudicationPostStateRoot(shard); adjErr == nil && adjQ != "" {
 		if b := decodeHex32(adjQ); b != nil && !core.EqualBytes(b, core.Zero32Bytes()) {
-			stepQHex = adjQ
-			stepQBytes = b
+			adjQHex, adjQBytes = adjQ, b
 		}
 	}
-	if len(stepQBytes) == 0 {
-		if trRow, qErr := s.db.GetLatestTransition(shard); qErr == nil && trRow.NextQ != "" {
-			if b := decodeHex32(trRow.NextQ); b != nil && !core.EqualBytes(b, core.Zero32Bytes()) {
-				stepQHex = trRow.NextQ
-				stepQBytes = b
-			}
-		}
-	}
+	trRootHex := s.computeShardTransitionMerkleRoot(shard)
+	trRootBytes := decodeHex32(trRootHex)
 	if idAnchors, iErr := s.db.ListAnchorSummaries(IdentityShard); iErr == nil && len(idAnchors) > 0 {
 		identityRootHex = idAnchors[len(idAnchors)-1].RootHex
 	}
 	smtRootHex := s.RevocationSMTRoot()
 	smtRootBytes := decodeHex32(smtRootHex)
-	metaHash := core.ComputeBatchMetaHashWithState(treeHashBytes, policyHashBytes, ontologyHashBytes, stepQBytes, smtRootBytes)
+	metaHash := core.ComputeBatchMetaHashV4(core.BatchMetaV4Input{
+		TreeHash: treeHashBytes, PolicyHash: policyHashBytes, OntologyHash: ontologyHashBytes,
+		HeadStepStateQ: stepQBytes, RevocationSMTRoot: smtRootBytes,
+		TransitionMerkleRoot: trRootBytes, AdjudicationPostStateRoot: adjQBytes,
+	})
 	meta := store.BatchAnchorMeta{
-		Version:           3,
-		TreeHash:          treeHex,
-		PolicyHash:        policyHex,
-		OntologyHash:      ontologyHex,
-		HeadStepStateQ:    stepQHex,
-		RevocationSMTRoot: smtRootHex,
-		IdentityRootHex:   identityRootHex,
-		PrevStateQ:        core.ToHex(prevStateQ),
-		MmrRoot:           core.ToHex(mmrRoot),
+		Version:                   4,
+		TreeHash:                  treeHex,
+		PolicyHash:                policyHex,
+		OntologyHash:              ontologyHex,
+		HeadStepStateQ:            stepQHex,
+		RevocationSMTRoot:         smtRootHex,
+		TransitionMerkleRoot:      trRootHex,
+		AdjudicationPostStateRoot: adjQHex,
+		IdentityRootHex:           identityRootHex,
+		PrevStateQ:                core.ToHex(prevStateQ),
+		MmrRoot:                   core.ToHex(mmrRoot),
 	}
 	return metaHash, meta
 }
@@ -682,6 +686,7 @@ func (s *Service) AnchorShard(ctx context.Context, shard string) (retBatch *stor
 			return nil, fmt.Errorf("memory: mark adjudication transitions anchored: %w", mErr)
 		}
 	}
+	s.emitAnchorTransition(ctx, shard, batch)
 	s.recordAnchorTag(ctx, shard, batch)
 	s.invalidateProjectionCache()
 	return &batch, nil

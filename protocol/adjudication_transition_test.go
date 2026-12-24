@@ -98,3 +98,127 @@ func TestAdjudicationTransitionDetachedValidationAndChainReject(t *testing.T) {
 		t.Fatal("expected VerifyAdjudicationChain to reject detached transition")
 	}
 }
+
+func TestAdjudicationTransitionS16InputFactsCausalLinksAndDelegations(t *testing.T) {
+	priv, err := ec.NewPrivateKey()
+	if err != nil {
+		t.Fatalf("NewPrivateKey: %v", err)
+	}
+	pubHex := hex.EncodeToString(priv.PubKey().Compressed())
+	signFn := func(digest32 []byte) ([]byte, error) {
+		sig, sErr := priv.Sign(digest32)
+		if sErr != nil {
+			return nil, sErr
+		}
+		return sig.Serialize(), nil
+	}
+
+	// 1. ComputeAdjudicationInputDigestWithFacts is bit-identical to legacy when queryFacts is empty or whitespace.
+	baseDig, err := ComputeAdjudicationInputDigest(`allow("tx1")`, 42, map[string]string{"env": "prod"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyFactsDig, err := ComputeAdjudicationInputDigestWithFacts(`allow("tx1")`, 42, map[string]string{"env": "prod"}, []string{"  ", ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if baseDig != emptyFactsDig {
+		t.Fatalf("expected bit-identical inputDigest when queryFacts empty: %s vs %s", baseDig, emptyFactsDig)
+	}
+	withFactsDig, err := ComputeAdjudicationInputDigestWithFacts(`allow("tx1")`, 42, map[string]string{"env": "prod"}, []string{`input_amount("tx1", 500).`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withFactsDig == baseDig {
+		t.Fatal("expected non-empty queryFacts to change inputDigest")
+	}
+	mutFactsDig, err := ComputeAdjudicationInputDigestWithFacts(`allow("tx1")`, 42, map[string]string{"env": "prod"}, []string{`input_amount("tx1", 501).`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mutFactsDig == withFactsDig {
+		t.Fatal("expected 1-byte queryFacts mutation to change inputDigest")
+	}
+
+	// 2. ComputeCausalLinksDigest determinism, role validation, and tamper sensitivity.
+	emptyCausal, err := ComputeCausalLinksDigest(nil)
+	if err != nil || emptyCausal != "" {
+		t.Fatalf("expected empty causal digest, got %q err=%v", emptyCausal, err)
+	}
+	if _, err := ComputeCausalLinksDigest([]CausalLink{{Ref: "finance#1"}}); err == nil {
+		t.Fatal("expected missing CausalRole to fail closed")
+	}
+	links := []CausalLink{
+		{DecisionHash: strings.Repeat("1", 64), Role: CausalRolePriorDecision},
+		{Delegator: pubHex, DecisionHash: strings.Repeat("2", 64), Role: CausalRoleDelegation},
+		{Ref: "finance#7", Role: CausalRoleRefines},
+		{Ref: "finance#3", Role: CausalRolePremise},
+		{Ref: "rule:r1", Role: CausalRoleInferenceStep},
+		{Ref: "branch:guarded", Role: CausalRoleConditionalBranch},
+	}
+	causalDig, err := ComputeCausalLinksDigest(links)
+	if err != nil || len(causalDig) != 64 {
+		t.Fatalf("ComputeCausalLinksDigest: %q err=%v", causalDig, err)
+	}
+	delDig := strings.Repeat("7", 64)
+
+	// 3. Finalize & verify transition binding CausalLinksDigest + DelegationsDigest into PostStateRoot & CBOR.
+	baseTr := AdjudicationTransition{
+		Shard:            "finance",
+		Seq:              1,
+		PreStateRoot:     strings.Repeat("0", 64),
+		QueryAtom:        `allow("tx1")`,
+		AtAnchor:         42,
+		InputDigest:      withFactsDig,
+		ABoxRoot:         strings.Repeat("a", 64),
+		RulesRoot:        strings.Repeat("b", 64),
+		PolicyRoot:       strings.Repeat("c", 64),
+		ClearanceRoot:    strings.Repeat("d", 64),
+		Verdict:          VerdictProven,
+		DerivationDigest: strings.Repeat("e", 64),
+		OutputDigest:     strings.Repeat("f", 64),
+		TimestampMS:      1797400001000,
+	}
+	noS16, err := FinalizeAdjudicationTransition(baseTr, pubHex, signFn)
+	if err != nil {
+		t.Fatalf("Finalize(no s16): %v", err)
+	}
+	s16In := baseTr
+	s16In.CausalLinksDigest = strings.ToUpper(causalDig)
+	s16In.DelegationsDigest = strings.ToUpper(delDig)
+	withS16, err := FinalizeAdjudicationTransition(s16In, pubHex, signFn)
+	if err != nil {
+		t.Fatalf("Finalize(with s16): %v", err)
+	}
+	if withS16.CausalLinksDigest != causalDig || withS16.DelegationsDigest != delDig {
+		t.Fatalf("expected lowercase normalization of s16 digests: %+v", withS16)
+	}
+	if withS16.PostStateRoot == noS16.PostStateRoot {
+		t.Fatal("expected CausalLinksDigest & DelegationsDigest to change PostStateRoot")
+	}
+	if err := VerifyAdjudicationTransition(withS16, pubHex); err != nil {
+		t.Fatalf("VerifyAdjudicationTransition(withS16): %v", err)
+	}
+
+	// 4. Tampering with either digest MUST fail closed.
+	tampCausal := withS16
+	tampCausal.CausalLinksDigest = strings.Repeat("5", 64)
+	if err := VerifyAdjudicationTransition(tampCausal, pubHex); err == nil {
+		t.Fatal("expected tampered CausalLinksDigest to fail verification")
+	}
+	tampDel := withS16
+	tampDel.DelegationsDigest = strings.Repeat("6", 64)
+	if err := VerifyAdjudicationTransition(tampDel, pubHex); err == nil {
+		t.Fatal("expected tampered DelegationsDigest to fail verification")
+	}
+	badHex := baseTr
+	badHex.CausalLinksDigest = "xyz"
+	if _, err := ComputeAdjudicationPostStateRoot(badHex); err == nil {
+		t.Fatal("expected non-64-hex CausalLinksDigest to fail closed")
+	}
+	badDelHex := baseTr
+	badDelHex.DelegationsDigest = "1234"
+	if _, err := ComputeAdjudicationPostStateRoot(badDelHex); err == nil {
+		t.Fatal("expected non-64-hex DelegationsDigest to fail closed")
+	}
+}

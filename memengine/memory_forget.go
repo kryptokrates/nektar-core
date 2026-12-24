@@ -329,11 +329,18 @@ func appendTombstoneTransitionTx(ctx context.Context, s *Service, rtx *store.Rep
 		core.Field([]byte(strconv.FormatInt(p.seq, 10))),
 		core.Field([]byte(p.recHDP)),
 	))
+	fromPhase, fpErr := resolvePrevAutomatonPhase(prevTrBody)
+	if fpErr != nil {
+		return fpErr
+	}
+	if fromPhase == core.AutomatonPhaseHalted {
+		return core.ErrShardHalted
+	}
 	trRow, _, trErr := buildStepTransition(stepTransitionSpec{
 		shard:        p.shard,
 		nextTrSeq:    nextTrSeq,
 		prevQBytes:   prevQBytes,
-		fromPhase:    resolvePrevAutomatonPhase(prevTrBody),
+		fromPhase:    fromPhase,
 		symbol:       core.AutomatonSymForget,
 		inputDigest:  tombInput,
 		commitHash:   commitHash,

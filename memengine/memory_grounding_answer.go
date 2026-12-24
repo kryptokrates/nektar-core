@@ -324,6 +324,7 @@ func (s *Service) GroundedAnswer(ctx context.Context, in GroundedAnswerInput) (*
 	if err != nil {
 		return nil, err
 	}
+	s.emitGroundedTransitions(ctx, refs, rcpHash)
 
 	verifyURL := formatVerifyURL(s.verifyBaseURL, tok)
 	footer := fmt.Sprintf("receipt: %s\nverify: %s", tok, verifyURL)
