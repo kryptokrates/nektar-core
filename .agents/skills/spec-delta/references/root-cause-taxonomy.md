@@ -77,7 +77,7 @@ When running `spec-delta` across `nektar` + `../nektar-core` + `../nektar-memory
    - Do all `.zip` export callers (`cli`, HTTP export, `PublishLawBook`, `PublishDefaultPackToHub`) omit node-global `PolicyDAG` rules on non-owner/public exports?
    - Does `VerifyLawBookZip` run monotonicity, consistency, and **non-empty canonical derivation equality** checks (`len(Derivations) == 0` must not skip validation)?
 3. **Pillar 3 (`03-scoped-handoff-keyrings.md`):**
-   - Do `OpenWithKeyRing` and `EvaluateLawBookWithKeyRing` default to **`SchemeV4GGM` (`clka-ggm-brc369-v4`)** (distinct from legacy `SchemeV3`), hold zero master-key / wallet reference, enforce `ExpiresAt` + `AllowOwnerVaultInternal` gating, and zeroize intermediate 32-byte key buffers via `defer core.Zero32Array(...)`?
+   - Do `OpenWithKeyRing` and `EvaluateLawBookWithKeyRing` default to **`SchemeGGM` (`clka-ggm-brc369`)**, hold zero master-key / wallet reference, enforce `ExpiresAt` + `AllowOwnerVaultInternal` gating, and zeroize intermediate 32-byte key buffers via `defer core.Zero32Array(...)`?
 4. **Pillar 4 (`04-bsv-brain-pack-exchange.md`):**
    - Does `BRC105RequestValidator` run *before* spending/recording `x-bsv-payment` on every paid HTTP endpoint?
    - Do `BRC-105` Live Oracle & 3-Payer Anti-Poisoning Community Pool checkouts bind payment proof, checkout token, and query hash (commercial `.zip` / `DisclosureSale` selling is intentionally removed)?
