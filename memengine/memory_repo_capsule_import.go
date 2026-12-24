@@ -258,6 +258,9 @@ func persistCapsuleFragmentsAndCommitsTx(
 				f.Supersedes = 0
 			}
 		}
+		if len(f.DerivedFromIDs) > 0 {
+			f.DerivedFromIDs = memrepo.RebindDerivedFromIDs(f.DerivedFromIDs, capObj.Repo, targetRepo, localSeqByOriginSeq)
+		}
 		if isForeignImport {
 			// Never trust a foreign capsule's self-declared Distilled flag (prevents autonomous resale laundering).
 			f.Distilled = false

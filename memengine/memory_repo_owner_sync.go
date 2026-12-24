@@ -67,10 +67,15 @@ func (s *Service) ExportOwnerSyncCapsuleFiltered(
 		if f.Forgotten {
 			continue
 		}
-		if len(f.KeyedMeta) > 0 {
+		if strings.TrimSpace(f.Domain) != "" {
+			domainsByHDP[strings.ToLower(strings.TrimSpace(f.HDP))] = strings.TrimSpace(f.Domain)
+		} else if len(f.KeyedMeta) > 0 {
 			var env lattice.SealedEnvelope
 			if json.Unmarshal(f.KeyedMeta, &env) == nil && strings.TrimSpace(env.Domain) != "" {
-				domainsByHDP[strings.ToLower(strings.TrimSpace(f.HDP))] = strings.TrimSpace(env.Domain)
+				d := strings.TrimSpace(env.Domain)
+				f.Domain = d
+				capObj.Fragments[i] = f
+				domainsByHDP[strings.ToLower(strings.TrimSpace(f.HDP))] = d
 			}
 		}
 		if f.LatticeEpoch > 0 && len(f.Data) == 0 {
@@ -130,11 +135,12 @@ func (s *Service) resealSyncedFragment(
 	if f.Forgotten || len(f.Data) == 0 {
 		return f, nil
 	}
-	dom := lattice.DefaultDomain
-	if domainsByHDP != nil {
-		if d := strings.TrimSpace(domainsByHDP[strings.ToLower(strings.TrimSpace(f.HDP))]); d != "" {
-			dom = d
-		}
+	dom := strings.TrimSpace(f.Domain)
+	if dom == "" && domainsByHDP != nil {
+		dom = strings.TrimSpace(domainsByHDP[strings.ToLower(strings.TrimSpace(f.HDP))])
+	}
+	if dom == "" {
+		dom = lattice.DefaultDomain
 	}
 	plain := append([]byte(nil), f.Data...)
 	sctx := s.buildLatticeSealContext(repo, "fragment:"+f.Class, f.CreatedAt)

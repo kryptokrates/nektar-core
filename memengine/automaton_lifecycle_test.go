@@ -40,8 +40,8 @@ func TestAutomatonLifecycleAnchorGroundHaltAndV4MerkleRoot(t *testing.T) {
 	if err := json.Unmarshal(batch.BatchMetaJSON, &meta); err != nil {
 		t.Fatalf("unmarshal BatchMetaJSON: %v", err)
 	}
-	if meta.Version != 4 || len(meta.TransitionMerkleRoot) != 64 || len(meta.HeadStepStateQ) != 64 {
-		t.Fatalf("expected v4 BatchAnchorMeta with TransitionMerkleRoot & HeadStepStateQ, got %+v", meta)
+	if meta.Version < 4 || len(meta.TransitionMerkleRoot) != 64 || len(meta.HeadStepStateQ) != 64 {
+		t.Fatalf("expected v4+ BatchAnchorMeta with TransitionMerkleRoot & HeadStepStateQ, got %+v", meta)
 	}
 	rep2, err := svc.VerifyShardChain("s3-shard")
 	if err != nil || !rep2.OK || rep2.HeadPhase != string(core.AutomatonPhaseAnchored) || !rep2.Accepting {

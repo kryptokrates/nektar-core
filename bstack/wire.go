@@ -89,7 +89,7 @@ func (p MarketPayload) IsUnknownExtensionKind() bool {
 		return true
 	}
 	switch p.Kind {
-	case KindWant, KindOffer, KindAttestation, KindRetirement, KindLawBookRelease:
+	case KindWant, KindOffer, KindAttestation, KindRetirement, KindLawBookRelease, KindAnchorHead:
 		return false
 	default:
 		return p.KindNum >= 5 && p.KindNum%2 == 1
@@ -280,6 +280,9 @@ func EncodePayload(p MarketPayload) ([]byte, error) {
 	case KindLawBookRelease:
 		kindNum = KindNumLawBookRelease
 		magic = MagicMarket
+	case KindAnchorHead:
+		kindNum = KindNumAnchorHead
+		magic = MagicMarket
 	default:
 		if p.KindNum >= 5 && p.KindNum <= 255 {
 			kindNum = p.KindNum
@@ -394,6 +397,11 @@ func DecodePayload(b []byte) (MarketPayload, error) {
 			return MarketPayload{}, record.ErrMagic
 		}
 		kind = KindLawBookRelease
+	case KindNumAnchorHead:
+		if string(matchedMagic) != string(MagicMarket) {
+			return MarketPayload{}, record.ErrMagic
+		}
+		kind = KindAnchorHead
 	default:
 		if kindNum%2 == 0 {
 			return MarketPayload{}, fmt.Errorf("%w: %d", ErrUnknownCriticalKind, kindNum)

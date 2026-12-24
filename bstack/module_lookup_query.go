@@ -38,6 +38,7 @@ type MarketQuery struct {
 	Pub               string       `json:"pub,omitempty"`
 	BuyerPub          string       `json:"buyerPub,omitempty"`
 	SubjectPub        string       `json:"subjectPub,omitempty"`
+	ShardTag          string       `json:"shardTag,omitempty"`
 	SinceMs           int64        `json:"sinceMs,omitempty"`
 	SinceSeq          int64        `json:"sinceSeq,omitempty"`
 	AfterSeq          int64        `json:"afterSeq,omitempty"`
@@ -103,6 +104,9 @@ func (f *compiledMarketFilter) matchesIdentity(rec indexedRecord) bool {
 	if q.SubjectPub != "" && !strings.EqualFold(rec.subjectPub, q.SubjectPub) {
 		return false
 	}
+	if q.ShardTag != "" && !strings.EqualFold(rec.shardTag, strings.TrimSpace(q.ShardTag)) {
+		return false
+	}
 	if q.SinceMs > 0 && rec.admittedAt < q.SinceMs {
 		return false
 	}
@@ -151,6 +155,9 @@ func (s *MarketLookupService) selectCandidateSetLocked(f *compiledMarketFilter) 
 	}
 	if f.q.Pub != "" {
 		considerSet(s.byPub[f.q.Pub])
+	}
+	if f.q.ShardTag != "" {
+		considerSet(s.byShardTag[strings.ToLower(strings.TrimSpace(f.q.ShardTag))])
 	}
 	if f.q.SubjectPub != "" {
 		considerSet(s.bySubjectPub[strings.ToLower(strings.TrimSpace(f.q.SubjectPub))])

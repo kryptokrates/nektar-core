@@ -9,7 +9,6 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 	"github.com/lightwebinc/bcommon/cbor"
 
-	verifycore "github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
@@ -19,9 +18,11 @@ import (
 )
 
 const (
-	// CapsuleFormatVersion identifies the canonical Open Memory Archive schema version.
-	CapsuleFormatVersion = verifycore.ArchiveFormatV2
-	// MaxCapsuleDecodedBytes bounds in-memory decoded Space archive payloads (256 MiB).
+	// CapsuleFormatVersion identifies the standard JSON shard bundle format.
+	CapsuleFormatVersion = "nektar-bundle/json"
+	// CapsuleEncryptedFormat identifies the standard AES-256-GCM encrypted JSON bundle wrapper.
+	CapsuleEncryptedFormat = "nektar-bundle-encrypted/json"
+	// MaxCapsuleDecodedBytes bounds in-memory decoded bundle payloads (256 MiB).
 	MaxCapsuleDecodedBytes = 256 << 20
 	// CapsuleBlobChunkSize is the maximum binary chunk size (1 MiB).
 	CapsuleBlobChunkSize = 1 << 20
@@ -165,9 +166,9 @@ type CapsuleVerifyReport struct {
 	Reason               string          `json:"reason,omitempty"`
 }
 
-// IsArchiveBytes reports whether raw is a standard Open Memory Archive (.zip) or vault .zip.
+// IsArchiveBytes reports whether raw is a standard JSON shard bundle (plaintext or encrypted envelope).
 func IsArchiveBytes(raw []byte) bool {
-	return verifycore.IsNektarArchiveZIP(raw)
+	return isJSONBundleBytes(raw)
 }
 
 // IsCapsuleBytes reports whether raw is a Nektar Open Memory Archive (.zip).
@@ -267,7 +268,7 @@ func VerifyCapsuleWithOpts(
 	return rep, nil
 }
 
-// VerifyCapsuleStream decodes and verifies an Open Memory Archive (.zip) directly from an io.Reader stream.
+// VerifyCapsuleStream decodes and verifies a standard JSON shard bundle directly from an io.Reader stream.
 func VerifyCapsuleStream(ctx context.Context, r io.Reader, opts CapsuleVerifyOpts) (*MemoryCapsule, *CapsuleVerifyReport, error) {
 	cap, encrypted, err := readCapsuleStreamInternal(r, opts)
 	if err != nil {

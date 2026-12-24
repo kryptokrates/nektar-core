@@ -62,9 +62,10 @@ type MarketTopicManager struct {
 	Net       string
 	Topic     string
 	Nibble    string
-	Outpoints FundingOutpointTracker
-	Deny      *policy.DenyList
-	Now       func() time.Time
+	Outpoints        FundingOutpointTracker
+	Deny             *policy.DenyList
+	VerifyAnchorHead func(ctx context.Context, ad AnchorHeadAd, net string) error
+	Now              func() time.Time
 }
 
 func (m *MarketTopicManager) now() time.Time {
@@ -180,6 +181,12 @@ func TopicMatchesPayload(expectedNet, expectedTopic string, p MarketPayload) boo
 			return false
 		}
 		return topicMatchesAd(expectedNet, expectedTopic, []string{sr.Release.Shard}, sr.Release.RulesRoot)
+	case KindAnchorHead:
+		ad, err := DecodeAnchorHeadPayload(p.Body)
+		if err != nil {
+			return false
+		}
+		return topicMatchesAd(expectedNet, expectedTopic, []string{ad.ShardTag}, "")
 	default:
 		return false
 	}
@@ -200,6 +207,18 @@ func ValidateMarketPayload(p MarketPayload, expectedNet, expectedTopic string, n
 		return validateRetirementPayload(p.Body, expectedNet, expectedTopic, nowMs, maxExp)
 	case KindLawBookRelease:
 		return validateLawBookReleasePayload(p.Body, expectedNet, expectedTopic, nowMs, maxExp)
+	case KindAnchorHead:
+		ad, err := DecodeAnchorHeadPayload(p.Body)
+		if err != nil {
+			return err
+		}
+		if !netsCompatible(expectedNet, ad.Net) {
+			return fmt.Errorf("anchor_head net %q != %q", ad.Net, expectedNet)
+		}
+		if expectedTopic != "" && !isCustomHallTopic(expectedTopic) && !topicMatchesAd(expectedNet, expectedTopic, []string{ad.ShardTag}, "") {
+			return errors.New("anchor_head shardTag does not match topic lane")
+		}
+		return nil
 	default:
 		return fmt.Errorf("unsupported market kind %q", p.Kind)
 	}
@@ -468,6 +487,11 @@ func ExtractPayloadIdentity(p MarketPayload) ([]byte, error) {
 			return nil, fmt.Errorf("invalid lawbook_release CBOR: %w", err)
 		}
 		pubHex = sr.Release.Pub
+	case KindAnchorHead:
+		if _, err := DecodeAnchorHeadPayload(p.Body); err != nil {
+			return nil, fmt.Errorf("invalid anchor_head CBOR: %w", err)
+		}
+		return nil, nil
 	default:
 		return nil, fmt.Errorf("unsupported market kind %q", p.Kind)
 	}
@@ -574,6 +598,12 @@ func VerifyMarketCarrier(tx *transaction.Transaction, expectedNet, expectedTopic
 	p, err := DecodePayload(c.Payload)
 	if err != nil {
 		return 0, MarketPayload{}, err
+	}
+	if p.Kind == KindAnchorHead {
+		if err := ValidateMarketPayload(p, expectedNet, expectedTopic, now); err != nil {
+			return 0, MarketPayload{}, err
+		}
+		return c.OutputIndex, p, nil
 	}
 	idBytes, err := ExtractPayloadIdentity(p)
 	if err != nil {
@@ -752,6 +782,17 @@ func (m *MarketTopicManager) Precheck(ctx context.Context) context.Context {
 	err := shared.err
 	if err == nil && !TopicMatchesPayload(m.Net, m.Topic, shared.payload) {
 		err = errors.New("market payload domain or ontology does not match topic lane")
+	}
+	if err == nil && shared.payload.Kind == KindAnchorHead {
+		ad, decErr := DecodeAnchorHeadPayload(shared.payload.Body)
+		switch {
+		case decErr != nil:
+			err = decErr
+		case m.VerifyAnchorHead != nil:
+			err = m.VerifyAnchorHead(ctx, ad, m.Net)
+		case isLiveMarketNet(m.Net):
+			err = errors.New("anchor_head SPV verifier not configured on live hub")
+		}
 	}
 	return context.WithValue(ctx, marketPrecheckKey{m}, &marketPrecheckVerdict{txid: txidHex, vout: shared.vout, err: err})
 }

@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -35,10 +34,12 @@ const (
 
 	// MaxSyncStagingBytes bounds total partial multi-chunk staging bytes on disk (128 MiB).
 	MaxSyncStagingBytes = 128 << 20
-
-	syncPayloadMagic    = "NKSZ"
-	maxDomainsJSONBytes = 16 << 20
 )
+
+type standardSyncEnvelope struct {
+	Domains map[string]string `json:"domains,omitempty"`
+	Payload []byte            `json:"payload"`
+}
 
 var syncTransferIDRe = regexp.MustCompile(`^[0-9a-f]{32,64}$`)
 
@@ -47,81 +48,63 @@ func IsValidSyncTransferID(id string) bool {
 	return syncTransferIDRe.MatchString(strings.ToLower(strings.TrimSpace(id)))
 }
 
-// PackSyncPayload packs domainsByHDP (gzip-compressed JSON) and the Open Memory Archive (.zip)
-// into a single self-delimiting NKSZ binary blob so even 50,000-fragment domain maps never
-// overflow outer JSON frame headers.
-func PackSyncPayload(domains map[string]string, archiveZip []byte) (payload []byte, payloadSHA256, transferID string, err error) {
-	if len(archiveZip) == 0 {
-		return nil, "", "", errors.New("sync chunk: empty archive payload")
+// PackSyncPayload packs domainsByHDP and raw shard bundle bytes into a standard gzip-compressed
+// RFC 8259 JSON envelope (RFC 1952 gzip) with zero custom binary headers.
+func PackSyncPayload(domains map[string]string, bundleBytes []byte) (payload []byte, payloadSHA256, transferID string, err error) {
+	if len(bundleBytes) == 0 {
+		return nil, "", "", errors.New("sync chunk: empty payload")
 	}
-	var domBuf bytes.Buffer
-	if len(domains) > 0 {
-		domJSON, mErr := json.Marshal(domains)
-		if mErr != nil {
-			return nil, "", "", fmt.Errorf("sync chunk: marshal domains: %w", mErr)
-		}
-		gz, gErr := gzip.NewWriterLevel(&domBuf, gzip.BestSpeed)
-		if gErr != nil {
-			return nil, "", "", gErr
-		}
-		if _, wErr := gz.Write(domJSON); wErr != nil {
-			_ = gz.Close()
-			return nil, "", "", wErr
-		}
-		if cErr := gz.Close(); cErr != nil {
-			return nil, "", "", cErr
-		}
+	rawJSON, err := json.Marshal(standardSyncEnvelope{
+		Domains: domains,
+		Payload: bundleBytes,
+	})
+	if err != nil {
+		return nil, "", "", fmt.Errorf("sync chunk: marshal payload: %w", err)
 	}
-	domCompressed := domBuf.Bytes()
-	totalLen := 4 + 4 + len(domCompressed) + len(archiveZip)
-	if totalLen > MaxSyncPayloadBytes {
-		return nil, "", "", fmt.Errorf("sync chunk: payload size %d exceeds max %d bytes", totalLen, MaxSyncPayloadBytes)
+	var outBuf bytes.Buffer
+	gz, err := gzip.NewWriterLevel(&outBuf, gzip.BestSpeed)
+	if err != nil {
+		return nil, "", "", err
 	}
-	out := make([]byte, totalLen)
-	copy(out[:4], syncPayloadMagic)
-	binary.BigEndian.PutUint32(out[4:8], uint32(len(domCompressed))) //nolint:gosec // bounded by MaxSyncPayloadBytes
-	copy(out[8:8+len(domCompressed)], domCompressed)
-	copy(out[8+len(domCompressed):], archiveZip)
-
+	if _, err := gz.Write(rawJSON); err != nil {
+		_ = gz.Close()
+		return nil, "", "", err
+	}
+	if err := gz.Close(); err != nil {
+		return nil, "", "", err
+	}
+	out := outBuf.Bytes()
+	if len(out) > MaxSyncPayloadBytes {
+		return nil, "", "", fmt.Errorf("sync chunk: payload size %d exceeds max %d bytes", len(out), MaxSyncPayloadBytes)
+	}
 	sum := sha256.Sum256(out)
 	payloadSHA256 = hex.EncodeToString(sum[:])
 	transferID = payloadSHA256[:32]
 	return out, payloadSHA256, transferID, nil
 }
 
-// UnpackSyncPayload decodes a verified NKSZ binary blob back into domainsByHDP and raw archive .zip bytes.
-func UnpackSyncPayload(payload []byte) (domains map[string]string, archiveZip []byte, err error) {
-	if len(payload) < 8 || string(payload[:4]) != syncPayloadMagic {
-		return nil, nil, errors.New("sync chunk: invalid NKSZ payload header")
+// UnpackSyncPayload decodes a standard gzip-compressed JSON sync envelope back into domainsByHDP and payload bytes.
+func UnpackSyncPayload(payload []byte) (domains map[string]string, bundleBytes []byte, err error) {
+	gz, err := gzip.NewReader(bytes.NewReader(payload))
+	if err != nil {
+		return nil, nil, fmt.Errorf("sync chunk: gunzip payload: %w", err)
 	}
-	domLen := int(binary.BigEndian.Uint32(payload[4:8]))
-	if domLen < 0 || 8+domLen > len(payload) {
-		return nil, nil, errors.New("sync chunk: truncated NKSZ domains header")
+	rawJSON, rErr := io.ReadAll(io.LimitReader(gz, int64(MaxSyncPayloadBytes)+1))
+	_ = gz.Close()
+	if rErr != nil {
+		return nil, nil, fmt.Errorf("sync chunk: read gzip payload: %w", rErr)
 	}
-	if domLen > 0 {
-		gz, gErr := gzip.NewReader(bytes.NewReader(payload[8 : 8+domLen]))
-		if gErr != nil {
-			return nil, nil, fmt.Errorf("sync chunk: gunzip domains: %w", gErr)
-		}
-		domJSON, rErr := io.ReadAll(io.LimitReader(gz, maxDomainsJSONBytes+1))
-		_ = gz.Close()
-		if rErr != nil {
-			return nil, nil, fmt.Errorf("sync chunk: read domains: %w", rErr)
-		}
-		if len(domJSON) > maxDomainsJSONBytes {
-			return nil, nil, errors.New("sync chunk: domains map exceeds safety cap")
-		}
-		if err := json.Unmarshal(domJSON, &domains); err != nil {
-			return nil, nil, fmt.Errorf("sync chunk: decode domains: %w", err)
-		}
+	if len(rawJSON) > MaxSyncPayloadBytes {
+		return nil, nil, errors.New("sync chunk: decompressed payload exceeds safety cap")
 	}
-	zipBytes := payload[8+domLen:]
-	if len(zipBytes) == 0 {
-		return nil, nil, errors.New("sync chunk: empty archive bytes inside NKSZ payload")
+	var env standardSyncEnvelope
+	if err := json.Unmarshal(rawJSON, &env); err != nil {
+		return nil, nil, fmt.Errorf("sync chunk: decode payload JSON: %w", err)
 	}
-	outZip := make([]byte, len(zipBytes))
-	copy(outZip, zipBytes)
-	return domains, outZip, nil
+	if len(env.Payload) == 0 {
+		return nil, nil, errors.New("sync chunk: empty payload inside sync envelope")
+	}
+	return env.Domains, env.Payload, nil
 }
 
 // EncodeSyncShardChunks packs (domains, archiveZip) and splits it into 1..N uniform 160 KiB

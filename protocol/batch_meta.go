@@ -23,7 +23,7 @@ const (
 // so verifiers can recompute NektarAnchor.StateHash and confirm policyHash, headStepStateQ,
 // transitionMerkleRoot, adjudicationPostStateRoot, and revocationSmtRoot are consensus-committed on BSV L1.
 type BatchAnchorMeta struct {
-	Version                   int             `json:"v"` // 1 = v1, 2 = legacy v2, 3 = v3, 4 = v4 (Paper §3 transitionMerkleRoot + split adj root)
+	Version                   int             `json:"v"` // 1..4 legacy/v4, 5 = v5 (+ blinded fragment invalidation SupersededSMTRoot)
 	TreeHash                  string          `json:"treeHash,omitempty"`
 	PolicyHash                string          `json:"policyHash,omitempty"`
 	OntologyHash              string          `json:"ontologyHash,omitempty"`
@@ -31,6 +31,7 @@ type BatchAnchorMeta struct {
 	RevocationSMTRoot         string          `json:"revocationSmtRoot,omitempty"`
 	TransitionMerkleRoot      string          `json:"transitionMerkleRoot,omitempty"`
 	AdjudicationPostStateRoot string          `json:"adjudicationPostStateRoot,omitempty"`
+	SupersededSMTRoot         string          `json:"supersededSmtRoot,omitempty"`
 	IdentityRootHex           string          `json:"identityRootHex,omitempty"`
 	PrevStateQ        string          `json:"prevStateQ,omitempty"`
 	MmrRoot           string          `json:"mmrRoot,omitempty"`
@@ -80,7 +81,8 @@ func RecomputeBatchMetaHash(rawJSON []byte) ([]byte, bool) {
 	smtB, ok5 := decodeMetaHex32(m.RevocationSMTRoot)
 	trRootB, ok6 := decodeMetaHex32(m.TransitionMerkleRoot)
 	adjRootB, ok7 := decodeMetaHex32(m.AdjudicationPostStateRoot)
-	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 {
+	supSMTB, ok8 := decodeMetaHex32(m.SupersededSMTRoot)
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 || !ok8 {
 		return nil, false
 	}
 	if m.Version == 1 && len(stepQB) == 0 && len(smtB) == 0 {
@@ -88,6 +90,14 @@ func RecomputeBatchMetaHash(rawJSON []byte) ([]byte, bool) {
 	}
 	if m.Version == 2 && len(smtB) == 0 {
 		return recomputeLegacyMainnetV2BatchMetaHash(rawJSON, treeB, polB, ontB, stepQB)
+	}
+	if m.Version >= 5 || len(supSMTB) > 0 {
+		return core.ComputeBatchMetaHashV5(core.BatchMetaV5Input{
+			TreeHash: treeB, PolicyHash: polB, OntologyHash: ontB,
+			HeadStepStateQ: stepQB, RevocationSMTRoot: smtB,
+			TransitionMerkleRoot: trRootB, AdjudicationPostStateRoot: adjRootB,
+			SupersededSMTRoot: supSMTB,
+		}), true
 	}
 	if m.Version >= 4 || len(trRootB) > 0 || len(adjRootB) > 0 {
 		return core.ComputeBatchMetaHashV4(core.BatchMetaV4Input{

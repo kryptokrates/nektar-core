@@ -92,7 +92,10 @@ func TestSyncChunkTamperRejectionAndStalePrune(t *testing.T) {
 	stageDir := filepath.Join(t.TempDir(), "staging")
 	asm := NewSyncChunkAssembler(stageDir)
 
-	bigZip := bytes.Repeat([]byte("tamper-check-data-"), 25000) // ~450 KiB -> 3 chunks
+	bigZip := make([]byte, 450<<10) // incompressible 450 KiB -> >=3 chunks even after standard gzip
+	if _, err := rand.Read(bigZip); err != nil {
+		t.Fatalf("rand.Read: %v", err)
+	}
 	chunks, tid, _, err := EncodeSyncShardChunks(SyncDeltaEnvelope{Shard: "audit"}, nil, bigZip)
 	if err != nil || len(chunks) < 3 {
 		t.Fatalf("expected >=3 chunks, got %d err=%v", len(chunks), err)

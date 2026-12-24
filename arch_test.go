@@ -224,7 +224,6 @@ func TestArchFileSizeRatchet(t *testing.T) {
 		defaultMaxProdLines = 750
 	)
 	legacyFileLineCeilings := map[string]int{
-		"archive/space_archive.go":                901,
 		"bstack/bfinger_record.go":                941,
 		"bstack/blogs_stream.go":                  1091,
 		"bstack/bsecret_vault.go":                 850,
@@ -240,7 +239,6 @@ func TestArchFileSizeRatchet(t *testing.T) {
 		"memengine/memory_anchor.go":              1114,
 		"memengine/memory_grounding_verify.go":    944,
 		"memengine/memory_repo_capsule_import.go": 862,
-		"memrepo/archive_zip.go":                  972,
 		"p2pgasp/mesh.go":                         1160,
 		"testkit/overlay.go":                      802,
 		"wallet/engine_brc100_actions.go":         895,
@@ -287,7 +285,7 @@ func TestArchFileSizeRatchet(t *testing.T) {
 func TestArchPackageSizeRatchet(t *testing.T) {
 	const defaultMaxPkgProdLines = 6000
 	legacyPkgCeilings := map[string]int{
-		"memengine": 20020, // +memengine/automaton_lifecycle.go (arXiv:2506.13246 §3 full alphabet, HaltShard, BatchMeta v4)
+		"memengine": 20040, // +memengine/automaton_lifecycle.go (§3) + Wave 2 DerivedFromIDs/keyless compat
 		"bstack":    16600,
 		"wallet":    13600,
 		"hub":       12500,

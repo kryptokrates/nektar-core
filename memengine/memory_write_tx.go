@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/kryptokrates/nektar-core/core"
@@ -60,7 +61,9 @@ func (s *Service) buildRememberCommitBlobs(relPath string, p rememberTxParams) (
 		case rec.LatticeEpoch > 0:
 			msg = fmt.Sprintf("lattice: encrypted commit (%s)", relPath)
 		default:
-			msg = summarizeCommitText(p.in.Text, relPath)
+			// Never copy raw fragment plaintext into immutable signed CommitObject.Message;
+			// forgotten or zone-filtered exports preserve CommitObject headers verbatim.
+			msg = fmt.Sprintf("fragment: commit (%s)", relPath)
 		}
 	}
 	if p.in.PreserveTree {
@@ -166,6 +169,9 @@ func (s *Service) persistRememberTx(ctx context.Context, rtx *store.RepoTx, p re
 	}
 
 	rec := p.rec
+	if rec.Domain == "" {
+		rec.Domain = strings.TrimSpace(p.in.Domain)
+	}
 	if blobObj != nil {
 		rec.BlobHash = blobObj.BlobHash
 	}
@@ -242,6 +248,11 @@ func (s *Service) persistRememberTx(ctx context.Context, rtx *store.RepoTx, p re
 
 	if err := rtx.SaveMemCommit(rowFromCommit(cObj)); err != nil {
 		return rememberTxOutcome{}, err
+	}
+	if rawC, mErr := json.Marshal(cObj); mErr == nil {
+		if oErr := rtx.PutMemObject(cObj.CommitHash, "commit", rawC, cObj.Timestamp); oErr != nil {
+			return rememberTxOutcome{}, oErr
+		}
 	}
 	if err := rtx.CompareAndSwapMemBranch(store.MemBranchRow{
 		Repo: cObj.Repo, Branch: cObj.Branch, HeadCommit: cObj.CommitHash,

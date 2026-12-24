@@ -16,12 +16,12 @@ import (
 	"time"
 )
 
-const maxHubPackZipBytes = 4 << 20 // 4 MiB cap per published default/expert Rules .zip
+const maxHubPackBytes = 4 << 20 // 4 MiB cap per published default/expert Rules JSON snapshot
 
 var hubPackIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // HubRulebookPack is a signed, verifiable Rules pack hosted on a Nektar Hub.
-// Clients NEVER trust the Hub blindly: every downloaded .zip is independently verified
+// Clients NEVER trust the Hub blindly: every downloaded JSON snapshot is independently verified
 // offline via verifycore (signature, manifest roots, and Mangle stratification).
 type HubRulebookPack struct {
 	ID              string            `json:"id"`
@@ -72,9 +72,9 @@ func (n *Node) initPacksFromDisk() {
 		if jErr := json.Unmarshal(raw, &meta); jErr != nil || !hubPackIDRe.MatchString(meta.ID) {
 			continue
 		}
-		zipPath := filepath.Join(dir, meta.ID+".zip")
-		if zb, zErr := os.ReadFile(zipPath); zErr == nil && len(zb) > 0 {
-			n.packZips[meta.ID] = zb
+		packPath := filepath.Join(dir, meta.ID+".lawbook.json")
+		if pb, pErr := os.ReadFile(packPath); pErr == nil && len(pb) > 0 {
+			n.packZips[meta.ID] = pb
 		}
 		n.packs[meta.ID] = meta
 	}
@@ -102,7 +102,7 @@ func (n *Node) savePack(meta HubRulebookPack, zipBytes []byte) error {
 			return err
 		}
 		if len(zipBytes) > 0 {
-			if err := os.WriteFile(filepath.Join(dir, meta.ID+".zip"), zipBytes, 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, meta.ID+".lawbook.json"), zipBytes, 0o600); err != nil {
 				return err
 			}
 		}
@@ -165,7 +165,7 @@ func (n *Node) handlePublishPack(w http.ResponseWriter, r *http.Request) {
 		Pack      HubRulebookPack `json:"pack"`
 		ZipBase64 string          `json:"zipBase64"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, maxHubPackZipBytes*2)).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxHubPackBytes*2)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("decode pack request: %v", err)})
 		return
 	}
@@ -175,7 +175,7 @@ func (n *Node) handlePublishPack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Pack.PriceSats > 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "commercial .zip pack pricing is disabled; pack.priceSats must be 0"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "commercial pack pricing is disabled; pack.priceSats must be 0"})
 		return
 	}
 	if strings.TrimSpace(req.Pack.Title) == "" {
@@ -191,8 +191,8 @@ func (n *Node) handlePublishPack(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("invalid zipBase64: %v", err)})
 			return
 		}
-		if len(dec) > maxHubPackZipBytes {
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "pack zip exceeds 4 MiB limit"})
+		if len(dec) > maxHubPackBytes {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "pack payload exceeds 4 MiB limit"})
 			return
 		}
 		zipBytes = dec

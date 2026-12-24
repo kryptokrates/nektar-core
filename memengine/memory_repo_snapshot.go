@@ -500,6 +500,11 @@ func (s *Service) commitFileSnapshotTx(
 	if err := rtx.SaveMemCommit(rowFromCommit(finalized)); err != nil {
 		return memrepo.CommitObject{}, err
 	}
+	if rawC, mErr := json.Marshal(finalized); mErr == nil {
+		if oErr := rtx.PutMemObject(finalized.CommitHash, "commit", rawC, finalized.Timestamp); oErr != nil {
+			return memrepo.CommitObject{}, oErr
+		}
+	}
 	if err := rtx.CompareAndSwapMemBranch(store.MemBranchRow{
 		Repo:           finalized.Repo,
 		Branch:         finalized.Branch,

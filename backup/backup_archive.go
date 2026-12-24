@@ -477,16 +477,12 @@ func writeEncryptedArchiveFile(
 	return outSize, hex.EncodeToString(outHasher.Sum(nil)), nil
 }
 
+// Standard NDJSON preamble: compact RFC 8259 JSON envelope header followed by '\n' and the encrypted tar.zst stream.
 func writeArchivePreamble(outWriter io.Writer, hdrJSON []byte) error {
-	if _, err := outWriter.Write([]byte(archiveMagic)); err != nil {
+	if _, err := outWriter.Write(hdrJSON); err != nil {
 		return err
 	}
-	var lenBuf [4]byte
-	binary.BigEndian.PutUint32(lenBuf[:], uint32(len(hdrJSON)))
-	if _, err := outWriter.Write(lenBuf[:]); err != nil {
-		return err
-	}
-	_, err := outWriter.Write(hdrJSON)
+	_, err := outWriter.Write([]byte{'\n'})
 	return err
 }
 

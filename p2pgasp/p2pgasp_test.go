@@ -3,6 +3,7 @@ package p2pgasp
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"maps"
@@ -810,9 +811,12 @@ func TestBulkStreamDoesNotBlockSmallLiveEdit(t *testing.T) {
 		t.Fatalf("DialDirect: %v", err)
 	}
 
-	// Stream a 1.2 MiB multi-chunk transfer (8 x 160 KiB chunks on ONE QUIC uni-stream)
+	// Stream an incompressible 1.2 MiB multi-chunk transfer (>=7 x 160 KiB chunks on ONE QUIC uni-stream)
 	// concurrently with a 2 KiB single-chunk live edit on the fast control stream!
-	bulkPayload := bytes.Repeat([]byte("H"), 1200<<10)
+	bulkPayload := make([]byte, 1200<<10)
+	if _, rErr := rand.Read(bulkPayload); rErr != nil {
+		t.Fatal(rErr)
+	}
 	bulkChunks, _, _, err := bstack.EncodeSyncShardChunks(bstack.SyncDeltaEnvelope{
 		Kind: "shard_delta", WriterPub: pubA, DeviceID: grpA.LocalDeviceID,
 		Shard: "huge-history", Branch: "main", HeadCommit: "bulk-1",

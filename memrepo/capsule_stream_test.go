@@ -219,7 +219,7 @@ func TestCapsuleAEADOuterEnvelope(t *testing.T) {
 	_, rep, err := VerifyCapsuleStream(ctx, bytes.NewReader(raw), CapsuleVerifyOpts{
 		MemoryMode: true,
 		UnwrapDEK: func(hdr CapsuleEnvelopeHeader) ([]byte, error) {
-			if hdr.Cipher != "AES-256-GCM" || hdr.Compression != "zip-deflate" {
+			if hdr.Cipher != "AES-256-GCM" || hdr.Compression != "none" {
 				return nil, errors.New("unexpected header metadata")
 			}
 			return xorWrap(hdr.WrappedDEK), nil

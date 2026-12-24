@@ -289,13 +289,24 @@ func (s *Service) buildAnchorBatchMetaStruct(shard string, prevStateQ, mmrRoot [
 	}
 	smtRootHex := s.RevocationSMTRoot()
 	smtRootBytes := decodeHex32(smtRootHex)
-	metaHash := core.ComputeBatchMetaHashV4(core.BatchMetaV4Input{
+	supSMTRootHex := merkle.DefaultEmptySupersessionSMTRootHex()
+	if frags, fErr := s.db.ListFragments(shard); fErr == nil && len(frags) > 0 {
+		in := make([]protocol.SupersessionFragInput, len(frags))
+		for i, f := range frags {
+			in[i] = protocol.SupersessionFragInput{Shard: f.Shard, Seq: f.Seq, BatchN: f.BatchN, Leaf: f.Leaf, Supersedes: f.Supersedes, Forgotten: f.Forgotten, Provenance: f.Provenance}
+		}
+		tree, _ := protocol.BuildSupersessionSMT(shard, in, -1)
+		supSMTRootHex = tree.RootHex()
+	}
+	supSMTRootBytes := decodeHex32(supSMTRootHex)
+	metaHash := core.ComputeBatchMetaHashV5(core.BatchMetaV5Input{
 		TreeHash: treeHashBytes, PolicyHash: policyHashBytes, OntologyHash: ontologyHashBytes,
 		HeadStepStateQ: stepQBytes, RevocationSMTRoot: smtRootBytes,
 		TransitionMerkleRoot: trRootBytes, AdjudicationPostStateRoot: adjQBytes,
+		SupersededSMTRoot: supSMTRootBytes,
 	})
 	meta := store.BatchAnchorMeta{
-		Version:                   4,
+		Version:                   5,
 		TreeHash:                  treeHex,
 		PolicyHash:                policyHex,
 		OntologyHash:              ontologyHex,
@@ -303,6 +314,7 @@ func (s *Service) buildAnchorBatchMetaStruct(shard string, prevStateQ, mmrRoot [
 		RevocationSMTRoot:         smtRootHex,
 		TransitionMerkleRoot:      trRootHex,
 		AdjudicationPostStateRoot: adjQHex,
+		SupersededSMTRoot:         supSMTRootHex,
 		IdentityRootHex:           identityRootHex,
 		PrevStateQ:                core.ToHex(prevStateQ),
 		MmrRoot:                   core.ToHex(mmrRoot),

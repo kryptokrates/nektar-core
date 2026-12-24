@@ -37,6 +37,7 @@ var (
 	TagBatchMetaV2           = []byte("nektar:batch-meta:v2")
 	TagBatchMetaV3           = []byte("nektar:batch-meta:v3")
 	TagBatchMetaV4           = []byte("nektar:batch-meta:v4")
+	TagBatchMetaV5           = []byte("nektar:batch-meta:v5")
 	TagStateQ                = []byte("nektar:state-q:v1")
 	TagTransitionV1          = []byte("nektar:transition:v1")
 	TagAutomatonDelta        = []byte("nektar:automaton:delta:v1")
@@ -44,6 +45,11 @@ var (
 	TagAutomatonEvent        = []byte("nektar:automaton:event:v1")
 	TagRevocationSMTLeaf     = []byte("nektar:smt:leaf:v1")
 	TagRevocationSMTNode     = []byte("nektar:smt:node:v1")
+	TagSupersessionSMTLeaf   = []byte("nektar:superseded-smt:leaf:v1")
+	TagSupersessionSMTNode   = []byte("nektar:superseded-smt:node:v1")
+	TagSupersessionKey       = []byte("nektar:superseded-key:v1")
+	TagSupersessionVal       = []byte("nektar:superseded-val:v1")
+	TagAnchorShardTag        = []byte("nektar:anchor-tag:v1")
 	TagRotationCertV1        = []byte("nektar:rotcert:v1")
 	TagAuditBundleV1         = []byte("nektar:audit-bundle:v1")
 	TagDerivationV1          = []byte("nektar:derivation:v1")
@@ -224,6 +230,63 @@ func ComputeBatchMetaHashV4(in BatchMetaV4Input) []byte {
 		pad32(in.TransitionMerkleRoot),
 		pad32(in.AdjudicationPostStateRoot),
 	))
+}
+
+// BatchMetaV5Input extends BatchMetaV4Input with the blinded 256-bit fragment invalidation SMT root.
+type BatchMetaV5Input struct {
+	TreeHash                  []byte
+	PolicyHash                []byte
+	OntologyHash              []byte
+	HeadStepStateQ            []byte
+	RevocationSMTRoot         []byte
+	TransitionMerkleRoot      []byte
+	AdjudicationPostStateRoot []byte
+	SupersededSMTRoot         []byte
+}
+
+// ComputeBatchMetaHashV5 commits SupersededSMTRoot alongside all v4 commitments inside
+// NektarAnchor.StateHash (Q_n) with zero Rúnar covenant script change.
+func ComputeBatchMetaHashV5(in BatchMetaV5Input) []byte {
+	return DSHA256(Concat(
+		TagBatchMetaV5,
+		pad32(in.TreeHash),
+		pad32(in.PolicyHash),
+		pad32(in.OntologyHash),
+		pad32(in.HeadStepStateQ),
+		pad32(in.RevocationSMTRoot),
+		pad32(in.TransitionMerkleRoot),
+		pad32(in.AdjudicationPostStateRoot),
+		pad32(in.SupersededSMTRoot),
+	))
+}
+
+// ComputeAnchorShardTag derives the pseudonymous public overlay tag for a shard from its genesis
+// NektarAnchor txid so private Space names never leak on public ls_nektar hubs.
+func ComputeAnchorShardTag(genesisAnchorTxID []byte) string {
+	return ToHex(DSHA256(Concat(TagAnchorShardTag, pad32(genesisAnchorTxID))))
+}
+
+// ComputeSupersessionKey blinds a fragment's 32-byte Leaf digest into its 256-bit invalidation SMT key.
+func ComputeSupersessionKey(fragmentLeaf []byte) [32]byte {
+	raw := DSHA256(Concat(TagSupersessionKey, pad32(fragmentLeaf)))
+	var out [32]byte
+	copy(out[:], raw)
+	return out
+}
+
+// ComputeSupersessionValue encodes a monotonic status bitmask (byte 0) and blinded replacement leaf
+// commitment (bytes 1..31) into a 32-byte invalidation SMT value. Zero status returns the empty value.
+func ComputeSupersessionValue(status uint8, replacementLeaf []byte) [32]byte {
+	if status == 0 {
+		return [32]byte{}
+	}
+	var out [32]byte
+	out[0] = status
+	if len(replacementLeaf) == 32 {
+		sum := DSHA256(Concat(TagSupersessionVal, []byte{status}, replacementLeaf))
+		copy(out[1:], sum[:31])
+	}
+	return out
 }
 
 // ChainStateQ computes the consensus-enforced NektarAnchor Merkle Automaton state hash:

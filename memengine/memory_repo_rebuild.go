@@ -48,6 +48,7 @@ func (s *Service) RebuildMemRepoProjection(shard string) (int, error) {
 		if row.Branch == "" {
 			row.Branch = "main"
 		}
+		row.Seq = f.Seq
 		row.AnchorTxID = f.AnchorTxID
 		row.AnchorN = f.BatchN
 		if err := s.db.SaveMemCommit(row); err != nil {
@@ -56,12 +57,26 @@ func (s *Service) RebuildMemRepoProjection(shard string) (int, error) {
 		latestByBranch[row.Branch] = cObj
 		rebuilt++
 	}
+	if err := s.db.RebuildShardFragmentEdges(sh); err != nil {
+		return rebuilt, err
+	}
+	var genPub, genID string
+	if existingBr, bErr := s.db.GetMemBranch(sh, "main"); bErr == nil {
+		genPub, genID = existingBr.GenesisPub, existingBr.GenesisShardID
+	}
+	if genID == "" {
+		if anchors, aErr := s.db.ListAnchors(sh); aErr == nil && len(anchors) > 0 {
+			genID = anchors[0].ShardID
+		}
+	}
 	for br, head := range latestByBranch {
+		brGenPub, brGenID := genPub, genID
+		if cur, bErr := s.db.GetMemBranch(sh, br); bErr == nil && cur.GenesisShardID != "" {
+			brGenPub, brGenID = cur.GenesisPub, cur.GenesisShardID
+		}
 		if err := s.db.UpsertMemBranch(store.MemBranchRow{
-			Repo:       sh,
-			Branch:     br,
-			HeadCommit: head.CommitHash,
-			UpdatedAt:  head.Timestamp,
+			Repo: sh, Branch: br, HeadCommit: head.CommitHash,
+			GenesisPub: brGenPub, GenesisShardID: brGenID, UpdatedAt: head.Timestamp,
 		}); err != nil {
 			return rebuilt, err
 		}

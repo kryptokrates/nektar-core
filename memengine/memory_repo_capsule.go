@@ -556,6 +556,18 @@ func (s *Service) collectSingleCapsuleLineage(ctx context.Context, shard string,
 				}
 			}
 		}
+		for _, idStr := range cur.DerivedFromIDs {
+			sp, sqStr, hasHash := strings.Cut(strings.TrimSpace(idStr), "#")
+			if !hasHash {
+				sp, sqStr = shard, strings.TrimSpace(idStr)
+			}
+			if sp == "" || sp == shard {
+				var pSeq int64
+				if _, sErr := fmt.Sscanf(sqStr, "%d", &pSeq); sErr == nil && pSeq > 0 {
+					parentSeqs = append(parentSeqs, pSeq)
+				}
+			}
+		}
 		for _, pSeq := range parentSeqs {
 			if _, seen := bySeq[pSeq]; seen {
 				continue

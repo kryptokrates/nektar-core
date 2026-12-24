@@ -54,7 +54,7 @@ jobs:
           go test -run=^$ -fuzz=FuzzParseReceiptToken -fuzztime=15s ./receipt
           go test -run=^$ -fuzz=FuzzDecodeTripleCBOR -fuzztime=15s ./receipt
           go test -run=^$ -fuzz=FuzzParseNTripleLine -fuzztime=15s ./receipt
-          go test -run=^$ -fuzz=FuzzVerifySpaceArchive -fuzztime=15s ./archive
+          # Space archive fuzzing removed with standard JSON migration.
           go test -run=^$ -fuzz=FuzzCompileILangUnit -fuzztime=15s ./ilangcore
           go test -run=^$ -fuzz=FuzzParseDecimalToBPS -fuzztime=15s ./ilangcore
           go test -run=^$ -fuzz=FuzzScrubSecretsAndPII -fuzztime=15s ./guard

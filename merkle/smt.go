@@ -64,6 +64,14 @@ type SMTProof struct {
 // (e.g. SHA256(pubKey)) to 32-byte revocation metadata digests (§19).
 type SparseMerkleTree struct {
 	entries map[[32]byte][32]byte
+	domain  *smtDomain
+}
+
+func (t *SparseMerkleTree) effDomain() smtDomain {
+	if t != nil && t.domain != nil {
+		return *t.domain
+	}
+	return revocationDomain
 }
 
 // NewSparseMerkleTree constructs an empty 256-bit Sparse Merkle Tree.
@@ -107,12 +115,12 @@ type smtEntry struct {
 
 // subTreeHash recursively folds non-empty entries sharing prefix bits [height..255];
 // empty subtrees return smtEmpty[height] in O(1) without traversing 2^256 virtual leaves!
-func smtSubTreeHash(items []smtEntry, height int) [32]byte {
+func smtSubTreeHash(items []smtEntry, height int, d smtDomain) [32]byte {
 	if len(items) == 0 {
-		return smtEmpty[height]
+		return d.emptyTable()[height]
 	}
 	if height == 0 {
-		return HashSMTLeaf(items[0].key, items[0].val)
+		return hashSMTLeafWithDomain(d, items[0].key, items[0].val)
 	}
 	var left, right []smtEntry
 	for _, it := range items {
@@ -122,9 +130,9 @@ func smtSubTreeHash(items []smtEntry, height int) [32]byte {
 			right = append(right, it)
 		}
 	}
-	lHash := smtSubTreeHash(left, height-1)
-	rHash := smtSubTreeHash(right, height-1)
-	return hashSMTPair(lHash, rHash)
+	lHash := smtSubTreeHash(left, height-1, d)
+	rHash := smtSubTreeHash(right, height-1, d)
+	return hashSMTPairWithDomain(d, lHash, rHash)
 }
 
 func (t *SparseMerkleTree) collectEntries() []smtEntry {
@@ -142,7 +150,7 @@ func (t *SparseMerkleTree) collectEntries() []smtEntry {
 
 // Root computes the exact 32-byte Sparse Merkle Root over all 256 levels.
 func (t *SparseMerkleTree) Root() [32]byte {
-	return smtSubTreeHash(t.collectEntries(), SMTDepth)
+	return smtSubTreeHash(t.collectEntries(), SMTDepth, t.effDomain())
 }
 
 // RootHex returns the 64-hex Sparse Merkle Root.
@@ -154,6 +162,7 @@ func (t *SparseMerkleTree) RootHex() string {
 // Prove constructs an inclusion proof (if key is revoked) or a cryptographic non-inclusion proof
 // (if key is unrevoked / absent) against t.Root() (§19).
 func (t *SparseMerkleTree) Prove(key [32]byte) *SMTProof {
+	d := t.effDomain()
 	val, included := t.Get(key)
 	items := t.collectEntries()
 
@@ -169,18 +178,19 @@ func (t *SparseMerkleTree) Prove(key [32]byte) *SMTProof {
 			}
 		}
 		if smtBitAtHeight(key, h-1) == 0 {
-			siblings[h-1] = smtSubTreeHash(right, h-1)
+			siblings[h-1] = smtSubTreeHash(right, h-1, d)
 			cur = left
 		} else {
-			siblings[h-1] = smtSubTreeHash(left, h-1)
+			siblings[h-1] = smtSubTreeHash(left, h-1, d)
 			cur = right
 		}
 	}
 
 	var levels []int
 	var sibHexes []string
+	emptyTbl := d.emptyTable()
 	for h := range SMTDepth {
-		if siblings[h] != smtEmpty[h] {
+		if siblings[h] != emptyTbl[h] {
 			levels = append(levels, h)
 			sibHexes = append(sibHexes, hex.EncodeToString(siblings[h][:]))
 		}
@@ -200,6 +210,10 @@ func (t *SparseMerkleTree) Prove(key [32]byte) *SMTProof {
 // VerifySMTProof verifies an inclusion (`proof.Included == true`) or non-inclusion (`proof.Included == false`)
 // Sparse Merkle proof against expectedRootHex across all 256 levels (§19).
 func VerifySMTProof(proof *SMTProof, expectedRootHex string) error {
+	return verifySMTProofWithDomain(proof, expectedRootHex, revocationDomain)
+}
+
+func verifySMTProofWithDomain(proof *SMTProof, expectedRootHex string, d smtDomain) error {
 	if proof == nil {
 		return errors.New("smt: nil proof")
 	}
@@ -218,6 +232,7 @@ func VerifySMTProof(proof *SMTProof, expectedRootHex string) error {
 	copy(key[:], keyBytes)
 	copy(wantRoot[:], wantRootBytes)
 
+	emptyTbl := d.emptyTable()
 	var cur [32]byte
 	if proof.Included {
 		valBytes, vErr := hex.DecodeString(proof.ValueHex)
@@ -229,12 +244,12 @@ func VerifySMTProof(proof *SMTProof, expectedRootHex string) error {
 		if val == ([32]byte{}) {
 			return errors.New("smt: inclusion proof valueHex cannot be all-zero")
 		}
-		cur = HashSMTLeaf(key, val)
+		cur = hashSMTLeafWithDomain(d, key, val)
 	} else {
 		if proof.ValueHex != "" {
 			return errors.New("smt: non-inclusion proof must have empty valueHex")
 		}
-		cur = smtEmpty[0]
+		cur = emptyTbl[0]
 	}
 
 	sibMap := make(map[int][32]byte, len(proof.NonDefaultLevels))
@@ -256,12 +271,12 @@ func VerifySMTProof(proof *SMTProof, expectedRootHex string) error {
 	for h := range SMTDepth {
 		sib, ok := sibMap[h]
 		if !ok {
-			sib = smtEmpty[h]
+			sib = emptyTbl[h]
 		}
 		if smtBitAtHeight(key, h) == 0 {
-			cur = hashSMTPair(cur, sib)
+			cur = hashSMTPairWithDomain(d, cur, sib)
 		} else {
-			cur = hashSMTPair(sib, cur)
+			cur = hashSMTPairWithDomain(d, sib, cur)
 		}
 	}
 	if cur != wantRoot {

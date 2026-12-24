@@ -64,8 +64,8 @@ func TestStreamedChunkedBackupMultiChunkTruncationAndAuxDBs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateEncryptedArchive: %v", err)
 	}
-	if string(arcBytes[:len(archiveMagic)]) != archiveMagic || man.Version != archiveVersion {
-		t.Fatalf("expected NKTBAK02 v2 archive, got magic=%q ver=%d", string(arcBytes[:8]), man.Version)
+	if len(arcBytes) == 0 || arcBytes[0] != '{' || man.Version != archiveVersion {
+		t.Fatalf("expected standard JSON-preamble v2 encrypted tar.zst archive, got first=%q ver=%d", arcBytes[:min(len(arcBytes), 8)], man.Version)
 	}
 	for _, wantFile := range []string{
 		"nektar.sqlite",

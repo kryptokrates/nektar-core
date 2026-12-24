@@ -215,14 +215,14 @@ func appendFragmentTx(tx *sql.Tx, rec FragmentRecord) (FragmentRecord, bool, err
 	_, err = tx.ExecContext(context.Background(), `
 		INSERT INTO fragments (
 			shard, seq, hdp, leaf, prev_leaf, chain_hash, data, ciphertext, keyed_meta, provenance,
-			level, class, borg_group, borg_epoch, lattice_epoch, public_flag, batch_n, leaf_index,
+			level, class, domain, borg_group, borg_epoch, lattice_epoch, public_flag, batch_n, leaf_index,
 			anchor_txid, supersedes, forgotten, tainted, created_at,
 			path, media_type, chirp_url, content_sha256, mpe_root, commit_hash, transition_hash, blob_hash,
 			distilled, ontology_id, triples_json,
 			record_class, session_id, trace_id, prev_trace_hash, derived_from_json, delta_patch_hash
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rec.Shard, rec.Seq, rec.HDP, rec.Leaf, rec.PrevLeaf, rec.ChainHash, storeData, storeCiphertext, storeKeyedMeta, rec.Provenance,
-		rec.Level, rec.Class, rec.BorgGroup, rec.BorgEpoch, rec.LatticeEpoch, boolToInt(rec.Public), rec.BatchN, rec.LeafIndex,
+		rec.Level, rec.Class, rec.Domain, rec.BorgGroup, rec.BorgEpoch, rec.LatticeEpoch, boolToInt(rec.Public), rec.BatchN, rec.LeafIndex,
 		rec.AnchorTxID, rec.Supersedes, boolToInt(rec.Forgotten), boolToInt(rec.Tainted), rec.CreatedAt,
 		rec.Path, rec.MediaType, rec.ChirpURL, rec.ContentSHA256, rec.MPERoot, rec.CommitHash, rec.TransitionHash, rec.BlobHash,
 		boolToInt(rec.Distilled), rec.OntologyID, rec.TriplesJSON,
@@ -279,7 +279,7 @@ func (d *DB) SupersededBy(shard string, seq int64) (int64, error) {
 }
 
 const fragmentSelectCols = `shard, seq, hdp, leaf, COALESCE(prev_leaf, ''), COALESCE(chain_hash, ''), data, ciphertext, keyed_meta, provenance,
-		       level, class, borg_group, borg_epoch, COALESCE(lattice_epoch, 0), COALESCE(public_flag, 0), batch_n, leaf_index,
+		       level, class, COALESCE(domain, ''), borg_group, borg_epoch, COALESCE(lattice_epoch, 0), COALESCE(public_flag, 0), batch_n, leaf_index,
 		       anchor_txid, supersedes, forgotten, tainted, created_at,
 		       COALESCE(path, ''), COALESCE(media_type, ''), COALESCE(chirp_url, ''),
 		       COALESCE(content_sha256, ''), COALESCE(mpe_root, ''), COALESCE(commit_hash, ''), COALESCE(transition_hash, ''), COALESCE(blob_hash, ''),
@@ -590,7 +590,7 @@ func scanFragment(s scanner) (FragmentRecord, error) {
 	var derivedJSON []byte
 	err := s.Scan(
 		&r.Shard, &r.Seq, &r.HDP, &r.Leaf, &r.PrevLeaf, &r.ChainHash, &r.Data, &r.Ciphertext, &r.KeyedMeta, &r.Provenance,
-		&r.Level, &r.Class, &r.BorgGroup, &r.BorgEpoch, &r.LatticeEpoch, &pubFlag, &r.BatchN, &r.LeafIndex,
+		&r.Level, &r.Class, &r.Domain, &r.BorgGroup, &r.BorgEpoch, &r.LatticeEpoch, &pubFlag, &r.BatchN, &r.LeafIndex,
 		&r.AnchorTxID, &r.Supersedes, &forgotten, &tainted, &r.CreatedAt,
 		&r.Path, &r.MediaType, &r.ChirpURL, &r.ContentSHA256, &r.MPERoot, &r.CommitHash, &r.TransitionHash, &r.BlobHash,
 		&distilled, &r.OntologyID, &r.TriplesJSON,

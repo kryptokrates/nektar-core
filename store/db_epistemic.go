@@ -83,6 +83,7 @@ CREATE INDEX IF NOT EXISTS idx_adj_transitions_unanchored ON adjudication_transi
 		{"fragments", "lattice_epoch", "INTEGER NOT NULL DEFAULT 0"},
 		{"fragments", "public_flag", "INTEGER NOT NULL DEFAULT 0"},
 		{"fragments", "transition_hash", "TEXT NOT NULL DEFAULT ''"},
+		{"fragments", "domain", "TEXT NOT NULL DEFAULT ''"},
 		{"anchors", "state_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"anchors", "mmr_root", "TEXT NOT NULL DEFAULT ''"},
 		{"pending_anchors", "state_hash", "TEXT NOT NULL DEFAULT ''"},
@@ -168,6 +169,37 @@ func (d *DB) GetLatestTransition(shard string) (TransitionRow, error) {
 		FROM transitions WHERE shard = ? ORDER BY seq DESC LIMIT 1`, shard).
 		Scan(&r.Shard, &r.Seq, &r.Hash, &r.PrevQ, &r.NextQ, &r.CommitHash, &r.TreeHash, &r.PolicyHash, &r.OntologyHash, &r.BodyCBOR, &r.CreatedAt)
 	return r, err
+}
+
+// RebuildShardFragmentEdges deterministically rebuilds aorg_edges and trace_edges for shard
+// strictly from the immutable fragments table.
+func (d *DB) RebuildShardFragmentEdges(shard string) error {
+	frags, err := d.ListFragments(shard)
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	tx, err := d.sql.BeginTx(context.Background(), nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(context.Background(), `DELETE FROM aorg_edges WHERE from_shard = ?`, shard); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(context.Background(), `DELETE FROM trace_edges WHERE shard = ?`, shard); err != nil {
+		return err
+	}
+	for _, rec := range frags {
+		if err := indexFragmentAORGEdgesTx(tx, rec); err != nil {
+			return err
+		}
+		if err := indexTraceEdgesExec(tx, rec); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ListTransitions returns transition records for shard in ascending seq order.

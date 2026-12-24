@@ -19,7 +19,6 @@ import (
 )
 
 const (
-	archiveMagic          = "NKTBAK02"
 	archiveVersion        = 2
 	aeadChunkSize         = 1 << 20 // 1 MiB constant-RAM streaming AEAD frame size (ARCH-F10)
 	cipherChunkedGCM1M    = "aes-256-gcm-chunked-1m"
@@ -320,7 +319,7 @@ func (m *Manager) ConfigureLocalDir(ctx context.Context, dir string, interval ti
 }
 
 // DefaultOnlyMeBackupDebounce is the coalesced delay after a Locked Vault (wire >= 80) commit
-// before running an automated WAL-safe NKTBAK02 backup when a Sink is configured.
+// before running an automated WAL-safe encrypted tar.zst backup when a Sink is configured.
 const DefaultOnlyMeBackupDebounce = 60 * time.Second
 
 // NotifyUrgentCommit schedules a debounced encrypted backup snapshot after high-value commits

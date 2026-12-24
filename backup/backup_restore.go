@@ -2,6 +2,7 @@ package backup
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/aes"
@@ -9,7 +10,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -36,7 +36,7 @@ func unpackToDir(ctx context.Context, wallet sdkwallet.Interface, r io.Reader, o
 	if wallet == nil {
 		return nil, nil, errors.New("backup: wallet interface required to decrypt archive")
 	}
-	hdr, hdrJSON, err := readArchiveEnvelopeHeader(r)
+	hdr, hdrJSON, rest, err := readArchiveEnvelopeHeader(r)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -47,7 +47,7 @@ func unpackToDir(ctx context.Context, wallet sdkwallet.Interface, r io.Reader, o
 	if err != nil {
 		return nil, nil, err
 	}
-	v2Reader := newChunkedGCMReader(r, gcm, nonce, hdrJSON)
+	v2Reader := newChunkedGCMReader(rest, gcm, nonce, hdrJSON)
 	actualSums, extractedPaths, err := extractTarStreamToDir(v2Reader, v2Reader, outDir)
 	if err != nil {
 		return nil, nil, err
@@ -77,35 +77,33 @@ func checkBackupNetworkMatch(archiveNet, expectedNet string) error {
 	return nil
 }
 
-func readArchiveEnvelopeHeader(r io.Reader) (*EnvelopeHeader, []byte, error) {
-	var magicBuf [8]byte
-	if _, err := io.ReadFull(r, magicBuf[:]); err != nil {
-		return nil, nil, errors.New("backup: invalid archive magic header")
+func readArchiveEnvelopeHeader(r io.Reader) (*EnvelopeHeader, []byte, io.Reader, error) {
+	br := bufio.NewReaderSize(r, 4096)
+	const maxHdrLen = 1 << 20
+	var hdrJSON []byte
+	for len(hdrJSON) <= maxHdrLen {
+		frag, err := br.ReadSlice('\n')
+		hdrJSON = append(hdrJSON, frag...)
+		if err == nil {
+			hdrJSON = bytes.TrimSuffix(hdrJSON, []byte{'\n'})
+			break
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return nil, nil, nil, errors.New("backup: invalid or truncated JSON envelope header")
+		}
 	}
-	if string(magicBuf[:]) != archiveMagic {
-		return nil, nil, errors.New("backup: invalid archive magic header")
-	}
-	var lenBuf [4]byte
-	if _, err := io.ReadFull(r, lenBuf[:]); err != nil {
-		return nil, nil, errors.New("backup: malformed envelope header length")
-	}
-	hdrLen := binary.BigEndian.Uint32(lenBuf[:])
-	if hdrLen == 0 || hdrLen > 1<<20 {
-		return nil, nil, errors.New("backup: malformed envelope header length")
-	}
-	hdrJSON := make([]byte, hdrLen)
-	if _, err := io.ReadFull(r, hdrJSON); err != nil {
-		return nil, nil, errors.New("backup: truncated envelope header")
+	if len(hdrJSON) == 0 || len(hdrJSON) > maxHdrLen || hdrJSON[0] != '{' {
+		return nil, nil, nil, errors.New("backup: malformed JSON envelope header")
 	}
 
 	var hdr EnvelopeHeader
 	if err := json.Unmarshal(hdrJSON, &hdr); err != nil {
-		return nil, nil, fmt.Errorf("backup: parse envelope header: %w", err)
+		return nil, nil, nil, fmt.Errorf("backup: parse envelope header: %w", err)
 	}
 	if hdr.Compression != "zstd" || hdr.Version != archiveVersion || hdr.Cipher != cipherChunkedGCM1M {
-		return nil, nil, fmt.Errorf("backup: unsupported archive format v%d (%s/%s)", hdr.Version, hdr.Cipher, hdr.Compression)
+		return nil, nil, nil, fmt.Errorf("backup: unsupported archive format v%d (%s/%s)", hdr.Version, hdr.Cipher, hdr.Compression)
 	}
-	return &hdr, hdrJSON, nil
+	return &hdr, hdrJSON, br, nil
 }
 
 func unwrapBackupAEAD(ctx context.Context, wallet sdkwallet.Interface, hdr *EnvelopeHeader) (cipher.AEAD, []byte, error) {
@@ -358,7 +356,7 @@ func RestoreArchiveFileWithPassphrase(ctx context.Context, archivePath, targetDa
 	if err != nil {
 		return nil, err
 	}
-	hdr, _, hErr := readArchiveEnvelopeHeader(f)
+	hdr, _, _, hErr := readArchiveEnvelopeHeader(f)
 	_ = f.Close()
 	if hErr != nil {
 		return nil, hErr

@@ -35,6 +35,7 @@ type FragmentRecord struct {
 	Provenance     []byte   `json:"provenance"`
 	Level          int      `json:"level"`
 	Class          string   `json:"class"`
+	Domain         string   `json:"domain,omitempty"`
 	BorgGroup      string   `json:"borgGroup,omitempty"`
 	BorgEpoch      int64    `json:"borgEpoch,omitempty"`
 	LatticeEpoch   uint64   `json:"latticeEpoch,omitempty"`
@@ -317,6 +318,7 @@ CREATE TABLE IF NOT EXISTS fragments (
 	provenance     BLOB NOT NULL,
 	level          INTEGER NOT NULL DEFAULT 0,
 	class          TEXT NOT NULL DEFAULT 'general',
+	domain         TEXT NOT NULL DEFAULT '',
 	borg_group     TEXT NOT NULL DEFAULT '',
 	borg_epoch     INTEGER NOT NULL DEFAULT 0,
 	batch_n        INTEGER NOT NULL DEFAULT -1,

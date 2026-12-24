@@ -509,57 +509,21 @@ func (s *Service) recallUnscoped(ctx context.Context, in RecallInput) ([]Recalle
 				records = append(records, r)
 			}
 		} else {
-			// Match each active TreeEntry on main to its latest corresponding fragment (preferring ancestry seqs),
-			// preventing unmerged side-branch fragments from leaking into main recall.
-			bestByBlob := make(map[string]store.FragmentRecord, len(allowedBlobs))
-			bestByPathSHA := make(map[string]store.FragmentRecord, len(allowedPathSHA))
+			// Preserve every distinct non-forgotten, non-trace fragment on the active branch ancestry
+			// (never collapse two distinct immutable fragments just because they share BlobHash or ContentSHA256).
 			for _, r := range rawRecords {
 				if core.NormalizeRecordClass(r.RecordClass) == core.RecordClassTrace || r.Forgotten {
 					continue
 				}
-				if r.BlobHash != "" && allowedBlobs[r.BlobHash] {
-					prev, ok := bestByBlob[r.BlobHash]
-					if !ok || (ancestrySeqs[r.Seq] && !ancestrySeqs[prev.Seq]) || (ancestrySeqs[r.Seq] == ancestrySeqs[prev.Seq] && r.Seq > prev.Seq) {
-						bestByBlob[r.BlobHash] = r
+				if len(ancestrySeqs) > 0 {
+					if ancestrySeqs[r.Seq] {
+						records = append(records, r)
 					}
 					continue
 				}
-				if r.Path != "" && r.ContentSHA256 != "" {
-					k := r.Path + "\x00" + strings.ToLower(r.ContentSHA256)
-					if allowedPathSHA[k] {
-						prev, ok := bestByPathSHA[k]
-						if !ok || (ancestrySeqs[r.Seq] && !ancestrySeqs[prev.Seq]) || (ancestrySeqs[r.Seq] == ancestrySeqs[prev.Seq] && r.Seq > prev.Seq) {
-							bestByPathSHA[k] = r
-						}
-					}
-					continue
-				}
-				// Pathless episode fragments explicitly merged into the target branch ancestry
-				// (e.g. capsule imports whose default notes/000001.md collided on merge) remain visible.
-				if r.Path == "" && ancestrySeqs[r.Seq] {
+				if (r.BlobHash != "" && allowedBlobs[r.BlobHash]) ||
+					(r.Path != "" && r.ContentSHA256 != "" && allowedPathSHA[r.Path+"\x00"+strings.ToLower(r.ContentSHA256)]) {
 					records = append(records, r)
-				}
-			}
-			seenSeq := make(map[int64]bool, len(bestByBlob)+len(records))
-			for _, r := range records {
-				seenSeq[r.Seq] = true
-			}
-			for _, r := range bestByBlob {
-				if !seenSeq[r.Seq] {
-					seenSeq[r.Seq] = true
-					records = append(records, r)
-				}
-			}
-			for _, r := range bestByPathSHA {
-				if !seenSeq[r.Seq] {
-					seenSeq[r.Seq] = true
-					records = append(records, r)
-				}
-			}
-			// Preserve deterministic ascending Seq order (same as ListFragments).
-			for i := 1; i < len(records); i++ {
-				for j := i; j > 0 && records[j].Seq < records[j-1].Seq; j-- {
-					records[j], records[j-1] = records[j-1], records[j]
 				}
 			}
 		}

@@ -2,6 +2,7 @@ package bstack
 
 import (
 	"context"
+	"fmt"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/lightwebinc/bcommon/module"
 	"strings"
@@ -152,6 +153,27 @@ func (s *MarketLookupService) upsertRecordLocked(key string, rec *indexedRecord)
 		rec.seq = existing.seq
 		s.removeRecordLocked(key)
 	} else {
+		// Monotonic anchor_head lattice per ShardTag: never roll back BatchN and flag equivocations.
+		if rec.shardTag != "" {
+			tagL := strings.ToLower(strings.TrimSpace(rec.shardTag))
+			if prevKey, exists := s.byAnchorSlot[tagL]; exists {
+				if prevRec, ok := s.records[prevKey]; ok {
+					if rec.anchorBatchN < prevRec.anchorBatchN {
+						return evicted
+					}
+					if rec.anchorBatchN == prevRec.anchorBatchN && !strings.EqualFold(rec.anchorTxID, prevRec.anchorTxID) {
+						eqKey := fmt.Sprintf("%s|%d", tagL, rec.anchorBatchN)
+						s.anchorEquivocations[eqKey] = prevRec.anchorTxID + "," + rec.anchorTxID
+						return evicted
+					}
+					if rec.anchorBatchN == prevRec.anchorBatchN {
+						return evicted
+					}
+					evicted = append(evicted, evictedRecordItem{op: prevRec.outpoint, topic: prevRec.topic})
+					s.removeRecordLocked(prevKey)
+				}
+			}
+		}
 		// Deduplicate attestations by (issuer, dealId, role) keeping strictly monotonic Seq.
 		if rec.attestSlot != "" {
 			if prevKey, exists := s.byAttestSlot[rec.attestSlot]; exists {
@@ -224,9 +246,32 @@ func populateIndexedRecord(rec *indexedRecord, p MarketPayload) error {
 		}
 		rec.exp = sr.Release.Exp
 		return nil
+	case KindAnchorHead:
+		ad, err := DecodeAnchorHeadPayload(p.Body)
+		if err != nil {
+			return err
+		}
+		tagL := strings.ToLower(strings.TrimSpace(ad.ShardTag))
+		rec.shardTag = tagL
+		rec.anchorBatchN = ad.BatchN
+		rec.anchorTxID = strings.ToLower(strings.TrimSpace(ad.AnchorTxID))
+		rec.domains = []string{tagL}
+		rec.exp = ad.Exp
+		return nil
 	default:
 		return nil
 	}
+}
+
+// HasAnchorEquivocation reports whether two conflicting NektarAnchor txids were observed at (shardTag, batchN).
+func (s *MarketLookupService) HasAnchorEquivocation(shardTag string, batchN uint64) (string, bool) {
+	if s == nil {
+		return "", false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	v, ok := s.anchorEquivocations[fmt.Sprintf("%s|%d", strings.ToLower(strings.TrimSpace(shardTag)), batchN)]
+	return v, ok
 }
 
 func populateWantRecord(rec *indexedRecord, body []byte) error {

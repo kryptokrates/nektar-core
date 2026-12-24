@@ -105,7 +105,7 @@ func TestForgetTombstonePreservesCapsuleVerify(t *testing.T) {
 		t.Fatalf("ExportCapsule: %v", err)
 	}
 	if bytes.Contains(raw, []byte("SENSITIVE_SECRET_TOKEN_XYZ_987")) {
-		t.Fatal("forgotten plaintext leaked into raw exported .nkt capsule")
+		t.Fatal("forgotten plaintext leaked into raw exported bundle")
 	}
 	ver, err := memrepo.VerifyCapsuleWithOpts(ctx, capObj, memrepo.CapsuleVerifyOpts{
 		Objects:              svc.Objects(),

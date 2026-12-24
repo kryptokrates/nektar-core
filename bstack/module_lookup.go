@@ -28,9 +28,12 @@ type MarketLookupService struct {
 	byBoxID           map[string]map[string]struct{}
 	byBoxName         map[string]map[string]struct{}
 	byDomain          map[string]map[string]struct{}
-	byPub             map[string]map[string]struct{}
-	bySubjectPub      map[string]map[string]struct{}
-	byAttestSlot      map[string]string // issuer|dealId|role -> opKey (keeps highest Seq)
+	byPub               map[string]map[string]struct{}
+	bySubjectPub        map[string]map[string]struct{}
+	byShardTag          map[string]map[string]struct{}
+	byAnchorSlot        map[string]string // shardTag -> opKey (keeps highest SPV-verified BatchN)
+	anchorEquivocations map[string]string // "shardTag|batchN" -> conflicting anchorTxids
+	byAttestSlot        map[string]string // issuer|dealId|role -> opKey (keeps highest Seq)
 	byKind            map[ArtifactKind]map[string]struct{}
 	fundingToCarrier  map[string]string
 	fundingToTxid     map[string]string // persists retired/consumed slot locks even when not in s.records
@@ -74,6 +77,9 @@ type indexedRecord struct {
 	subjectPub        string
 	attestSlot        string
 	attestSeq         uint32
+	shardTag          string
+	anchorBatchN      uint64
+	anchorTxID        string
 	domains           []string
 	ontologyIDs       []string
 	targetOntologyIDs []string
@@ -89,9 +95,12 @@ func NewMarketLookupService(host module.Host, onAdmit func(MarketEvent)) *Market
 		byBoxID:           make(map[string]map[string]struct{}),
 		byBoxName:         make(map[string]map[string]struct{}),
 		byDomain:          make(map[string]map[string]struct{}),
-		byPub:             make(map[string]map[string]struct{}),
-		bySubjectPub:      make(map[string]map[string]struct{}),
-		byAttestSlot:      make(map[string]string),
+		byPub:               make(map[string]map[string]struct{}),
+		bySubjectPub:        make(map[string]map[string]struct{}),
+		byShardTag:          make(map[string]map[string]struct{}),
+		byAnchorSlot:        make(map[string]string),
+		anchorEquivocations: make(map[string]string),
+		byAttestSlot:        make(map[string]string),
 		byKind:            make(map[ArtifactKind]map[string]struct{}),
 		fundingToCarrier:  make(map[string]string),
 		fundingToTxid:     make(map[string]string),
@@ -245,6 +254,11 @@ func (s *MarketLookupService) addSecondaryLocked(opKey string, rec *indexedRecor
 	if rec.subjectPub != "" {
 		addStrSet(s.bySubjectPub, strings.ToLower(strings.TrimSpace(rec.subjectPub)), opKey)
 	}
+	if rec.shardTag != "" {
+		tagL := strings.ToLower(strings.TrimSpace(rec.shardTag))
+		addStrSet(s.byShardTag, tagL, opKey)
+		s.byAnchorSlot[tagL] = opKey
+	}
 	if rec.attestSlot != "" {
 		s.byAttestSlot[rec.attestSlot] = opKey
 	}
@@ -281,6 +295,13 @@ func (s *MarketLookupService) removeRecordLocked(opKey string) {
 	delStrSet(s.byPub, rec.pub, opKey)
 	if rec.subjectPub != "" {
 		delStrSet(s.bySubjectPub, strings.ToLower(strings.TrimSpace(rec.subjectPub)), opKey)
+	}
+	if rec.shardTag != "" {
+		tagL := strings.ToLower(strings.TrimSpace(rec.shardTag))
+		delStrSet(s.byShardTag, tagL, opKey)
+		if s.byAnchorSlot[tagL] == opKey {
+			delete(s.byAnchorSlot, tagL)
+		}
 	}
 	if rec.attestSlot != "" && s.byAttestSlot[rec.attestSlot] == opKey {
 		delete(s.byAttestSlot, rec.attestSlot)

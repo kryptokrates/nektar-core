@@ -534,17 +534,3 @@ func (s *Service) collectReachableCommitsTopo(headHash, sinceCommit string) []me
 	dfs(headHash)
 	return out
 }
-
-func summarizeCommitText(text, fallbackPath string) string {
-	line := strings.TrimSpace(text)
-	if idx := strings.IndexAny(line, "\r\n"); idx >= 0 {
-		line = strings.TrimSpace(line[:idx])
-	}
-	if line == "" {
-		return "Commit " + fallbackPath
-	}
-	if len(line) > 84 {
-		return line[:81] + "..."
-	}
-	return line
-}

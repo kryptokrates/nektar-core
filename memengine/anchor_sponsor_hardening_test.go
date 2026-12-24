@@ -1,6 +1,7 @@
 package memengine
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -23,6 +24,7 @@ import (
 	"github.com/kryptokrates/nektar-core/chain"
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/store"
 
 	"github.com/kryptokrates/nektar-core/merkle"
@@ -382,15 +384,15 @@ func TestSponsoredAnchorUpgradeUnsettledToMined(t *testing.T) {
 		t.Fatalf("expected CompositeNotarizationProof to verify as mined after BUMP upgrade, got state=%q err=%v", cnpState, err)
 	}
 
-	// 3. Verify exported Open Memory Archive (.zip) verifies as SettledAnchors == 1 against tracker!
-	_, _, zipBytes, err := svc.ExportCapsuleAuthorized(ctx, "bump-upgrade", "main", "", OwnerPrincipal(), false)
+	// 3. Verify exported standard JSON bundle verifies as SettledAnchors == 1 against tracker!
+	_, _, bundleBytes, err := svc.ExportCapsuleAuthorized(ctx, "bump-upgrade", "main", "", OwnerPrincipal(), false)
 	if err != nil {
 		t.Fatalf("ExportCapsuleAuthorized: %v", err)
 	}
-	rep, err := verifycore.VerifySpaceArchive(ctx, zipBytes, verifycore.ArchiveVerifyOptions{
+	_, rep, err := memrepo.VerifyCapsuleStream(ctx, bytes.NewReader(bundleBytes), memrepo.CapsuleVerifyOpts{
 		Tracker: tracker,
 	})
-	if err != nil || !rep.OK || rep.AnchorsVerified != 1 || rep.SettledAnchors != 1 {
-		t.Fatalf("expected .zip archive to verify with SettledAnchors=1 after BUMP upgrade, got rep=%+v err=%v", rep, err)
+	if err != nil || rep == nil || !rep.OK || rep.AnchorsVerified != 1 || rep.SettledAnchors != 1 {
+		t.Fatalf("expected JSON bundle to verify with SettledAnchors=1 after BUMP upgrade, got rep=%+v err=%v", rep, err)
 	}
 }

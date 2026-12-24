@@ -1,6 +1,7 @@
 package memengine
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -15,11 +16,11 @@ import (
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 
-	verifycore "github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/chain"
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/store"
 
 	"github.com/kryptokrates/nektar-core/merkle"
@@ -155,14 +156,14 @@ func TestAnchorShard_SponsoredToDirectTransition_FullVerification(t *testing.T) 
 		t.Fatal("expected spoofed custody_handoff with unchanged OwnerPKH to fail closed")
 	}
 
-	// 4. ExportCapsuleAuthorized + VerifySpaceArchive MUST pass offline across Sponsored -> Direct -> Append!
-	_, _, zipBytes, err := svc.ExportCapsuleAuthorized(ctx, "upgrade-test", "main", "", OwnerPrincipal(), false)
+	// 4. ExportCapsuleAuthorized + VerifyCapsuleStream MUST pass offline across Sponsored -> Direct -> Append!
+	_, _, bundleBytes, err := svc.ExportCapsuleAuthorized(ctx, "upgrade-test", "main", "", OwnerPrincipal(), false)
 	if err != nil {
 		t.Fatalf("ExportCapsuleAuthorized: %v", err)
 	}
-	archRep, err := verifycore.VerifySpaceArchive(ctx, zipBytes, verifycore.ArchiveVerifyOptions{OfflineStructural: true})
-	if err != nil || !archRep.OK || archRep.AnchorsVerified != 4 {
-		t.Fatalf("VerifySpaceArchive failed: ok=%v anchors=%d reason=%q err=%v", archRep.OK, archRep.AnchorsVerified, archRep.Reason, err)
+	_, archRep, err := memrepo.VerifyCapsuleStream(ctx, bytes.NewReader(bundleBytes), memrepo.CapsuleVerifyOpts{MemoryMode: true})
+	if err != nil || archRep == nil || !archRep.OK || archRep.AnchorsVerified != 4 {
+		t.Fatalf("VerifyCapsuleStream failed: rep=%+v err=%v", archRep, err)
 	}
 }
 
@@ -352,14 +353,14 @@ func TestVerifyShardChain_And_Archive_AdjudicationCheckpointTrace(t *testing.T) 
 		t.Fatalf("VerifyShardChain failed on adjudication checkpoint trace: ok=%v brokenSeq=%d reason=%q err=%v", rep.OK, rep.BrokenSeq, rep.Reason, err)
 	}
 
-	// 2. VerifySpaceArchive MUST also verify the adjudication_checkpoint trace leaf offline!
-	_, _, zipBytes, err := svc.ExportCapsuleAuthorized(ctx, "bought/mainnet-v1", "main", "", OwnerPrincipal(), false)
+	// 2. VerifyCapsuleStream MUST also verify the adjudication_checkpoint trace leaf offline!
+	_, _, bundleBytes, err := svc.ExportCapsuleAuthorized(ctx, "bought/mainnet-v1", "main", "", OwnerPrincipal(), false)
 	if err != nil {
 		t.Fatalf("ExportCapsuleAuthorized: %v", err)
 	}
-	archRep, err := verifycore.VerifySpaceArchive(ctx, zipBytes, verifycore.ArchiveVerifyOptions{OfflineStructural: true})
-	if err != nil || !archRep.OK {
-		t.Fatalf("VerifySpaceArchive failed on adjudication checkpoint trace: ok=%v reason=%q err=%v", archRep.OK, archRep.Reason, err)
+	_, archRep, err := memrepo.VerifyCapsuleStream(ctx, bytes.NewReader(bundleBytes), memrepo.CapsuleVerifyOpts{MemoryMode: true})
+	if err != nil || archRep == nil || !archRep.OK {
+		t.Fatalf("VerifyCapsuleStream failed on adjudication checkpoint trace: rep=%+v err=%v", archRep, err)
 	}
 
 	// 3. Adversarial check: 1-byte tamper inside the AdjudicationTransition JSON MUST fail closed!

@@ -106,7 +106,7 @@ type SyncDeltaEnvelope struct {
 	BaseCommit    string             `json:"baseCommit,omitempty"`
 	HeadCommit    string             `json:"headCommit,omitempty"`
 	TransferID    string             `json:"transferId,omitempty"`    // 32-hex content-addressed ID = sha256(payload)[:16]
-	PayloadSHA256 string             `json:"payloadSha256,omitempty"` // 64-hex SHA-256 of complete reassembled NKSZ payload
+	PayloadSHA256 string             `json:"payloadSha256,omitempty"` // 64-hex SHA-256 of complete reassembled gzipped JSON payload
 	PayloadBytes  int                `json:"payloadBytes,omitempty"`  // total byte length of reassembled payload (<=64 MiB)
 	ChunkIndex    int                `json:"chunkIndex,omitempty"`    // 0 .. TotalChunks-1
 	TotalChunks   int                `json:"totalChunks,omitempty"`   // >= 1 (1 for small edits, N for large shards)

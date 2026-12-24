@@ -460,6 +460,7 @@ func (s *Service) sealRememberFragment(ctx context.Context, in RememberInput, hd
 	if dom == "" {
 		dom = lattice.DefaultDomain
 	}
+	rec.Domain = dom
 	env, err := s.sealFragmentGGM(ctx, lattice.GGMSealInput{
 		Shard:       in.Shard,
 		Level:       in.Level,
