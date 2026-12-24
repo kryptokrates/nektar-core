@@ -537,21 +537,6 @@ func decodePackRefCBOR(v cbor.Value) (PackRef, error) {
 
 func decodePackRefSkillExt(m map[uint64]cbor.Value, pk *PackRef) error {
 	var err error
-	if pk.SkillName, err = core.CBORText(m, 101); err != nil {
-		return err
-	}
-	if pk.SkillVersion, err = core.CBORText(m, 103); err != nil {
-		return err
-	}
-	if pk.WasmSHA256, err = core.CBORText(m, 105); err != nil {
-		return err
-	}
-	if pk.CallPriceSats, err = core.CBORUint(m, 107); err != nil {
-		return err
-	}
-	if pk.SkillUnsealURL, err = core.CBORText(m, 109); err != nil {
-		return err
-	}
 	if pk.Description, err = core.CBORText(m, 111); err != nil {
 		return err
 	}

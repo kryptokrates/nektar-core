@@ -8,7 +8,7 @@ type hardSecretRule struct {
 }
 
 // hardSecretRules is Nektar's curated, pure-Go linear-time RE2 secret detection ruleset.
-// Runs directly on Go stdlib regexp (guaranteed O(n), zero ReDoS, zero external WASM/archive deps)
+// Runs directly on Go stdlib regexp (guaranteed O(n), zero ReDoS, zero external regex/archive deps)
 // and NEVER honors inline allowlist comments such as `# gitleaks:allow`.
 var hardSecretRules = []hardSecretRule{
 	// Cryptocurrency & asymmetric private keys

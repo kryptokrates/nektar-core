@@ -12,7 +12,6 @@ const (
 	OriginTierSelf            = "self"
 	OriginTierPurchased       = "purchased"
 	OriginTierImportedCapsule = "imported_capsule"
-	OriginTierWasmSkill       = "wasm_skill"
 	OriginTierExternal        = "external"
 )
 
@@ -23,8 +22,6 @@ func classifyOriginTier(r store.FragmentRecord, provSource string) string {
 	switch {
 	case strings.HasPrefix(src, "market:") || strings.HasPrefix(cls, "market:") || strings.HasPrefix(shard, "market/"):
 		return OriginTierPurchased
-	case src == "wasm-skill":
-		return OriginTierWasmSkill
 	case r.Tainted:
 		return OriginTierImportedCapsule
 	default:

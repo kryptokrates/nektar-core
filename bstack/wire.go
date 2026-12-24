@@ -203,12 +203,6 @@ type PackRef struct {
 	UsageRights           string   `json:"usageRights,omitempty"`
 	QueryEndpoint         string   `json:"queryEndpoint,omitempty"` // POST /v1/market/query URL
 	FeedEndpoint          string   `json:"feedEndpoint,omitempty"`  // GET /v1/market/feeds/{shard} SSE URL
-	// Non-critical odd CBOR extension keys (101..109): Pay-Per-Call Buyer-TEE WASM Skill discovery.
-	SkillName      string `json:"skillName,omitempty"`
-	SkillVersion   string `json:"skillVersion,omitempty"`
-	WasmSHA256     string `json:"wasmSha256,omitempty"`
-	CallPriceSats  uint64 `json:"callPriceSats,omitempty"`
-	SkillUnsealURL string `json:"skillUnsealUrl,omitempty"`
 	// Non-critical odd CBOR extension keys (111..115): Blind-trade trust metadata (scrubbed description, safe preview, bond).
 	Description   string      `json:"description,omitempty"`
 	PreviewSample string      `json:"previewSample,omitempty"`
