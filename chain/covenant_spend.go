@@ -369,13 +369,6 @@ type covenantFinalizeArgs struct {
 	alreadyBroadcast bool
 }
 
-func joinIfRemErr(primary, remErr error) error {
-	if remErr != nil {
-		return errors.Join(primary, remErr)
-	}
-	return primary
-}
-
 func (p *Port) finalizeClientCovenantSpend(a covenantFinalizeArgs) (*CovenantSpendResult, error) {
 	return nil, fmt.Errorf("chain: built-in wallet engine required for covenant spend (%s)", a.txid)
 }

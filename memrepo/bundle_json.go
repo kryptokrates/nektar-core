@@ -16,8 +16,6 @@ import (
 	"github.com/kryptokrates/nektar-core/core"
 )
 
-var tagBundleJSONV2 = []byte("nektar:bundle-json:v2")
-
 type encryptedJSONBundle struct {
 	Format       string `json:"format"`
 	KDF          string `json:"kdf"`
