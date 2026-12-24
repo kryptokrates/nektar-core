@@ -16,12 +16,6 @@ import (
 	verifycore "github.com/kryptokrates/nektar-core/archive"
 )
 
-const (
-	kvRevocationSMTEntries  = "revocation_smt_entries_v1"
-	kvRevocationMeta        = "revocation_meta_v1"
-	kvRevocationSMTSnapBase = "revocation_smt_snap_v1:"
-)
-
 type revocationMetaEntry struct {
 	Reason          string `json:"reason"`
 	Timestamp       int64  `json:"timestamp"`
@@ -29,28 +23,64 @@ type revocationMetaEntry struct {
 	CompromisedFrom int64  `json:"compromisedFrom,omitempty"` // 0 = retroactive full compromise; >0 = compromised starting at this unix second
 }
 
+type revocationFragmentPayload struct {
+	Kind              string `json:"kind"`
+	KeyID             string `json:"keyId"`
+	KeySMTDigest      string `json:"keySmtDigest"`
+	ValueDigest       string `json:"valueDigest"`
+	RevocationSMTRoot string `json:"revocationSmtRoot"`
+	Reason            string `json:"reason"`
+	Timestamp         int64  `json:"timestamp"`
+	RotatedAt         int64  `json:"rotatedAt"`
+	CompromisedFrom   int64  `json:"compromisedFrom"`
+}
+
 // RevocationKeyDigest maps an arbitrary public key or credential identifier hex/string
 // to its canonical 32-byte 256-bit Sparse Merkle Tree key `SHA256("nektar:smt:key:v1:" || lower(id))` (§19).
 func RevocationKeyDigest(keyID string) [32]byte { return verifycore.RevocationKeyDigest(keyID) }
 
-func hydrateRevocationSMT(db *store.DB) *core.SparseMerkleTree {
+func replayRevocationChain(db *store.DB, stopAtRoot string) (*core.SparseMerkleTree, map[string]revocationMetaEntry, bool) {
 	smt := core.NewSparseMerkleTree()
+	meta := make(map[string]revocationMetaEntry)
 	if db == nil {
-		return smt
+		return smt, meta, false
 	}
-	var saved map[string]string
-	if ok, _ := db.GetJSON(kvRevocationSMTEntries, &saved); ok {
-		for kHex, vHex := range saved {
-			kb, errK := hex.DecodeString(kHex)
-			vb, errV := hex.DecodeString(vHex)
-			if errK == nil && errV == nil && len(kb) == 32 && len(vb) == 32 {
-				var ka, va [32]byte
-				copy(ka[:], kb)
-				copy(va[:], vb)
-				smt.Update(ka, va)
+	frags, err := db.ListFragments(RevocationsShard)
+	if err != nil {
+		return smt, meta, false
+	}
+	pin := strings.ToLower(strings.TrimSpace(stopAtRoot))
+	for _, rec := range frags {
+		var p revocationFragmentPayload
+		if json.Unmarshal(rec.Data, &p) != nil || p.Kind != "key_revocation" {
+			continue
+		}
+		kd, errK := hex.DecodeString(p.KeySMTDigest)
+		vb, errV := hex.DecodeString(p.ValueDigest)
+		if errK != nil || errV != nil || len(kd) != 32 || len(vb) != 32 {
+			continue
+		}
+		var ka, va [32]byte
+		copy(ka[:], kd)
+		copy(va[:], vb)
+		smt.Update(ka, va)
+		if cleanKey := strings.ToLower(strings.TrimSpace(p.KeyID)); cleanKey != "" {
+			meta[cleanKey] = revocationMetaEntry{
+				Reason:          p.Reason,
+				Timestamp:       p.Timestamp,
+				RotatedAt:       p.RotatedAt,
+				CompromisedFrom: p.CompromisedFrom,
 			}
 		}
+		if pin != "" && (strings.EqualFold(smt.RootHex(), pin) || strings.EqualFold(p.RevocationSMTRoot, pin)) {
+			return smt, meta, true
+		}
 	}
+	return smt, meta, pin == ""
+}
+
+func hydrateRevocationSMT(db *store.DB) *core.SparseMerkleTree {
+	smt, _, _ := replayRevocationChain(db, "")
 	return smt
 }
 
@@ -108,11 +138,6 @@ func (s *Service) RevokeKeyCompromisedFrom(ctx context.Context, keyID, reason st
 	return s.revokeKeyAt(ctx, keyID, reason, time.Now().Unix(), 0, compromisedFromUnix)
 }
 
-type revocationSnapshotState struct {
-	Entries map[string]string              `json:"entries"`
-	Meta    map[string]revocationMetaEntry `json:"meta"`
-}
-
 func (s *Service) revokeKeyAt(ctx context.Context, keyID, reason string, now, rotatedAt, compromisedFrom int64) (string, error) {
 	clean := strings.ToLower(strings.TrimSpace(keyID))
 	if clean == "" {
@@ -124,45 +149,12 @@ func (s *Service) revokeKeyAt(ctx context.Context, keyID, reason string, now, ro
 	kd := RevocationKeyDigest(clean)
 	val := sha256.Sum256(fmt.Appendf(nil, "revoked:%s:%d:%s", clean, now, reason))
 
-	s.revMu.Lock()
-	if s.revocationSMT == nil {
-		s.revocationSMT = core.NewSparseMerkleTree()
-	}
-	s.revocationSMT.Update(kd, val)
-	newRoot := s.revocationSMT.RootHex()
-	var saved map[string]string
-	_, _ = s.db.GetJSON(kvRevocationSMTEntries, &saved)
-	if saved == nil {
-		saved = make(map[string]string)
-	}
-	saved[hex.EncodeToString(kd[:])] = hex.EncodeToString(val[:])
-	pErr := s.db.SetJSON(kvRevocationSMTEntries, saved)
-	var metaMap map[string]revocationMetaEntry
-	if pErr == nil {
-		_, _ = s.db.GetJSON(kvRevocationMeta, &metaMap)
-		if metaMap == nil {
-			metaMap = make(map[string]revocationMetaEntry)
-		}
-		metaMap[clean] = revocationMetaEntry{
-			Reason:          reason,
-			Timestamp:       now,
-			RotatedAt:       rotatedAt,
-			CompromisedFrom: compromisedFrom,
-		}
-		pErr = s.db.SetJSON(kvRevocationMeta, metaMap)
-	}
-	if pErr == nil {
-		pErr = s.db.SetJSON(kvRevocationSMTSnapBase+strings.ToLower(newRoot), revocationSnapshotState{
-			Entries: saved,
-			Meta:    metaMap,
-		})
-	}
-	s.revMu.Unlock()
-	if pErr != nil {
-		return "", fmt.Errorf("memory: persist revocation SMT: %w", pErr)
-	}
+	tmpSMT := hydrateRevocationSMT(s.db)
+	tmpSMT.Update(kd, val)
+	newRoot := tmpSMT.RootHex()
 
-	_, _, err := s.CommitSystemAuditRecord(ctx, RevocationsShard, "key-revocation", map[string]any{
+	// Commit signed __revocations__ fragment as sole source of truth (zero mutable KV shadow state).
+	if _, _, err := s.CommitSystemAuditRecord(ctx, RevocationsShard, "key-revocation", map[string]any{
 		"kind":              "key_revocation",
 		"keyId":             clean,
 		"keySmtDigest":      hex.EncodeToString(kd[:]),
@@ -170,10 +162,19 @@ func (s *Service) revokeKeyAt(ctx context.Context, keyID, reason string, now, ro
 		"revocationSmtRoot": newRoot,
 		"reason":            reason,
 		"timestamp":         now,
-	}, false)
-	if err != nil {
+		"rotatedAt":         rotatedAt,
+		"compromisedFrom":   compromisedFrom,
+	}, false); err != nil {
 		return "", err
 	}
+
+	s.revMu.Lock()
+	if s.revocationSMT == nil {
+		s.revocationSMT = core.NewSparseMerkleTree()
+	}
+	s.revocationSMT.Update(kd, val)
+	newRoot = s.revocationSMT.RootHex()
+	s.revMu.Unlock()
 	return newRoot, nil
 }
 
@@ -186,13 +187,7 @@ func (s *Service) isRevokedKeyAllowedHistorical(cleanKey string, signedAtUnix in
 	if s.db == nil || signedAtUnix <= 0 {
 		return false
 	}
-	var metaMap map[string]revocationMetaEntry
-	s.revMu.RLock()
-	ok, _ := s.db.GetJSON(kvRevocationMeta, &metaMap)
-	s.revMu.RUnlock()
-	if !ok {
-		return false
-	}
+	_, metaMap, _ := replayRevocationChain(s.db, "")
 	entry, hasMeta := metaMap[cleanKey]
 	if !hasMeta {
 		return false
@@ -252,14 +247,11 @@ func (s *Service) IsKeyValidAtUnderRoot(keyID string, signedAtUnix int64, pinned
 		if strings.EqualFold(pin, core.DefaultEmptySMTRootHex()) {
 			return s.isIncomingKeyWithinHorizon(clean, signedAtUnix)
 		}
-		var snap revocationSnapshotState
-		s.revMu.RLock()
-		okSnap, _ := s.db.GetJSON(kvRevocationSMTSnapBase+pin, &snap)
-		s.revMu.RUnlock()
+		snapSMT, snapMeta, okSnap := replayRevocationChain(s.db, pin)
 		if okSnap {
 			kd := RevocationKeyDigest(clean)
-			if _, revoked := snap.Entries[hex.EncodeToString(kd[:])]; revoked {
-				entry, hasMeta := snap.Meta[clean]
+			if _, revoked := snapSMT.Get(kd); revoked {
+				entry, hasMeta := snapMeta[clean]
 				if !hasMeta {
 					return false
 				}

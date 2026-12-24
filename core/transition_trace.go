@@ -12,20 +12,20 @@ import (
 
 // Record classes inside a Dual-Class Space (arXiv:2506.13246 §§3–9).
 const (
-	RecordClassNote  = "note"
-	RecordClassTrace = "trace"
+	RecordClassFragment = "fragment"
+	RecordClassTrace    = "trace"
 
 	MaxTraceSummaryBytes    = 512
 	MaxTraceDerivedFromRefs = 64
 )
 
-// NormalizeRecordClass normalizes empty or unknown record classes to RecordClassNote ("note")
+// NormalizeRecordClass normalizes empty or unknown record classes to RecordClassFragment ("fragment")
 // while preserving explicit RecordClassTrace ("trace").
 func NormalizeRecordClass(rc string) string {
 	if strings.EqualFold(strings.TrimSpace(rc), RecordClassTrace) {
 		return RecordClassTrace
 	}
-	return RecordClassNote
+	return RecordClassFragment
 }
 
 // TraceEventKind enumerates deterministic Merkle Automaton transition events captured from agent hooks/MCP.

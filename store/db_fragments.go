@@ -205,7 +205,7 @@ func appendFragmentTx(tx *sql.Tx, rec FragmentRecord) (FragmentRecord, bool, err
 	if strings.EqualFold(strings.TrimSpace(rec.RecordClass), "trace") {
 		rec.RecordClass = "trace"
 	} else {
-		rec.RecordClass = "note"
+		rec.RecordClass = "fragment"
 	}
 	var derivedJSON []byte
 	if len(rec.DerivedFromIDs) > 0 {
@@ -469,7 +469,7 @@ func (d *DB) ListRecentFragments(limit int) ([]FragmentRecord, error) {
 	defer release()
 	rows, err := rdb.QueryContext(context.Background(), `SELECT `+fragmentSelectCols+` FROM fragments
 		WHERE shard NOT IN ('__receipts__', '__deals__', '__policies__', '__ontology__', '__identity__', '__access__', '__decisions__', '__revocations__')
-		  AND shard NOT LIKE 'code-%' AND shard NOT LIKE 'repo-%' AND forgotten = 0 AND COALESCE(record_class, 'note') = 'note'
+		  AND shard NOT LIKE 'code-%' AND shard NOT LIKE 'repo-%' AND forgotten = 0 AND COALESCE(record_class, 'fragment') != 'trace'
 		ORDER BY created_at DESC, seq DESC
 		LIMIT ?`, limit)
 	if err != nil {
@@ -501,7 +501,7 @@ func (d *DB) ListRecentShardFragments(shard string, limit int) ([]FragmentRecord
 	rdb, release := d.rdb()
 	defer release()
 	rows, err := rdb.QueryContext(context.Background(), `SELECT `+fragmentSelectCols+` FROM fragments
-		WHERE shard = ? AND forgotten = 0 AND COALESCE(record_class, 'note') = 'note'
+		WHERE shard = ? AND forgotten = 0 AND COALESCE(record_class, 'fragment') != 'trace'
 		ORDER BY created_at DESC, seq DESC
 		LIMIT ?`, shard, limit)
 	if err != nil {
@@ -547,14 +547,14 @@ func (d *DB) SearchFragmentsMeta(shard, query string, limit int) ([]FragmentReco
 	)
 	if shard != "" {
 		rows, err = rdb.QueryContext(context.Background(), `SELECT `+fragmentSelectCols+` FROM fragments
-			WHERE shard = ? AND forgotten = 0 AND COALESCE(record_class, 'note') = 'note'
+			WHERE shard = ? AND forgotten = 0 AND COALESCE(record_class, 'fragment') != 'trace'
 			  AND (lower(commit_hash) LIKE ? OR lower(anchor_txid) LIKE ? OR lower(hdp) LIKE ? OR lower(path) LIKE ? OR CAST(seq AS TEXT) = ?)
 			ORDER BY created_at DESC, seq DESC
 			LIMIT ?`, shard, like, like, like, like, seqStr, limit)
 	} else {
 		rows, err = rdb.QueryContext(context.Background(), `SELECT `+fragmentSelectCols+` FROM fragments
 			WHERE shard NOT IN ('__receipts__', '__deals__', '__policies__', '__ontology__', '__identity__', '__access__', '__decisions__', '__revocations__')
-			  AND shard NOT LIKE 'code-%' AND shard NOT LIKE 'repo-%' AND forgotten = 0 AND COALESCE(record_class, 'note') = 'note'
+			  AND shard NOT LIKE 'code-%' AND shard NOT LIKE 'repo-%' AND forgotten = 0 AND COALESCE(record_class, 'fragment') != 'trace'
 			  AND (lower(commit_hash) LIKE ? OR lower(anchor_txid) LIKE ? OR lower(hdp) LIKE ? OR lower(path) LIKE ? OR lower(shard) LIKE ? OR CAST(seq AS TEXT) = ?)
 			ORDER BY created_at DESC, seq DESC
 			LIMIT ?`, like, like, like, like, like, seqStr, limit)

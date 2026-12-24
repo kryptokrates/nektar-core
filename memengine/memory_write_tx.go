@@ -150,7 +150,7 @@ func (s *Service) persistRememberTx(ctx context.Context, rtx *store.RepoTx, p re
 
 	relPath := p.normPath
 	if relPath == "" {
-		relPath = fmt.Sprintf("facts/%04d.md", nextSeq)
+		relPath = fmt.Sprintf("fragments/%06d", nextSeq)
 	}
 	blobObj, extraBlobs, msg, bErr := s.buildRememberCommitBlobs(relPath, p)
 	if bErr != nil {
@@ -661,7 +661,7 @@ func (s *Service) buildRememberTxParams(ctx context.Context, in RememberInput, b
 	}
 	rec.MPERoot = mpe.RootHex
 	rec.Distilled = in.Distilled
-	rec.RecordClass = core.RecordClassNote
+	rec.RecordClass = core.RecordClassFragment
 	rec.SessionID = strings.TrimSpace(in.SessionID)
 	if len(in.DerivedFromIDs) > 0 {
 		rec.DerivedFromIDs = append([]string(nil), in.DerivedFromIDs...)

@@ -54,7 +54,7 @@ type FragmentRecord struct {
 	Distilled      bool   `json:"distilled,omitempty"`
 	OntologyID     string   `json:"ontologyId,omitempty"`
 	TriplesJSON    []byte   `json:"triplesJson,omitempty"`
-	RecordClass    string   `json:"recordClass,omitempty"`    // "note" (default) | "trace" (0x02)
+	RecordClass    string   `json:"recordClass,omitempty"`    // "fragment" (default; legacy "note") | "trace" (0x02)
 	SessionID      string   `json:"sessionId,omitempty"`      // agent session identifier for ClassTrace / session-linked ClassNote
 	TraceID        string   `json:"traceId,omitempty"`        // RFC 9562 UUIDv7 for ClassTrace
 	PrevTraceHash  string   `json:"prevTraceHash,omitempty"`  // 64-hex predecessor TransitionHash within (Shard, SessionID)
@@ -327,7 +327,7 @@ CREATE TABLE IF NOT EXISTS fragments (
 	distilled        INTEGER NOT NULL DEFAULT 0,
 	ontology_id      TEXT NOT NULL DEFAULT '',
 	triples_json     BLOB,
-	record_class     TEXT NOT NULL DEFAULT 'note',
+	record_class     TEXT NOT NULL DEFAULT 'fragment',
 	session_id       TEXT NOT NULL DEFAULT '',
 	trace_id         TEXT NOT NULL DEFAULT '',
 	prev_trace_hash  TEXT NOT NULL DEFAULT '',
@@ -479,7 +479,7 @@ func ensureCoreColumnsTx(tx *sql.Tx) error {
 		{"fragments", "mpe_root", "TEXT NOT NULL DEFAULT ''"},
 		{"fragments", "commit_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"fragments", "blob_hash", "TEXT NOT NULL DEFAULT ''"},
-		{"fragments", "record_class", "TEXT NOT NULL DEFAULT 'note'"},
+		{"fragments", "record_class", "TEXT NOT NULL DEFAULT 'fragment'"},
 		{"fragments", "session_id", "TEXT NOT NULL DEFAULT ''"},
 		{"fragments", "trace_id", "TEXT NOT NULL DEFAULT ''"},
 		{"fragments", "prev_trace_hash", "TEXT NOT NULL DEFAULT ''"},

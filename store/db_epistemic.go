@@ -296,6 +296,16 @@ func (d *DB) AppendAdjudicationTransition(
 	shard string,
 	build func(nextSeq uint64, prevPostStateRoot string) (AdjudicationTransitionRow, error),
 ) (AdjudicationTransitionRow, error) {
+	return d.AppendAdjudicationTransitionWithKV(shard, build, nil)
+}
+
+// AppendAdjudicationTransitionWithKV atomically commits a transition row and optional derived KV
+// cache entry (e.g. issuer transparency head) in the same SQLite transaction (zero crash window).
+func (d *DB) AppendAdjudicationTransitionWithKV(
+	shard string,
+	build func(nextSeq uint64, prevPostStateRoot string) (AdjudicationTransitionRow, error),
+	kvAfter func() (key, val string),
+) (AdjudicationTransitionRow, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	tx, err := d.sql.BeginTx(context.Background(), nil)
@@ -324,6 +334,15 @@ func (d *DB) AppendAdjudicationTransition(
 		shard, int64(row.Seq), row.ID, row.PostStateRoot, row.RevocationSMTRoot, row.BodyJSON, row.CreatedAt, // #nosec G115 -- bounded seq
 	); err != nil {
 		return AdjudicationTransitionRow{}, err
+	}
+	if kvAfter != nil {
+		if k, v := kvAfter(); k != "" {
+			if _, err := tx.ExecContext(context.Background(),
+				`INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)`, k, v,
+			); err != nil {
+				return AdjudicationTransitionRow{}, err
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return AdjudicationTransitionRow{}, err

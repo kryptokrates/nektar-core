@@ -436,7 +436,7 @@ func (s *Service) buildSingleFragmentCapsule(ctx context.Context, shard string, 
 
 		relPath := cur.Path
 		if relPath == "" || usedPaths[relPath] {
-			relPath = fmt.Sprintf("facts/%04d.md", cur.Seq)
+			relPath = fmt.Sprintf("fragments/%06d", cur.Seq)
 		}
 		usedPaths[relPath] = true
 		bObj, bErr := s.buildFragmentBlob(fragmentBlobSpec{

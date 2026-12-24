@@ -113,7 +113,7 @@ func (s *Service) buildFilteredPackSnapshot(
 	for _, r := range frags {
 		relPath := r.Path
 		if relPath == "" {
-			relPath = fmt.Sprintf("facts/%04d.md", r.Seq)
+			relPath = fmt.Sprintf("fragments/%06d", r.Seq)
 		}
 		b, bErr := s.buildFragmentBlob(fragmentBlobSpec{
 			shard:         r.Shard,

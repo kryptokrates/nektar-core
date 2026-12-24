@@ -133,12 +133,9 @@ func collectForgetTargets(rtx *store.RepoTx, rec store.FragmentRecord, seq int64
 		targetPaths[rec.Path] = true
 		targetPaths["graph/"+rec.Path+".edges.json"] = true
 	}
-	defaultMD := fmt.Sprintf("facts/%04d.md", seq)
-	defaultTxt := fmt.Sprintf("facts/%d.txt", seq)
-	targetPaths[defaultMD] = true
-	targetPaths[defaultTxt] = true
-	targetPaths["graph/"+defaultMD+".edges.json"] = true
-	targetPaths["graph/"+defaultTxt+".edges.json"] = true
+	fragKey := fmt.Sprintf("fragments/%06d", seq)
+	targetPaths[fragKey] = true
+	targetPaths["graph/"+fragKey+".edges.json"] = true
 
 	blobHashes := make(map[string]bool)
 	if rec.BlobHash != "" {
