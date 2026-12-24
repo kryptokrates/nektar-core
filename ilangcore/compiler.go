@@ -91,7 +91,7 @@ func (u *CompiledUnit) AllGroundAtoms() []string {
 	return out
 }
 
-// AllLawBookRules returns the deduplicated list of L0 and tiered Law Book Mangle Horn clauses.
+// AllLawBookRules returns the deduplicated list of L0 and tiered Rules Mangle Horn clauses.
 func (u *CompiledUnit) AllLawBookRules() []string {
 	if u == nil {
 		return nil
@@ -161,7 +161,7 @@ func LooksLikeILangSource(src string) bool {
 }
 
 // CompileILangUnit deterministically compiles an iLang v5.0 source document (or Mem-Forever Markdown file)
-// into typed CanonicalAssertions, ground Mangle atoms, stratified Law Book Horn clauses, and L0 PolicyDAG rules.
+// into typed CanonicalAssertions, ground Mangle atoms, stratified Rules Horn clauses, and L0 PolicyDAG rules.
 func CompileILangUnit(src string, opts CompileOptions) (*CompiledUnit, error) {
 	norm := strings.ReplaceAll(strings.TrimPrefix(src, "\xef\xbb\xbf"), "\r\n", "\n")
 	sum := sha256.Sum256([]byte(norm))

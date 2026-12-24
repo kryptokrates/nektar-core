@@ -94,7 +94,7 @@ func TestHubOfferReverseTunnelEndToEndAuthAndAtomicReconnect(t *testing.T) {
 		Schema:            RulebookCapabilityManifestSchema,
 		ID:                "tunnel_oracle",
 		Title:             "Tunnel Oracle",
-		Summary:           "NAT-traversal paid rulebook",
+		Summary:           "NAT-traversal paid Rules",
 		Shard:             "tunnel-oracle",
 		AdjudicateURL:     ts.URL + "/v1/offers/tunnel_oracle/adjudicate",
 		TunnelMode:        true,

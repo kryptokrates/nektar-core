@@ -694,7 +694,7 @@ func (s *Service) importDecodedCapsule(ctx context.Context, req importCapsuleReq
 	}, nil
 }
 
-// checkOutboundCapsuleSecrets fails closed if any readable blob or fragment in an outbound Law Book
+// checkOutboundCapsuleSecrets fails closed if any readable blob or fragment in an outbound Rules archive
 // archive contains hard credentials/secrets.
 func checkOutboundCapsuleSecrets(repo string, capObj *memrepo.MemoryCapsule) error {
 	if capObj == nil {

@@ -126,7 +126,7 @@ func UnpackSyncPayload(payload []byte) (domains map[string]string, archiveZip []
 
 // EncodeSyncShardChunks packs (domains, archiveZip) and splits it into 1..N uniform 160 KiB
 // SyncDeltaEnvelope chunks — the single streaming format used identically by Direct P2P QUIC
-// and Hub Mailboxes for both 500 B edits (N=1) and 32 MiB+ Law Books (N>1).
+// and Hub Mailboxes for both 500 B edits (N=1) and 32 MiB+ Rules archives (N>1).
 func EncodeSyncShardChunks(
 	meta SyncDeltaEnvelope,
 	domains map[string]string,

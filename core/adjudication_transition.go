@@ -32,7 +32,7 @@ func ValidAdjudicationVerdict(v AdjudicationVerdict) bool {
 type AdjudicationTransition struct {
 	Version           uint64              `json:"v"`
 	ID                string              `json:"id"`                          // RFC 9562 UUIDv7
-	Shard             string              `json:"shard"`                       // Law Book shard
+	Shard             string              `json:"shard"`                       // Rules shard
 	Seq               uint64              `json:"seq"`                         // strictly monotonic 1..N per shard
 	QueryAtom         string              `json:"queryAtom"`                   // canonical ground Mangle query
 	AtAnchor          int64               `json:"atAnchor,omitempty"`          // -1 or 0 = latest; >=0 historical anchor N

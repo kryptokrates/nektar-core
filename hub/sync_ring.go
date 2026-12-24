@@ -54,7 +54,7 @@ const (
 var syncGroupTagRe = regexp.MustCompile(`^[0-9a-f]{32,64}$`)
 
 // SyncRingFrame is one opaque, E2E-encrypted delta frame stored in the Hub's durable 0-sat sync ring.
-// The Hub never sees plaintext, Law Book names, or encryption keys.
+// The Hub never sees plaintext, Rules names, or encryption keys.
 type SyncRingFrame struct {
 	GroupTag      string `json:"groupTag"`
 	Seq           uint64 `json:"seq"`

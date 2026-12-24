@@ -281,7 +281,7 @@ func (s *Service) StoreArtifactInBstore(data []byte) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// LoadArtifactFromBstore retrieves and SHA-256-verifies a `.zip` Law Book or `AuditBundle` from `bstore`.
+// LoadArtifactFromBstore retrieves and SHA-256-verifies a `.zip` Rules archive or `AuditBundle` from `bstore`.
 func (s *Service) LoadArtifactFromBstore(hashHex string) ([]byte, error) {
 	if s == nil || s.objects == nil {
 		return nil, errors.New("memory: bstore object store unavailable")
@@ -305,7 +305,7 @@ func (s *Service) LoadArtifactFromBstore(hashHex string) ([]byte, error) {
 	return data, nil
 }
 
-// StreamArtifactViaBeefcat chunks and SPV-signs an arbitrarily large (>64 KiB) Law Book `.zip` or
+// StreamArtifactViaBeefcat chunks and SPV-signs an arbitrarily large (>64 KiB) Rules `.zip` or
 // `AuditBundle` into a LightBSV `BEEFCAT\x01` stream backed by mined carrier postage slots.
 func (s *Service) StreamArtifactViaBeefcat(ctx context.Context, data []byte, w io.Writer, chunkBytes int) (*bstack.BeefcatSummary, error) {
 	if s == nil || s.port == nil || s.db == nil {

@@ -30,7 +30,7 @@ type PaymentRecord struct {
 	CreatedAt int64  `json:"createdAt"`
 }
 
-// SpaceEarnings aggregates settled incoming satoshis for one Space or Law Book shard.
+// SpaceEarnings aggregates settled incoming satoshis for one Space shard.
 type SpaceEarnings struct {
 	Space   string `json:"space"`
 	Answers int    `json:"answers"`

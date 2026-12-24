@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	// DomainLawBookRelease signs formal Law Book `.zip` release advertisements on `ls_nektar`.
+	// DomainLawBookRelease signs formal Rules `.zip` release advertisements on `ls_nektar`.
 	DomainLawBookRelease = "nektar lawbook_release v1"
 
 	// KindNumLawBookRelease is the RFC 6709 non-critical odd kind number for KindLawBookRelease.
@@ -25,7 +25,7 @@ var (
 	lawBookReleaseKnownKeys = core.KnownKeyRange(1, 10)
 )
 
-// SignedLawBookRelease advertises a signed `.zip` Law Book release (`nektar-lawbook-archive/v2`) on `ls_nektar`.
+// SignedLawBookRelease advertises a signed `.zip` Rules release (`nektar-lawbook-archive/v2`) on `ls_nektar`.
 type SignedLawBookRelease struct {
 	Release LawBookReleaseAd `json:"release"`
 	Sig     string           `json:"sig"`
@@ -33,7 +33,7 @@ type SignedLawBookRelease struct {
 	Extra   []cbor.Pair      `json:"-"`
 }
 
-// LawBookReleaseAd commits a Law Book shard's ABoxRoot, RulesRoot, PolicyRoot, and optional bstore SHA-256 hash.
+// LawBookReleaseAd commits a Rules shard's ABoxRoot, RulesRoot, PolicyRoot, and optional bstore SHA-256 hash.
 type LawBookReleaseAd struct {
 	ReleaseID     string      `json:"releaseId"`
 	Pub           string      `json:"pub"`

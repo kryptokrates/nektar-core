@@ -128,7 +128,7 @@ type SyncEpochRotation struct {
 }
 
 // DeriveSyncGroupTag computes the blinded 64-hex Hub routing tag for groupID.
-// Hubs index strictly on GroupTag and never learn GroupID, Law Book names, or group keys.
+// Hubs index strictly on GroupTag and never learn GroupID, Rules names, or group keys.
 func DeriveSyncGroupTag(groupID string) string {
 	sum := sha256.Sum256([]byte("nektar-sync-tag-v1:" + strings.TrimSpace(groupID)))
 	return hex.EncodeToString(sum[:])

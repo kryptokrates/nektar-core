@@ -92,7 +92,7 @@ func PrepareAdjudicationForIssuerLog(t *AdjudicationTransition) (string, error) 
 	return ComputeIssuerLogBlindEntry(t.ID, t.Shard, t.PostStateRoot, string(t.Verdict), t.TimestampMS)
 }
 
-// OracleFraudProof is a self-verifying ECDSA proof of provider equivocation or rulebook bait-and-switch.
+// OracleFraudProof is a self-verifying ECDSA proof of provider equivocation or Rules bait-and-switch.
 type OracleFraudProof struct {
 	ID             string                  `json:"id"`
 	Kind           string                  `json:"kind"`

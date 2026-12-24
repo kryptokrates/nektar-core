@@ -16,11 +16,11 @@ import (
 	"time"
 )
 
-const maxHubPackZipBytes = 4 << 20 // 4 MiB cap per published default/expert rulebook .zip
+const maxHubPackZipBytes = 4 << 20 // 4 MiB cap per published default/expert Rules .zip
 
 var hubPackIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// HubRulebookPack is a signed, verifiable Rulebook pack hosted on a Nektar Hub.
+// HubRulebookPack is a signed, verifiable Rules pack hosted on a Nektar Hub.
 // Clients NEVER trust the Hub blindly: every downloaded .zip is independently verified
 // offline via verifycore (signature, manifest roots, and Mangle stratification).
 type HubRulebookPack struct {

@@ -128,7 +128,7 @@ func (m *Manager) resolveGGMShardMaster(ctx context.Context, shard, counterparty
 	return m.resolveRoot(ctx, shard, 0, counterpartyPub)
 }
 
-// GGMSealInput carries parameters for sealing a Law Book record under CLKA v4 GGM epoch keys.
+// GGMSealInput carries parameters for sealing a Rules record under CLKA v4 GGM epoch keys.
 type GGMSealInput struct {
 	Shard       string
 	Level       int

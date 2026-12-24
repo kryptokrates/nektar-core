@@ -20,19 +20,19 @@ import (
 )
 
 const (
-	// RulebookCapabilityManifestSchema identifies signed pay-per-use Rulebook Capability Manifests on Hubs.
+	// RulebookCapabilityManifestSchema identifies signed pay-per-use Rules Capability Manifests on Hubs.
 	RulebookCapabilityManifestSchema = "nektar-rulebook-capability/v1"
 	maxHubOfferBodyBytes             = 64 << 10 // 64 KiB strict anti-DoS cap per offer manifest
 	maxActiveOffersPerProvider       = 32
 	maxOfferTTLSeconds               = 30 * 24 * 3600 // 30 days max TTL
 )
 
-// TagRulebookServiceOfferV1 domain-separates signed Pay-Per-Use Rulebook Service Offer manifests.
+// TagRulebookServiceOfferV1 domain-separates signed Pay-Per-Use Rules Service Offer manifests.
 var TagRulebookServiceOfferV1 = []byte("nektar:rulebook-service-offer:v1")
 
 var hubOfferIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// QueryCapability describes one Mangle predicate exposed by an external pay-per-use Rulebook oracle.
+// QueryCapability describes one Mangle predicate exposed by an external pay-per-use Rules oracle.
 type QueryCapability struct {
 	Predicate    string   `json:"predicate"`
 	Arity        int      `json:"arity"`
@@ -43,7 +43,7 @@ type QueryCapability struct {
 }
 
 // InputFactSpec declares one buyer-supplied ephemeral queryFact predicate deterministically extracted
-// from public Rulebook AST clauses (positive input_*/req_*/case_* or shard-declared caller_input_pred).
+// from public Rules AST clauses (positive input_*/req_*/case_* or shard-declared caller_input_pred).
 type InputFactSpec struct {
 	Predicate   string   `json:"predicate"`
 	Arity       int      `json:"arity"`
@@ -61,8 +61,8 @@ type ExpectedVerdictSpec struct {
 	Note                 string `json:"note,omitempty"`
 }
 
-// RulebookServiceOffer is a signed Pay-Per-Use Rulebook Service Offer & Capability Manifest hosted on a Hub.
-// Zero .zip bytes are uploaded or sold: the proprietary Rulebook stays private on the provider node, while
+// RulebookServiceOffer is a signed Pay-Per-Use Rules Service Offer & Capability Manifest hosted on a Hub.
+// Zero .zip bytes are uploaded or sold: the proprietary Rules stay private on the provider node, while
 // buyers verify every paid verdict offline against RulesRoot/PolicyRoot (and ABoxRoot when aboxMode == "pinned").
 type RulebookServiceOffer struct {
 	Schema                string                `json:"schema"` // "nektar-rulebook-capability/v1"
