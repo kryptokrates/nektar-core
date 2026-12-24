@@ -40,7 +40,7 @@ func Listen(endpoint string, policy PeerPolicy) (net.Listener, error) {
 
 func (l *unixPeerListener) Accept() (net.Conn, error) {
 	for {
-		c, err := l.UnixListener.AcceptUnix()
+		c, err := l.AcceptUnix()
 		if err != nil {
 			return nil, err
 		}

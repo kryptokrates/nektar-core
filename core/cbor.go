@@ -471,7 +471,6 @@ func CBORStringMapVal(sm map[string]string) cbor.Map {
 // Unexported aliases for internal/core callers.
 func cborText(m map[uint64]cbor.Value, k uint64) (string, error)  { return CBORText(m, k) }
 func cborBytes(m map[uint64]cbor.Value, k uint64) ([]byte, error) { return CBORBytes(m, k) }
-func cborUint(m map[uint64]cbor.Value, k uint64) (uint64, error)  { return CBORUint(m, k) }
 func cborInt(m map[uint64]cbor.Value, k uint64) (int64, error)    { return CBORInt(m, k) }
 
 // WriteCBORSequenceItem encodes v as a single canonical RFC 8949 CDE CBOR item and writes it
