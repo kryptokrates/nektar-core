@@ -96,7 +96,9 @@ CREATE TABLE IF NOT EXISTS mem_commits (
 	origin_repo     TEXT NOT NULL DEFAULT '',
 	origin_branch   TEXT NOT NULL DEFAULT '',
 	origin_seq      INTEGER NOT NULL DEFAULT 0,
-	commit_kind     INTEGER NOT NULL DEFAULT 0
+	commit_kind         INTEGER NOT NULL DEFAULT 0,
+	anchor_block_height INTEGER NOT NULL DEFAULT 0,
+	anchor_mtp          INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_mem_commits_repo_branch ON mem_commits(repo, branch, timestamp DESC, seq DESC);
 CREATE INDEX IF NOT EXISTS idx_mem_commits_repo_ts ON mem_commits(repo, timestamp DESC, seq DESC);
@@ -154,6 +156,12 @@ CREATE TABLE IF NOT EXISTS mem_tags (
 	}
 	if err := ensureColumnTx(tx, "mem_commits", "ontology_commit", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return fmt.Errorf("store: migrate mem_commits.ontology_commit: %w", err)
+	}
+	if err := ensureColumnTx(tx, "mem_commits", "anchor_block_height", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return fmt.Errorf("store: migrate mem_commits.anchor_block_height: %w", err)
+	}
+	if err := ensureColumnTx(tx, "mem_commits", "anchor_mtp", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return fmt.Errorf("store: migrate mem_commits.anchor_mtp: %w", err)
 	}
 	if err := ensureColumnTx(tx, "mem_branches", "genesis_pub", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return fmt.Errorf("store: migrate mem_branches.genesis_pub: %w", err)
@@ -355,9 +363,9 @@ func (d *DB) CountMemCommits(repo string) (int, error) {
 	return n, err
 }
 
-// ResolveMemCommitAsOf returns the latest commit on (repo, branch) whose timestamp <= asOfUnix.
-// When requireAnchored is true, only commits bound to an anchor batch (anchor_n >= 0 or non-empty anchor_txid) match.
-// Returns (nil, nil) when no commit existed at or before asOfUnix.
+// ResolveMemCommitAsOf returns the latest commit on (repo, branch) whose consensus anchor_mtp
+// (when mined/present) or fallback wall-clock timestamp (unanchored drafts only) is <= asOfUnix.
+// When requireAnchored is true, only commits bound to an anchor batch match.
 func (d *DB) ResolveMemCommitAsOf(repo, branch string, asOfUnix int64, requireAnchored bool) (*MemCommitRow, error) {
 	if strings.TrimSpace(repo) == "" || asOfUnix <= 0 {
 		return nil, nil
@@ -368,12 +376,39 @@ func (d *DB) ResolveMemCommitAsOf(repo, branch string, asOfUnix int64, requireAn
 	if br == "" {
 		br = "main"
 	}
-	q := `SELECT ` + memCommitSelectCols + ` FROM mem_commits WHERE repo = ? AND branch = ? AND timestamp <= ?`
+	q := `SELECT ` + memCommitSelectCols + ` FROM mem_commits WHERE repo = ? AND branch = ? AND (CASE WHEN anchor_mtp > 0 THEN anchor_mtp ELSE timestamp END) <= ?`
 	if requireAnchored {
 		q += ` AND (anchor_n >= 0 OR COALESCE(anchor_txid, '') != '')`
 	}
-	q += ` ORDER BY timestamp DESC, seq DESC, rowid DESC LIMIT 1`
+	q += ` ORDER BY (CASE WHEN anchor_mtp > 0 THEN anchor_mtp ELSE timestamp END) DESC, seq DESC, rowid DESC LIMIT 1`
 	r, err := scanMemCommit(rdb.QueryRowContext(context.Background(), q, strings.TrimSpace(repo), br, asOfUnix))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// ResolveMemCommitAsOfHeight returns the latest anchored commit on (repo, branch) whose
+// consensus anchor_block_height is > 0 and <= maxBlockHeight (Paper §12).
+func (d *DB) ResolveMemCommitAsOfHeight(repo, branch string, maxBlockHeight int64, requireAnchored bool) (*MemCommitRow, error) {
+	if strings.TrimSpace(repo) == "" || maxBlockHeight <= 0 {
+		return nil, nil
+	}
+	rdb, release := d.rdb()
+	defer release()
+	br := strings.TrimSpace(branch)
+	if br == "" {
+		br = "main"
+	}
+	q := `SELECT ` + memCommitSelectCols + ` FROM mem_commits WHERE repo = ? AND branch = ? AND anchor_block_height > 0 AND anchor_block_height <= ?`
+	if requireAnchored {
+		q += ` AND (anchor_n >= 0 OR COALESCE(anchor_txid, '') != '')`
+	}
+	q += ` ORDER BY anchor_block_height DESC, seq DESC, rowid DESC LIMIT 1`
+	r, err := scanMemCommit(rdb.QueryRowContext(context.Background(), q, strings.TrimSpace(repo), br, maxBlockHeight))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

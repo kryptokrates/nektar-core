@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 type sqlExecQueryer interface {
@@ -162,13 +163,13 @@ func (d *DB) RecordBatchAnchor(anchor BatchAnchor, seqs []int64) error {
 		return err
 	}
 	for idx, seq := range seqs {
-		if _, err := tx.ExecContext(context.Background(), `UPDATE fragments SET batch_n = ?, leaf_index = ?, anchor_txid = ? WHERE shard = ? AND seq = ?`,
-			anchor.N, idx, anchor.TxID, anchor.Shard, seq,
+		if _, err := tx.ExecContext(context.Background(), `UPDATE fragments SET batch_n = ?, leaf_index = ?, anchor_txid = ?, anchor_block_height = ? WHERE shard = ? AND seq = ?`,
+			anchor.N, idx, anchor.TxID, anchor.BlockHeight, anchor.Shard, seq,
 		); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(context.Background(), `UPDATE mem_commits SET anchor_txid = ?, anchor_n = ? WHERE repo = ? AND seq = ?`,
-			anchor.TxID, anchor.N, anchor.Shard, seq,
+		if _, err := tx.ExecContext(context.Background(), `UPDATE mem_commits SET anchor_txid = ?, anchor_n = ?, anchor_block_height = ? WHERE repo = ? AND seq = ?`,
+			anchor.TxID, anchor.N, anchor.BlockHeight, anchor.Shard, seq,
 		); err != nil {
 			return err
 		}
@@ -181,6 +182,31 @@ func (d *DB) RecordBatchAnchor(anchor BatchAnchor, seqs []int64) error {
 		}
 	}
 	if _, err := tx.ExecContext(context.Background(), `DELETE FROM pending_anchors WHERE shard = ? AND n = ?`, anchor.Shard, anchor.N); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// UpdateBatchAnchorHeight stamps consensus block height and MTP onto anchors, fragments, and mem_commits
+// once a broadcast batch settles into a mined BSV block (Paper §12).
+func (d *DB) UpdateBatchAnchorHeight(shard string, batchN, blockHeight, mtp int64) error {
+	if strings.TrimSpace(shard) == "" || batchN < 0 || blockHeight <= 0 {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	tx, err := d.sql.BeginTx(context.Background(), nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(context.Background(), `UPDATE anchors SET block_height = ?, settled = 1 WHERE shard = ? AND n = ?`, blockHeight, shard, batchN); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(context.Background(), `UPDATE fragments SET anchor_block_height = ?, anchor_mtp = ? WHERE shard = ? AND batch_n = ?`, blockHeight, mtp, shard, batchN); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(context.Background(), `UPDATE mem_commits SET anchor_block_height = ?, anchor_mtp = ? WHERE repo = ? AND anchor_n = ?`, blockHeight, mtp, shard, batchN); err != nil {
 		return err
 	}
 	return tx.Commit()

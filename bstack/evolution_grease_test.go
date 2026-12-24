@@ -40,7 +40,7 @@ func TestNkt1EvolutionRoundTripPreservesOddKeys(t *testing.T) {
 		Leaf:      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		Revision:  1,
 		Exp:       exp,
-		Extra:     []cbor.Pair{{Key: uint64(115), Val: "off-ext"}},
+		Extra:     []cbor.Pair{{Key: uint64(199), Val: "off-ext"}},
 	}
 	sig, err := SignArtifact(priv, off)
 	if err != nil {
@@ -70,7 +70,7 @@ func TestNkt1EvolutionRoundTripPreservesOddKeys(t *testing.T) {
 	if len(decSO.Extra) != 1 || decSO.Extra[0].Key.(uint64) != 107 {
 		t.Fatalf("SignedOffer extra lost: %+v", decSO.Extra)
 	}
-	if len(decSO.Offer.Extra) != 1 || decSO.Offer.Extra[0].Key.(uint64) != 115 {
+	if len(decSO.Offer.Extra) != 1 || decSO.Offer.Extra[0].Key.(uint64) != 199 {
 		t.Fatalf("OfferAd extra lost: %+v", decSO.Offer.Extra)
 	}
 

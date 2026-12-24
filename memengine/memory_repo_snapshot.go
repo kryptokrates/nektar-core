@@ -338,6 +338,8 @@ type stepTransitionSpec struct {
 	policyHash   string
 	ontologyHash string
 	now          int64
+	signerPub    string
+	signFn       func([]byte) ([]byte, error)
 }
 
 func resolvePrevAutomatonPhase(bodyCBOR []byte) core.AutomatonPhase {
@@ -348,6 +350,13 @@ func resolvePrevAutomatonPhase(bodyCBOR []byte) core.AutomatonPhase {
 		return core.AutomatonPhase(dec.ToPhase)
 	}
 	return core.AutomatonPhaseIngested
+}
+
+func (s *Service) transitionSignFn(ctx context.Context) func([]byte) ([]byte, error) {
+	if s == nil || s.port == nil {
+		return nil
+	}
+	return func(dig []byte) ([]byte, error) { return s.port.SignDigest(ctx, dig) }
 }
 
 func buildStepTransition(spec stepTransitionSpec) (store.TransitionRow, []byte, error) {
@@ -391,6 +400,12 @@ func buildStepTransition(spec stepTransitionSpec) (store.TransitionRow, []byte, 
 		FromPhase:    string(fromPhase),
 		Symbol:       string(sym),
 		ToPhase:      string(toPhase),
+	}
+	if spec.signFn != nil && strings.TrimSpace(spec.signerPub) != "" {
+		trRec.Version = 3
+		if sErr := core.SignTransitionRecord(&trRec, strings.ToLower(strings.TrimSpace(spec.signerPub)), spec.signFn); sErr != nil {
+			return store.TransitionRow{}, nil, fmt.Errorf("memory: sign commit transition v3: %w", sErr)
+		}
 	}
 	trHashBytes, trErr := core.ComputeTransitionHash(trRec)
 	if trErr != nil {
@@ -510,6 +525,8 @@ func (s *Service) commitFileSnapshotTx(
 		policyHash:   prep.policyHash,
 		ontologyHash: prep.ontologyHash,
 		now:          prep.now,
+		signerPub:    prep.prov.SignerPub,
+		signFn:       s.transitionSignFn(ctx),
 	})
 	if trErr != nil {
 		return memrepo.CommitObject{}, trErr

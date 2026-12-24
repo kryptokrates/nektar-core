@@ -388,7 +388,7 @@ CREATE TABLE IF NOT EXISTS kv (
 );
 `
 
-const latestStoreUserVersion = 23
+const latestStoreUserVersion = 24
 
 func (d *DB) migrate() error {
 	ctx := context.Background()
@@ -417,6 +417,18 @@ func (d *DB) migrate() error {
 		}
 		if err := migrateMemRepoTx(tx); err != nil {
 			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			CREATE INDEX IF NOT EXISTS idx_fragments_anchor_height ON fragments(shard, anchor_block_height DESC, seq DESC);
+			CREATE INDEX IF NOT EXISTS idx_mem_commits_anchor_height ON mem_commits(repo, branch, anchor_block_height DESC, seq DESC);
+			UPDATE fragments SET anchor_block_height = COALESCE((
+				SELECT a.block_height FROM anchors a WHERE a.shard = fragments.shard AND a.n = fragments.batch_n
+			), 0) WHERE batch_n >= 0 AND anchor_block_height = 0;
+			UPDATE mem_commits SET anchor_block_height = COALESCE((
+				SELECT a.block_height FROM anchors a WHERE a.shard = mem_commits.repo AND a.n = mem_commits.anchor_n
+			), 0) WHERE anchor_n >= 0 AND anchor_block_height = 0;
+		`); err != nil {
+			return fmt.Errorf("store: backfill v24 consensus height index: %w", err)
 		}
 		if err := migrateBatchMetaTx(tx); err != nil {
 			return err
@@ -470,6 +482,10 @@ func ensureCoreColumnsTx(tx *sql.Tx) error {
 		{"fragments", "trace_id", "TEXT NOT NULL DEFAULT ''"},
 		{"fragments", "prev_trace_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"fragments", "derived_from_json", "BLOB"},
+		{"fragments", "anchor_block_height", "INTEGER NOT NULL DEFAULT 0"},
+		{"fragments", "anchor_mtp", "INTEGER NOT NULL DEFAULT 0"},
+		{"fragments", "leaf_version", "INTEGER NOT NULL DEFAULT 1"},
+		{"fragments", "delta_patch_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"anchors", "beef", "BLOB"},
 		{"anchors", "settled", "INTEGER NOT NULL DEFAULT 0"},
 		{"anchors", "block_height", "INTEGER NOT NULL DEFAULT 0"},

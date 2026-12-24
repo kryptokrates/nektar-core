@@ -93,9 +93,14 @@ type fragmentMPESpec struct {
 	dataHashHex string
 	ontologyID  string
 	edgesRoot   string
-	claims      []core.AtomicClaim
-	encrypted   bool
-	data        []byte
+	claims         []core.AtomicClaim
+	encrypted      bool
+	data           []byte
+	tainted        bool
+	distilled      bool
+	public         bool
+	recordClass    string
+	deltaPatchHash string
 }
 
 func buildCommittedFragmentMPE(spec fragmentMPESpec) (*core.MPE, error) {
@@ -118,6 +123,21 @@ func buildCommittedFragmentMPE(spec fragmentMPESpec) (*core.MPE, error) {
 	}
 	if spec.edgesRoot != "" {
 		fields["edgesRoot"] = []byte(spec.edgesRoot)
+	}
+	if spec.recordClass != "" {
+		fields["recordClass"] = []byte(core.NormalizeRecordClass(spec.recordClass))
+	}
+	if spec.deltaPatchHash != "" {
+		fields["deltaPatchHash"] = []byte(spec.deltaPatchHash)
+	}
+	if spec.tainted {
+		fields["tainted"] = []byte("1")
+	}
+	if spec.distilled {
+		fields["distilled"] = []byte("1")
+	}
+	if spec.public {
+		fields["public"] = []byte("1")
 	}
 	if len(spec.claims) > 0 {
 		hdpB := spec.hdpBytes

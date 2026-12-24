@@ -172,6 +172,7 @@ var offerKnownKeys = func() map[uint64]struct{} {
 	k[109] = struct{}{}
 	k[111] = struct{}{}
 	k[113] = struct{}{}
+	k[115] = struct{}{}
 	return k
 }()
 
@@ -252,6 +253,9 @@ func (o OfferAd) EncodeCanonicalCBOR() ([]byte, error) {
 	}
 	addStr(111, o.ZKAnchorMetaJSON)
 	addStr(113, o.ZKNonce)
+	if len(o.RoyaltySplits) > 0 {
+		m = append(m, cbor.Pair{Key: uint64(115), Val: encodeRoyaltySplitsCBOR(o.RoyaltySplits)})
+	}
 	var err error
 	m, err = core.AppendExtraPairs(m, offerKnownKeys, o.Extra)
 	if err != nil {
@@ -434,6 +438,12 @@ func decodeOfferDeliveryFields(m map[uint64]cbor.Value, o *OfferAd) error {
 	}
 	if o.ZKNonce, err = core.CBORText(m, 113); err != nil {
 		return err
+	}
+	if rawSplits, ok := m[115]; ok {
+		var sErr error
+		if o.RoyaltySplits, sErr = decodeRoyaltySplitsCBOR(rawSplits); sErr != nil {
+			return sErr
+		}
 	}
 	return nil
 }

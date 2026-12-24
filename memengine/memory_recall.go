@@ -115,7 +115,7 @@ func (s *Service) openLatticeEnvelope(ctx context.Context, env *lattice.SealedEn
 		}
 		return lattice.OpenWithClearance(env, opts.clearance, man)
 	case s.lattice != nil:
-		if env.Scheme == lattice.SchemeV4GGM {
+		if lattice.IsGGMScheme(env.Scheme) {
 			if !isOperatorPrincipal(opts.principal) && int64(env.Level) > opts.principal.Level {
 				return nil, fmt.Errorf("%w: principal level %d < fragment level %d", lattice.ErrUpwardTraversal, opts.principal.Level, env.Level)
 			}

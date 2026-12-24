@@ -43,8 +43,8 @@ func TestBuildFullFileTreeBlobUsesGGMAndOpensWithKeyRing(t *testing.T) {
 	if err := json.Unmarshal(blob.KeyedMeta, &env); err != nil {
 		t.Fatalf("decode SealedEnvelope: %v", err)
 	}
-	if env.Scheme != lattice.SchemeV4GGM {
-		t.Fatalf("expected tree blob scheme %q, got %q", lattice.SchemeV4GGM, env.Scheme)
+	if env.Scheme != lattice.SchemeV5GGM {
+		t.Fatalf("expected tree blob scheme %q, got %q", lattice.SchemeV5GGM, env.Scheme)
 	}
 	if env.Domain != "billing" {
 		t.Fatalf("expected tree blob domain %q, got %q", "billing", env.Domain)

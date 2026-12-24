@@ -211,11 +211,13 @@ type TransitionRecord struct {
 	PolicyHash   []byte      `json:"policyHash,omitempty"`   // 32B active Cedar PolicyCommitment hash
 	OntologyHash []byte      `json:"ontologyHash,omitempty"` // 32B active __ontology__ head chain hash
 	Timestamp    int64       `json:"t"`
-	FromPhase    string      `json:"fromPhase,omitempty"` // finite control state q_i in Q (v2+)
-	Symbol       string      `json:"symbol,omitempty"`    // finite input symbol sigma in Sigma (v2+)
-	ToPhase      string      `json:"toPhase,omitempty"`   // finite control target state q_j in Q (v2+)
-	Hash         []byte      `json:"h,omitempty"`         // 32B DSHA256(TagTransitionV1 || CBOR(body))
-	Extra        []cbor.Pair `json:"-"`                   // preserved non-critical odd CBOR extension keys
+	FromPhase    string      `json:"fromPhase,omitempty"`    // finite control state q_i in Q (v2+)
+	Symbol       string      `json:"symbol,omitempty"`       // finite input symbol sigma in Sigma (v2+)
+	ToPhase      string      `json:"toPhase,omitempty"`      // finite control target state q_j in Q (v2+)
+	SignerPub    string      `json:"signerPub,omitempty"`    // 33B compressed signer pubkey hex (v3+)
+	SignatureHex string      `json:"signatureHex,omitempty"` // strict low-S DER ECDSA signature hex (v3+)
+	Hash         []byte      `json:"h,omitempty"`            // 32B DSHA256(TagTransitionV1 || CBOR(body))
+	Extra        []cbor.Pair `json:"-"`                      // preserved non-critical odd CBOR extension keys
 }
 
 func (tr TransitionRecord) cborBody() (cbor.Map, error) {
@@ -236,13 +238,7 @@ func (tr TransitionRecord) cborBody() (cbor.Map, error) {
 		{Key: uint64(9), Val: pad32(tr.OntologyHash)},
 		{Key: uint64(10), Val: tr.Timestamp},
 	}
-	if v >= 2 || tr.FromPhase != "" || tr.Symbol != "" || tr.ToPhase != "" {
-		m = append(m,
-			cbor.Pair{Key: uint64(13), Val: tr.FromPhase},
-			cbor.Pair{Key: uint64(15), Val: tr.Symbol},
-			cbor.Pair{Key: uint64(17), Val: tr.ToPhase},
-		)
-	}
+	m = appendTransitionV3Pairs(m, v, tr)
 	return AppendExtraPairs(m, transitionKnownKeys, tr.Extra)
 }
 
@@ -307,6 +303,8 @@ var transitionKnownKeys = func() map[uint64]struct{} {
 	m[13] = struct{}{}
 	m[15] = struct{}{}
 	m[17] = struct{}{}
+	m[19] = struct{}{}
+	m[21] = struct{}{}
 	return m
 }()
 
@@ -372,13 +370,7 @@ func DecodeTransitionCBOR(raw []byte) (TransitionRecord, error) {
 	if tr.Hash, err = cborBytes(m, 11); err != nil {
 		return TransitionRecord{}, err
 	}
-	if tr.FromPhase, err = cborOptionalText(m, 13); err != nil {
-		return TransitionRecord{}, err
-	}
-	if tr.Symbol, err = cborOptionalText(m, 15); err != nil {
-		return TransitionRecord{}, err
-	}
-	if tr.ToPhase, err = cborOptionalText(m, 17); err != nil {
+	if err = decodeTransitionV3Pairs(m, &tr); err != nil {
 		return TransitionRecord{}, err
 	}
 	want, err := ComputeTransitionHash(tr)
@@ -431,6 +423,11 @@ func verifySingleTransitionStep(i int, tr TransitionRecord, cur *transitionChain
 	if wantHash, hErr := ComputeTransitionHash(tr); hErr != nil || len(tr.Hash) != 32 || !EqualBytes(tr.Hash, wantHash) {
 		return fmt.Errorf("transition[%d] seq=%d: hash mismatch: %w", i, tr.Seq, hErr)
 	}
+	if tr.Version >= 3 || tr.SignatureHex != "" {
+		if sErr := VerifyTransitionSignature(tr, ""); sErr != nil {
+			return fmt.Errorf("transition[%d] seq=%d: signature invalid: %w", i, tr.Seq, sErr)
+		}
+	}
 	cur.curQ, cur.prevSeq, cur.prevShard = wantNextQ, tr.Seq, tr.Shard
 	return nil
 }
@@ -465,6 +462,12 @@ type Fragment struct {
 	MPERoot        []byte     `json:"mpeRoot,omitempty"`
 	CommitHash     []byte     `json:"commitHash,omitempty"`     // 32B Git CommitObject hash bound into LeafV3
 	TransitionHash []byte     `json:"transitionHash,omitempty"` // 32B Automaton TransitionRecord hash bound into LeafV3
+	RecordClass    string     `json:"recordClass,omitempty"`    // fragment | trace (bound in Leaf v3)
+	Level          int        `json:"level,omitempty"`          // Access Zone 0..100 (bound in Leaf v3)
+	Public         bool       `json:"public,omitempty"`         // explicit public flag (bound in Leaf v3)
+	Tainted        bool       `json:"tainted,omitempty"`        // taint flag (bound in Leaf v3)
+	Distilled      bool       `json:"distilled,omitempty"`      // distilled flag (bound in Leaf v3)
+	DeltaPatchHash []byte     `json:"deltaPatchHash,omitempty"` // 32B delta patch digest (bound in Leaf v3)
 }
 
 // Field prefixes b with its uint32 little-endian length.

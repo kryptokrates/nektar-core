@@ -502,6 +502,25 @@ func (p *Port) DeriveLatticeRootWithCounterparty(ctx context.Context, shard stri
 	if epoch == 0 {
 		epoch = 1
 	}
+	tag := []byte("nektar:lattice:root:v1")
+	if strings.TrimSpace(counterpartyPubHex) != "" {
+		tag = []byte("nektar:lattice:ecdh-root:v2")
+	}
+	return p.deriveLatticeHMAC(ctx, shard, epoch, counterpartyPubHex, fmt.Sprintf("%s:%d", shard, epoch), tag)
+}
+
+// DeriveLatticeGGMMasterWithCounterparty derives a disjoint 32-byte GGM v5 shard master root
+// using KeyID "<shard>:ggm-master" and tag "nektar:ggm:shard-master:v2", guaranteeing zero collision
+// with CLKA v3 epoch=1 roots (Batch B B1a).
+func (p *Port) DeriveLatticeGGMMasterWithCounterparty(ctx context.Context, shard, counterpartyPubHex string) ([32]byte, error) {
+	if strings.TrimSpace(shard) == "" {
+		shard = "default"
+	}
+	return p.deriveLatticeHMAC(ctx, shard, 0, counterpartyPubHex, shard+":ggm-master", []byte("nektar:ggm:shard-master:v2"))
+}
+
+func (p *Port) deriveLatticeHMAC(ctx context.Context, shard string, epoch uint64, counterpartyPubHex, keyID string, tag []byte) ([32]byte, error) {
+	var out [32]byte
 	cp := sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeSelf}
 	cleanPub := strings.ToLower(strings.TrimSpace(counterpartyPubHex))
 	if cleanPub != "" {
@@ -509,19 +528,12 @@ func (p *Port) DeriveLatticeRootWithCounterparty(ctx context.Context, shard stri
 		if err != nil {
 			return out, fmt.Errorf("chain: invalid lattice counterparty pubkey: %w", err)
 		}
-		cp = sdkwallet.Counterparty{
-			Type:         sdkwallet.CounterpartyTypeOther,
-			Counterparty: parsedPub,
-		}
-	}
-	tag := []byte("nektar:lattice:root:v1")
-	if cleanPub != "" {
-		tag = []byte("nektar:lattice:ecdh-root:v2")
+		cp = sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeOther, Counterparty: parsedPub}
 	}
 	data := core.Concat(tag, core.Field([]byte(shard)), core.U64LE(epoch))
 	res, err := p.wallet.CreateHMAC(ctx, sdkwallet.CreateHMACArgs{
 		ProtocolID:   sdkwallet.Protocol{SecurityLevel: sdkwallet.SecurityLevelEveryApp, Protocol: "nektar lattice"},
-		KeyID:        fmt.Sprintf("%s:%d", shard, epoch),
+		KeyID:        keyID,
 		Counterparty: cp,
 		Data:         data,
 	}, Originator)

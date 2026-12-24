@@ -2,6 +2,7 @@ package lattice
 
 import (
 	"context"
+	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,11 +15,15 @@ import (
 	"sync"
 )
 
+// GGMShardMasterProvider derives a disjoint GGM v5 shard master root inside wallet custody.
+type GGMShardMasterProvider func(ctx context.Context, shard, counterpartyPub string) ([32]byte, error)
+
 // Manager coordinates per-shard CLKA epochs, domain privilege DAGs, sealing/opening, and clearance provisioning.
 type Manager struct {
 	mu          sync.RWMutex
 	rootFn      RootProvider
 	cpRootFn    CounterpartyRootProvider
+	ggmMasterFn GGMShardMasterProvider
 	defaultCPFn DefaultCounterpartyProvider
 	persist     Persistence
 	states      map[string]*ShardState
@@ -46,6 +51,38 @@ func (m *Manager) AttachTwoPartyECDH(cpRootFn CounterpartyRootProvider, defaultC
 	m.cpRootFn = cpRootFn
 	m.defaultCPFn = defaultCPFn
 	m.mu.Unlock()
+}
+
+// AttachGGMShardMaster wires a disjoint BRC-100 GGM v5 shard-master derivation callback onto Manager.
+func (m *Manager) AttachGGMShardMaster(fn GGMShardMasterProvider) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.ggmMasterFn = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) resolveGGMShardMasterV5(ctx context.Context, shard, counterpartyPub string) ([32]byte, error) {
+	m.mu.RLock()
+	fn := m.ggmMasterFn
+	m.mu.RUnlock()
+	if fn != nil {
+		return fn(ctx, shard, counterpartyPub)
+	}
+	base, err := m.resolveRoot(ctx, shard, 0, counterpartyPub)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	defer core.Zero32Array(&base)
+	derived, hErr := hkdf.Key(sha256.New, base[:], []byte(shard), "nektar:ggm:shard-master:v2", 32)
+	if hErr != nil {
+		return [32]byte{}, fmt.Errorf("lattice: derive GGM v5 shard master: %w", hErr)
+	}
+	defer core.ZeroBytes(derived)
+	var out [32]byte
+	copy(out[:], derived)
+	return out, nil
 }
 
 // SetCounterpartyPub pairs an explicit User/Operator compressed secp256k1 public key P_U with shard

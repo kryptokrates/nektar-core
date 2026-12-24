@@ -193,7 +193,7 @@ func (m *Manager) BuildManifestGGMWithCP(ctx context.Context, shard string, epoc
 	if epoch == 0 {
 		epoch = 1
 	}
-	shardMaster, err := m.resolveGGMShardMaster(ctx, shard, cp)
+	shardMaster, err := m.resolveGGMShardMasterV5(ctx, shard, cp)
 	if err != nil {
 		return nil, err
 	}

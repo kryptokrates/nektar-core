@@ -59,6 +59,8 @@ var (
 	TagABoxEntityKeyV1    = []byte("nektar:abox:entitykey:v1")
 	TagABoxEntityMapV1    = []byte("nektar:abox:entitymap:v1")
 	TagClearanceKeyRingV1 = []byte("nektar:clearance:keyring:v1")
+	TagClearanceKeyRingV2 = []byte("nektar:clearance:keyring:v2")
+	TagLeafV3             = []byte("nektar:leaf:v3\x04")
 	TagAdjudicationV2     = []byte("nektar:adjudication:v2")
 	TagRenderTemplateV1   = []byte("nektar:render:template:v1")
 	TagMMRNode            = []byte("nektar:mmr:node:v1")

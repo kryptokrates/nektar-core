@@ -270,7 +270,7 @@ func FastECDHSharedFromPub(priv *dsecp.PrivateKey, peerPub *dsecp.PublicKey) ([3
 	}
 	var peerJac, resJac dsecp.JacobianPoint
 	peerPub.AsJacobian(&peerJac)
-	dsecp.ScalarMultNonConst(&priv.Key, &peerJac, &resJac)
+	ScalarMultConstTime(&priv.Key, &peerJac, &resJac)
 	resJac.ToAffine()
 	if (resJac.X.IsZero() && resJac.Y.IsZero()) || resJac.Z.IsZero() {
 		return out, errors.New("crypto: invalid ECDH shared point at infinity")

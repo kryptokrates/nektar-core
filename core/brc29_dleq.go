@@ -149,9 +149,9 @@ func ProveBRC29DLEQ(senderPriv *dsecp.PrivateKey, recipPubHex, prefix, suffix st
 	}
 
 	var r1Jac, aJac, r2Jac dsecp.JacobianPoint
-	dsecp.ScalarBaseMultNonConst(&k, &r1Jac)
+	ScalarBaseMultConstTime(&k, &r1Jac)
 	recipPub.AsJacobian(&aJac)
-	dsecp.ScalarMultNonConst(&k, &aJac, &r2Jac)
+	ScalarMultConstTime(&k, &aJac, &r2Jac)
 	if isJacobianInfinity(&r1Jac) || isJacobianInfinity(&r2Jac) {
 		return BRC29DLEQProof{}, errors.New("crypto: degenerate dleq commitment")
 	}

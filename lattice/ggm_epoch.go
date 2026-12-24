@@ -16,10 +16,17 @@ import (
 const (
 	// GGMTreeDepth is the bit-width of the GGM binary HKDF interval tree over uint64 epochs.
 	GGMTreeDepth = 64
-	// SchemeV4GGM identifies CLKA envelopes whose tier/domain epoch keys derive from GGM binary-HKDF
-	// interval trees, mathematically enforcing both MinEpoch and MaxEpoch bounds in O(log(Max-Min)) seeds.
+	// SchemeV4GGM identifies legacy CLKA GGM v4 envelopes (read-only compatibility).
 	SchemeV4GGM = "clka-ggm-brc369-v4"
+	// SchemeV5GGM identifies CLKA GGM v5 envelopes whose shardMaster is domain-separated via
+	// HKDF-SHA256("nektar:ggm:shard-master:v2") so epoch=0 never collides with CLKA v3 epoch=1 roots.
+	SchemeV5GGM = "clka-ggm-brc369-v5"
 )
+
+// IsGGMScheme reports whether scheme is a supported GGM binary-HKDF envelope scheme (v4 or v5).
+func IsGGMScheme(scheme string) bool {
+	return scheme == SchemeV5GGM || scheme == SchemeV4GGM
+}
 
 // GGMSubtreeSeed is one internal or leaf node of a depth-64 GGM binary HKDF tree covering all
 // uint64 epochs matching the top `Depth` bits of `Prefix`.

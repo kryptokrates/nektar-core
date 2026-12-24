@@ -238,7 +238,7 @@ func (e *Engine) GetPublicKey(ctx context.Context, args sdkwallet.GetPublicKeyAr
 			return e.ProtoWallet.GetPublicKey(ctx, args, originator)
 		}
 		var pubJac dsecp.JacobianPoint
-		dsecp.ScalarBaseMultNonConst(&derived, &pubJac)
+		core.ScalarBaseMultConstTime(&derived, &pubJac)
 		pubJac.ToAffine()
 		if pubJac.Y.IsOdd() {
 			comp[0] = 0x03
@@ -248,7 +248,7 @@ func (e *Engine) GetPublicKey(ctx context.Context, args sdkwallet.GetPublicKeyAr
 		pubJac.X.PutBytesUnchecked(comp[1:])
 	} else {
 		var tweakJac, peerJac, sumJac dsecp.JacobianPoint
-		dsecp.ScalarBaseMultNonConst(&tweak, &tweakJac)
+		core.ScalarBaseMultConstTime(&tweak, &tweakJac)
 		peerPub.AsJacobian(&peerJac)
 		dsecp.AddNonConst(&tweakJac, &peerJac, &sumJac)
 		sumJac.ToAffine()
@@ -390,7 +390,7 @@ func (e *Engine) fastDeriveSymmetricKey(protocol sdkwallet.Protocol, keyID strin
 	}
 
 	var tweakJac, peerJac, derivedPubJac, sharedJac dsecp.JacobianPoint
-	dsecp.ScalarBaseMultNonConst(&tweak, &tweakJac)
+	core.ScalarBaseMultConstTime(&tweak, &tweakJac)
 	peerPub.AsJacobian(&peerJac)
 	dsecp.AddNonConst(&tweakJac, &peerJac, &derivedPubJac)
 	derivedPubJac.ToAffine()
@@ -398,7 +398,7 @@ func (e *Engine) fastDeriveSymmetricKey(protocol sdkwallet.Protocol, keyID strin
 		return nil, errors.New("invalid derived public point")
 	}
 
-	dsecp.ScalarMultNonConst(&derivedPriv, &derivedPubJac, &sharedJac)
+	core.ScalarMultConstTime(&derivedPriv, &derivedPubJac, &sharedJac)
 	sharedJac.ToAffine()
 	if (sharedJac.X.IsZero() && sharedJac.Y.IsZero()) || sharedJac.Z.IsZero() {
 		return nil, errors.New("invalid derived shared secret")

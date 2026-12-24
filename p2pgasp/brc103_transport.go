@@ -2,6 +2,7 @@ package p2pgasp
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -33,12 +34,13 @@ type AuthenticatedPeer struct {
 }
 
 type brc103Hello struct {
-	V            int    `json:"v"`
-	GroupTag     string `json:"groupTag"`
-	DeviceID     string `json:"deviceId"`
-	Label        string `json:"label,omitempty"`
-	Epoch        uint64 `json:"epoch"`
-	EpochAuthB64 string `json:"epochAuthB64,omitempty"`
+	V              int    `json:"v"`
+	GroupTag       string `json:"groupTag"`
+	DeviceID       string `json:"deviceId"`
+	Label          string `json:"label,omitempty"`
+	Epoch          uint64 `json:"epoch"`
+	EpochAuthB64   string `json:"epochAuthB64,omitempty"`
+	ChannelBindHex string `json:"channelBindHex,omitempty"`
 }
 
 // quicAuthTransport adapts a bidirectional QUIC stream into a BRC-103 auth.Transport
@@ -200,13 +202,20 @@ func AuthenticateQUICConn(ctx context.Context, conn *quic.Conn, cfg BRC103Handsh
 	})
 	defer func() { _ = peer.Stop() }()
 
+	tlsState := conn.ConnectionState().TLS
+	ekm, eErr := tlsState.ExportKeyingMaterial("EXPORTER-nektar-brc103-v2", nil, 32)
+	if eErr != nil || len(ekm) != 32 {
+		return AuthenticatedPeer{}, fmt.Errorf("brc103 export TLS 1.3 channel binding: %w", eErr)
+	}
+	channelBindHex := hex.EncodeToString(ekm)
 	localHelloBytes, err := json.Marshal(brc103Hello{
-		V:            1,
-		GroupTag:     cfg.GroupTag,
-		DeviceID:     cfg.DeviceID,
-		Label:        cfg.Label,
-		Epoch:        cfg.Epoch,
-		EpochAuthB64: cfg.EpochAuthB64,
+		V:              2,
+		GroupTag:       cfg.GroupTag,
+		DeviceID:       cfg.DeviceID,
+		Label:          cfg.Label,
+		Epoch:          cfg.Epoch,
+		EpochAuthB64:   cfg.EpochAuthB64,
+		ChannelBindHex: channelBindHex,
 	})
 	if err != nil {
 		return AuthenticatedPeer{}, err
@@ -219,7 +228,7 @@ func AuthenticateQUICConn(ctx context.Context, conn *quic.Conn, cfg BRC103Handsh
 	resCh := make(chan authResult, 1)
 
 	peer.ListenForGeneralMessages(func(msgCtx context.Context, senderPub *ec.PublicKey, payload []byte) error {
-		ap, aErr := verifyIncomingHello(senderPub, payload, cfg)
+		ap, aErr := verifyIncomingHello(senderPub, payload, cfg, channelBindHex)
 		if aErr != nil {
 			select {
 			case resCh <- authResult{err: aErr}:
@@ -274,14 +283,19 @@ func AuthenticateQUICConn(ctx context.Context, conn *quic.Conn, cfg BRC103Handsh
 	}
 }
 
-func verifyIncomingHello(senderPub *ec.PublicKey, payload []byte, cfg BRC103HandshakeConfig) (AuthenticatedPeer, error) {
+func verifyIncomingHello(senderPub *ec.PublicKey, payload []byte, cfg BRC103HandshakeConfig, wantChannelBindHex string) (AuthenticatedPeer, error) {
 	if senderPub == nil {
 		return AuthenticatedPeer{}, errors.New("brc103: missing sender public key")
 	}
 	pubHex := strings.ToLower(hex.EncodeToString(senderPub.Compressed()))
 	var h brc103Hello
-	if err := json.Unmarshal(payload, &h); err != nil || h.V != 1 {
-		return AuthenticatedPeer{}, errors.New("brc103: malformed peer hello payload")
+	if err := json.Unmarshal(payload, &h); err != nil || h.V != 2 {
+		return AuthenticatedPeer{}, errors.New("brc103: malformed or unsupported peer hello version (require v2)")
+	}
+	gotBind := strings.ToLower(strings.TrimSpace(h.ChannelBindHex))
+	wantBind := strings.ToLower(strings.TrimSpace(wantChannelBindHex))
+	if len(gotBind) != 64 || len(wantBind) != 64 || subtle.ConstantTimeCompare([]byte(gotBind), []byte(wantBind)) != 1 {
+		return AuthenticatedPeer{}, errors.New("brc103: TLS 1.3 channel binding mismatch")
 	}
 	if !strings.EqualFold(h.GroupTag, cfg.GroupTag) {
 		return AuthenticatedPeer{}, errors.New("brc103: sync groupTag mismatch")

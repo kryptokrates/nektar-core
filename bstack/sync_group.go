@@ -518,11 +518,12 @@ func (g *SyncGroupConfig) MarkFrameApplied(frameHash string, nowUnix int64) {
 }
 
 func syncEnvelopeAAD(groupTag string, epoch uint64, writerPub string) []byte {
-	return []byte(fmt.Sprintf("nektar-sync-env-v1:%s:%d:%s",
-		strings.ToLower(strings.TrimSpace(groupTag)),
-		epoch,
-		strings.ToLower(strings.TrimSpace(writerPub)),
-	))
+	return core.Concat(
+		[]byte("nektar:sync:env:v2"),
+		core.Field([]byte(strings.ToLower(strings.TrimSpace(groupTag)))),
+		core.U64LE(epoch),
+		core.Field([]byte(strings.ToLower(strings.TrimSpace(writerPub)))),
+	)
 }
 
 func decodeEpochKey(b64 string) ([]byte, error) {
@@ -534,12 +535,13 @@ func decodeEpochKey(b64 string) ([]byte, error) {
 }
 
 func syncOpaqueAAD(domain, groupTag string, epoch uint64, writerPub string) []byte {
-	return []byte(fmt.Sprintf("%s:%s:%d:%s",
-		strings.TrimSpace(domain),
-		strings.ToLower(strings.TrimSpace(groupTag)),
-		epoch,
-		strings.ToLower(strings.TrimSpace(writerPub)),
-	))
+	return core.Concat(
+		[]byte("nektar:sync:opaque:v2"),
+		core.Field([]byte(strings.TrimSpace(domain))),
+		core.Field([]byte(strings.ToLower(strings.TrimSpace(groupTag)))),
+		core.U64LE(epoch),
+		core.Field([]byte(strings.ToLower(strings.TrimSpace(writerPub)))),
+	)
 }
 
 // SealSyncOpaque encrypts an arbitrary domain-separated payload (e.g. LAN beacon or ICE signaling card)

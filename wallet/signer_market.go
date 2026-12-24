@@ -2,6 +2,7 @@ package wallet
 
 import (
 	"context"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -204,15 +205,21 @@ func (s *MarketSigner) ECDHSharedCompressed(peerPub *ec.PublicKey) ([]byte, erro
 	return shared.Compressed(), nil
 }
 
-// ECDHSharedKey derives a SHA-256 symmetric secret from ECDH(s.priv, peerPub).
+// ECDHSharedKey derives a domain-separated HKDF-SHA256 symmetric secret from ECDH(s.priv, peerPub).
 func (s *MarketSigner) ECDHSharedKey(peerPub *ec.PublicKey) ([32]byte, error) {
-	var zero [32]byte
+	var out [32]byte
 	raw, err := s.ECDHSharedCompressed(peerPub)
 	if err != nil {
-		return zero, err
+		return out, err
 	}
 	defer core.ZeroBytes(raw)
-	return sha256.Sum256(raw), nil
+	derived, hErr := hkdf.Key(sha256.New, raw, nil, "nektar:market:ecdh-shared:v2", 32)
+	if hErr != nil {
+		return out, fmt.Errorf("wallet: HKDF-SHA256 ECDHSharedKey: %w", hErr)
+	}
+	defer core.ZeroBytes(derived)
+	copy(out[:], derived)
+	return out, nil
 }
 
 // LoadOrCreateSealedSubWallet opens (or generates and seals) an isolated per-device/sub-identity

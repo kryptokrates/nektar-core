@@ -194,6 +194,8 @@ func (s *Service) persistRememberTx(ctx context.Context, rtx *store.RepoTx, p re
 		policyHash:   p.policyHashHex,
 		ontologyHash: p.ontologyHashHex,
 		now:          p.now,
+		signerPub:    p.prov.SignerPub,
+		signFn:       s.transitionSignFn(ctx),
 	})
 	if trErr != nil {
 		return rememberTxOutcome{}, trErr

@@ -67,6 +67,12 @@ func (s *Service) VerifyShardChain(shard string) (*ShardChainReport, error) {
 	return s.VerifyShardChainAuthorized(shard, ownerPrincipal())
 }
 
+// VerifyUnifiedShardStateChain is the single canonical Batch-B entrypoint verifying fragments,
+// trace leaves, signed CBOR transitions (v1/v2/v3), adjudication_transitions, and BSV anchor lineage.
+func (s *Service) VerifyUnifiedShardStateChain(shard string) (*ShardChainReport, error) {
+	return s.VerifyShardChainAuthorized(shard, ownerPrincipal())
+}
+
 func verifyFragmentLeafCommitment(f store.FragmentRecord) (string, bool) {
 	hdpBytes, hErr := hex.DecodeString(f.HDP)
 	if hErr != nil || len(hdpBytes) != 32 {
