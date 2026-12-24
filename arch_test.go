@@ -286,7 +286,7 @@ func TestArchPackageSizeRatchet(t *testing.T) {
 	legacyPkgCeilings := map[string]int{
 		"memengine": 19700,
 		"bstack":    16600,
-		"core":      14010, // Batch B T4: ec_consttime.go (pure-Go constant-time secp256k1) + leaf_v3.go (LeafV3 + TransitionRecord v3)
+		"core":      14050, // Batch B T4: ec_consttime.go (w=4 constant-time secp256k1 + rcbDouble) + leaf_v3.go (LeafV3 + TransitionRecord v3)
 		"wallet":    13600,
 		"hub":       12500,
 		"chain":     9100,
