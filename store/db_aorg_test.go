@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 func TestAORGStoreEdgesAndClaimsPrivacyAndForget(t *testing.T) {
@@ -18,7 +20,7 @@ func TestAORGStoreEdgesAndClaimsPrivacyAndForget(t *testing.T) {
 
 	// 1. Insert episode fragment in shard "vertrag" with 2 public claims.
 	epText := "Tarif ist Enterprise (99.95% SLA). Kontakt ist Max Mustermann."
-	epClaims := core.SegmentAtomicClaims(epText)
+	epClaims := protocol.SegmentAtomicClaims(epText)
 	if len(epClaims) != 2 {
 		t.Fatalf("expected 2 claims, got %d", len(epClaims))
 	}
@@ -56,7 +58,7 @@ func TestAORGStoreEdgesAndClaimsPrivacyAndForget(t *testing.T) {
 
 	// 2. Insert cross-shard derived fragment in shard "entscheidung" citing vertrag#1#0, encrypted=true.
 	derText := "Kunde hat Anspruch auf 15% Gutschrift."
-	derClaims := core.SegmentAtomicClaims(derText)
+	derClaims := protocol.SegmentAtomicClaims(derText)
 	derEdge := core.RefinementEdge{
 		TargetShard:     "vertrag",
 		TargetSeq:       epStored.Seq,
@@ -164,7 +166,7 @@ func TestMigrateV15LegacyDBCreatesAORGTables(t *testing.T) {
 	if ver, err := db2.UserVersion(); err != nil || ver != latestStoreUserVersion {
 		t.Fatalf("expected user_version=%d after migration, got %d (err=%v)", latestStoreUserVersion, ver, err)
 	}
-	claims := core.SegmentAtomicClaims("Legacy DB migration works cleanly.")
+	claims := protocol.SegmentAtomicClaims("Legacy DB migration works cleanly.")
 	if err := db2.RunRepoTx(func(rtx *RepoTx) error {
 		return rtx.SaveFragmentClaims("default", 1, claims, false, 1700000000)
 	}); err != nil {
@@ -212,7 +214,7 @@ func TestMigrateV16ToV17AssertionStoragePrivacyAndForget(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 
-	pubAssert := core.NormalizeAssertion(core.CanonicalAssertion{
+	pubAssert := protocol.NormalizeAssertion(protocol.CanonicalAssertion{
 		Index:      0,
 		Subject:    "Alice",
 		Predicate:  "favorite_phone",
@@ -220,17 +222,17 @@ func TestMigrateV16ToV17AssertionStoragePrivacyAndForget(t *testing.T) {
 		ObjectType: "smartphone",
 		Polarity:   "affirmative",
 	})
-	pubClaim := core.AtomicClaim{
+	pubClaim := protocol.AtomicClaim{
 		Index:     0,
 		Text:      "Alice's favourite phone is the iPhone 17.",
-		ClaimHash: core.ComputeClaimHash(0, "Alice's favourite phone is the iPhone 17.", ""),
+		ClaimHash: protocol.ComputeClaimHash(0, "Alice's favourite phone is the iPhone 17.", ""),
 		Assertion: &pubAssert,
 	}
 	if _, _, err := db.AppendFragment(FragmentRecord{Shard: "prefs", HDP: "h1", Leaf: "l1", Data: []byte(pubClaim.Text), Provenance: []byte("{}"), CreatedAt: 1700000001}); err != nil {
 		t.Fatalf("AppendFragment pub: %v", err)
 	}
 	if err := db.RunRepoTx(func(rtx *RepoTx) error {
-		return rtx.SaveFragmentClaims("prefs", 1, []core.AtomicClaim{pubClaim}, false, 1700000001)
+		return rtx.SaveFragmentClaims("prefs", 1, []protocol.AtomicClaim{pubClaim}, false, 1700000001)
 	}); err != nil {
 		t.Fatalf("SaveFragmentClaims pub: %v", err)
 	}
@@ -244,7 +246,7 @@ func TestMigrateV16ToV17AssertionStoragePrivacyAndForget(t *testing.T) {
 		t.Fatalf("AppendFragment priv: %v", err)
 	}
 	if err := db.RunRepoTx(func(rtx *RepoTx) error {
-		return rtx.SaveFragmentClaims("vault", 1, []core.AtomicClaim{pubClaim}, true, 1700000002)
+		return rtx.SaveFragmentClaims("vault", 1, []protocol.AtomicClaim{pubClaim}, true, 1700000002)
 	}); err != nil {
 		t.Fatalf("SaveFragmentClaims priv: %v", err)
 	}

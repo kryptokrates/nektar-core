@@ -4,19 +4,21 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // BatchAnchorMeta is an alias of core.BatchAnchorMeta, moved to the SQLite-free core leaf so the
 // offline receipt verifier (`internal/verifycore`) never links the store package.
-type BatchAnchorMeta = core.BatchAnchorMeta
+type BatchAnchorMeta = protocol.BatchAnchorMeta
 
 // RecomputeBatchMetaHash delegates to core.RecomputeBatchMetaHash.
-func RecomputeBatchMetaHash(rawJSON []byte) ([]byte, bool) { return core.RecomputeBatchMetaHash(rawJSON) }
+func RecomputeBatchMetaHash(rawJSON []byte) ([]byte, bool) {
+	return protocol.RecomputeBatchMetaHash(rawJSON)
+}
 
 // RecomputeBatchMetaHashMust delegates to core.RecomputeBatchMetaHashMust.
 func RecomputeBatchMetaHashMust(m *BatchAnchorMeta) ([]byte, bool) {
-	return core.RecomputeBatchMetaHashMust(m)
+	return protocol.RecomputeBatchMetaHashMust(m)
 }
 
 func migrateBatchMetaTx(tx *sql.Tx) error {

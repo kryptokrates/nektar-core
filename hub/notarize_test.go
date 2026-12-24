@@ -14,6 +14,8 @@ import (
 
 	"github.com/kryptokrates/nektar-core/chain"
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 func TestNotarizeRootFastFailsOnInsufficientFundsWithoutWaitingBatchWindow(t *testing.T) {
@@ -66,7 +68,7 @@ func TestNotarizeRootFastFailsOnInsufficientFundsWithoutWaitingBatchWindow(t *te
 	}
 	subPubHex := strings.ToLower(hex.EncodeToString(subPub.Compressed()))
 	rootHex := strings.Repeat("ab", 32)
-	digest, err := core.SponsoredSpaceBatchDigest(rootHex, 3)
+	digest, err := protocol.SponsoredSpaceBatchDigest(rootHex, 3)
 	if err != nil {
 		t.Fatalf("SponsoredSpaceBatchDigest: %v", err)
 	}
@@ -110,7 +112,7 @@ func TestNotarizeRootFastFailsOnInsufficientFundsWithoutWaitingBatchWindow(t *te
 	}
 
 	// Cached proof MUST still be served immediately even when sponsor wallet is at 0 sats.
-	hubLeaf, err := core.ComputeHubNotarizeLeaf(rootHex, subPubHex)
+	hubLeaf, err := protocol.ComputeHubNotarizeLeaf(rootHex, subPubHex)
 	if err != nil {
 		t.Fatalf("ComputeHubNotarizeLeaf: %v", err)
 	}

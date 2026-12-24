@@ -12,6 +12,8 @@ import (
 	"github.com/kryptokrates/nektar-core/store"
 	"strings"
 	"time"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 type rememberTxParams struct {
@@ -35,7 +37,7 @@ type rememberTxParams struct {
 	authorPubHex    string
 	policyHashHex   string
 	ontologyHashHex string
-	claims          []core.AtomicClaim
+	claims          []protocol.AtomicClaim
 }
 
 type rememberTxOutcome struct {
@@ -635,16 +637,16 @@ func (s *Service) buildRememberTxParams(ctx context.Context, in RememberInput, b
 	if len(contentSHA) == 32 {
 		dataHashHex = hex.EncodeToString(contentSHA)
 	}
-	var atomicClaims []core.AtomicClaim
+	var atomicClaims []protocol.AtomicClaim
 	if !IsSystemShard(in.Shard) && len(in.Blob) == 0 && len(data) > 0 {
 		if len(in.Claims) > 0 {
-			explicit := make([]core.ExplicitClaimInput, len(in.Claims))
+			explicit := make([]protocol.ExplicitClaimInput, len(in.Claims))
 			for i, cs := range in.Claims {
-				explicit[i] = core.ExplicitClaimInput{Text: cs.Text, Literal: cs.Literal, Assertion: cs.Assertion}
+				explicit[i] = protocol.ExplicitClaimInput{Text: cs.Text, Literal: cs.Literal, Assertion: cs.Assertion}
 			}
-			atomicClaims = populateCompiledAssertions(core.BuildExplicitAtomicClaims(string(data), explicit))
+			atomicClaims = populateCompiledAssertions(protocol.BuildExplicitAtomicClaims(string(data), explicit))
 		} else {
-			atomicClaims = populateCompiledAssertions(core.SegmentAtomicClaims(string(data)))
+			atomicClaims = populateCompiledAssertions(protocol.SegmentAtomicClaims(string(data)))
 		}
 	}
 

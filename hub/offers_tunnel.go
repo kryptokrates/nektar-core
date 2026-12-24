@@ -99,13 +99,13 @@ type offerTunnelInflight struct {
 }
 
 type offerTunnelBroker struct {
-	mu          sync.RWMutex
-	conns       map[string]*offerTunnelConn // providerPubHex -> active connection
-	inflight    map[string]*offerTunnelInflight
-	seenNonces  map[string]int64 // "pub:nonce" -> expiry unix sec
-	nextConnID  atomic.Uint64
-	closedCh    chan struct{}
-	closeOnce   sync.Once
+	mu         sync.RWMutex
+	conns      map[string]*offerTunnelConn // providerPubHex -> active connection
+	inflight   map[string]*offerTunnelInflight
+	seenNonces map[string]int64 // "pub:nonce" -> expiry unix sec
+	nextConnID atomic.Uint64
+	closedCh   chan struct{}
+	closeOnce  sync.Once
 }
 
 func newOfferTunnelBroker() *offerTunnelBroker {

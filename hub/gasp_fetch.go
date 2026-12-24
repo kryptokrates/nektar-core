@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
-	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/lightwebinc/bcommon/guard"
 )
 

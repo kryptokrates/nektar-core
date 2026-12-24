@@ -24,7 +24,8 @@ import (
 	"github.com/lightwebinc/bcommon/guard"
 	sqlite "modernc.org/sqlite"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sqliteutil"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const latestWinOverlaySchemaVersion = 1
@@ -151,7 +152,7 @@ func OpenOverlayStoreWithEnv(ctx context.Context, defaultIdxPath, defaultBlobsDi
 		return nil, err
 	}
 	dsn := "file:" + filepath.ToSlash(absIdx) + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=wal_autocheckpoint(4000)&_pragma=journal_size_limit(67108864)"
-	db := core.OpenPreparedSQLDB(&sqlite.Driver{}, dsn, nil)
+	db := sqliteutil.OpenPreparedSQLDB(&sqlite.Driver{}, dsn, nil)
 	db.SetMaxOpenConns(1)
 	schema := `
 CREATE TABLE IF NOT EXISTS outputs (
@@ -183,13 +184,13 @@ CREATE TABLE IF NOT EXISTS peer_interactions (
 	since REAL NOT NULL DEFAULT 0,
 	PRIMARY KEY (host, topic)
 );`
-	ver, _, err := core.GuardAndSnapshotSQLite(ctx, db, absIdx, "overlay/index.sqlite", latestWinOverlaySchemaVersion)
+	ver, _, err := sqliteutil.GuardAndSnapshotSQLite(ctx, db, absIdx, "overlay/index.sqlite", latestWinOverlaySchemaVersion)
 	if err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	if ver < latestWinOverlaySchemaVersion {
-		if err := core.RunAtomicMigrationTx(ctx, db, "overlay/index.sqlite", latestWinOverlaySchemaVersion, func(tx *sql.Tx) error {
+		if err := sqliteutil.RunAtomicMigrationTx(ctx, db, "overlay/index.sqlite", latestWinOverlaySchemaVersion, func(tx *sql.Tx) error {
 			_, e := tx.ExecContext(ctx, schema)
 			return e
 		}); err != nil {
@@ -197,7 +198,7 @@ CREATE TABLE IF NOT EXISTS peer_interactions (
 			return nil, err
 		}
 	}
-	_ = core.HardenSecretFileACL(absIdx)
+	_ = sysutil.HardenSecretFileACL(absIdx)
 	st := &OverlayStore{
 		db:       db,
 		blobsDir: absBlobs,

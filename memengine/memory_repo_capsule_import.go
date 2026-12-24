@@ -3,13 +3,14 @@ package memengine
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
+
 	"github.com/kryptokrates/nektar-core/core"
 	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/memrepo"
+	"github.com/kryptokrates/nektar-core/protocol"
 	"github.com/kryptokrates/nektar-core/store"
-	"io"
-	"strings"
-	"time"
 )
 
 func (s *Service) buildCombinedCapsuleProjection(
@@ -298,7 +299,7 @@ func persistCapsuleFragmentsAndCommitsTx(
 			out.importedFrags++
 			out.importedSeqs = append(out.importedSeqs, storedF.Seq)
 			if storedF.BorgGroup == "" && storedF.LatticeEpoch == 0 && len(f.Data) > 0 && !IsSystemShard(storedF.Shard) {
-				if claims := attachShardSeqEvidenceRefs(storedF.Shard, storedF.Seq, populateCompiledAssertions(core.SegmentAtomicClaims(string(f.Data)))); len(claims) > 0 {
+				if claims := attachShardSeqEvidenceRefs(storedF.Shard, storedF.Seq, populateCompiledAssertions(protocol.SegmentAtomicClaims(string(f.Data)))); len(claims) > 0 {
 					if cErr := rtx.SaveFragmentClaims(storedF.Shard, storedF.Seq, claims, false, now); cErr != nil {
 						return out, fmt.Errorf("memory: index imported fragment claims seq=%d: %w", storedF.Seq, cErr)
 					}
@@ -411,10 +412,10 @@ func (s *Service) verifyCapsuleForImport(
 	mergeIntoMain bool,
 ) (*memrepo.CapsuleVerifyReport, *CapsuleImportResult, error) {
 	if capObj != nil && capObj.Network != "" && s.port != nil {
-		activeNet := core.NormalizeNetwork(s.port.Network())
-		capNet := core.NormalizeNetwork(capObj.Network)
+		activeNet := protocol.NormalizeNetwork(s.port.Network())
+		capNet := protocol.NormalizeNetwork(capObj.Network)
 		if activeNet != "" && activeNet != "memory" && capNet != "" && capNet != "memory" && activeNet != capNet {
-			return nil, nil, fmt.Errorf("%w: .nkt capsule network %q cannot be imported into %q node", core.ErrCrossNetworkArtifact, capNet, activeNet)
+			return nil, nil, fmt.Errorf("%w: .nkt capsule network %q cannot be imported into %q node", protocol.ErrCrossNetworkArtifact, capNet, activeNet)
 		}
 	}
 	if preVer != nil && preVer.OK {
@@ -848,15 +849,4 @@ func (s *Service) commitTreesContentEqual(localCommitHash, remoteTreeHash string
 		}
 	}
 	return true
-}
-
-type countingWriter struct {
-	w io.Writer
-	n int
-}
-
-func (cw *countingWriter) Write(p []byte) (int, error) {
-	n, err := cw.w.Write(p)
-	cw.n += n
-	return n, err
 }

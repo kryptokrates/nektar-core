@@ -7,7 +7,7 @@ import (
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 func TestRecoverySplit2Of3AndCrossNetworkGuard(t *testing.T) {
@@ -41,17 +41,17 @@ func TestRecoverySplit2Of3AndCrossNetworkGuard(t *testing.T) {
 	}
 
 	// Cross-network restore ("test" vs "main" shares) MUST fail closed with ErrCrossNetworkWIF!
-	if _, err := CombineRecoverySeed([]string{shares[0], shares[2]}, "testnet"); !errors.Is(err, core.ErrCrossNetworkWIF) {
+	if _, err := CombineRecoverySeed([]string{shares[0], shares[2]}, "testnet"); !errors.Is(err, protocol.ErrCrossNetworkWIF) {
 		t.Fatalf("expected ErrCrossNetworkWIF on cross-network share combine, got %v", err)
 	}
 
 	// WIF network byte guard.
 	mainWIF := EncodeWIFForNetwork(priv, true)
 	testWIF := EncodeWIFForNetwork(priv, false)
-	if _, err := ParseWIFForNetwork(mainWIF, false); !errors.Is(err, core.ErrCrossNetworkWIF) {
+	if _, err := ParseWIFForNetwork(mainWIF, false); !errors.Is(err, protocol.ErrCrossNetworkWIF) {
 		t.Fatalf("expected ErrCrossNetworkWIF importing main WIF into testnet, got %v", err)
 	}
-	if _, err := ParseWIFForNetwork(testWIF, true); !errors.Is(err, core.ErrCrossNetworkWIF) {
+	if _, err := ParseWIFForNetwork(testWIF, true); !errors.Is(err, protocol.ErrCrossNetworkWIF) {
 		t.Fatalf("expected ErrCrossNetworkWIF importing test WIF into mainnet, got %v", err)
 	}
 }

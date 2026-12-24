@@ -11,13 +11,15 @@ import (
 	"github.com/kryptokrates/nektar-core/core"
 	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // LineageNode describes one fragment node in a cryptographic Knowledge DAG.
 type LineageNode struct {
 	Shard          string                `json:"shard"`
 	Seq            int64                 `json:"seq"`
-	AORGKind       core.AORGKind         `json:"aorgKind,omitempty"`
+	AORGKind       protocol.AORGKind     `json:"aorgKind,omitempty"`
 	HDP            string                `json:"hdp"`
 	Leaf           string                `json:"leaf"`
 	CommitHash     string                `json:"commitHash,omitempty"`
@@ -147,7 +149,7 @@ func (s *Service) resolveAndVerifyEdgeTargetClaim(target store.FragmentRecord, e
 		return fmt.Errorf("memory: refinement edge %d targetClaim %d out of range [0, %d) for %s#%d", edgeIdx, cIdx, len(rows), target.Shard, target.Seq)
 	}
 	if len(target.Data) > 0 {
-		claims := core.SegmentAtomicClaims(string(target.Data))
+		claims := protocol.SegmentAtomicClaims(string(target.Data))
 		if cIdx >= len(claims) {
 			return fmt.Errorf("memory: refinement edge %d targetClaim %d out of range [0, %d) for %s#%d", edgeIdx, cIdx, len(claims), target.Shard, target.Seq)
 		}
@@ -523,7 +525,7 @@ func (w *lineageWalker) toNode(r store.FragmentRecord) LineageNode {
 			})
 		}
 	}
-	node.AORGKind = core.ClassifyAORGKind(node.Refines)
+	node.AORGKind = protocol.ClassifyAORGKind(node.Refines)
 	return node
 }
 

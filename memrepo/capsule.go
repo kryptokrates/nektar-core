@@ -9,11 +9,13 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 	"github.com/lightwebinc/bcommon/cbor"
 
+	verifycore "github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/store"
-	verifycore "github.com/kryptokrates/nektar-core/archive"
+
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 const (
@@ -89,7 +91,7 @@ type MemoryCapsule struct {
 	Blobs             map[string]BlobObject            `json:"blobs"`
 	Transitions       []core.TransitionRecord          `json:"transitions,omitempty"`
 	Anchors           []store.BatchAnchor              `json:"anchors,omitempty"`
-	AnchorConsistency *core.MMRConsistencyProof        `json:"anchorConsistency,omitempty"`
+	AnchorConsistency *merkle.MMRConsistencyProof      `json:"anchorConsistency,omitempty"`
 	Fragments         []store.FragmentRecord           `json:"fragments,omitempty"`
 	BatchProofs       map[int64]*SubsetDisclosureProof `json:"batchProofs,omitempty"`
 	Trailer           *CapsuleTrailer                  `json:"trailer,omitempty"`
@@ -152,10 +154,10 @@ type CapsuleVerifyReport struct {
 	TrailerVerified      bool            `json:"trailerVerified"`
 	TrailerSignerPub     string          `json:"trailerSignerPub,omitempty"`
 	EncryptedEnvelope    bool            `json:"encryptedEnvelope,omitempty"`
-	SettledByN           map[int64]bool         `json:"-"`
-	BlockHeightByN       map[int64]int64        `json:"-"`
-	GenesisShardID       string                 `json:"genesisShardId,omitempty"`
-	Reason               string                 `json:"reason,omitempty"`
+	SettledByN           map[int64]bool  `json:"-"`
+	BlockHeightByN       map[int64]int64 `json:"-"`
+	GenesisShardID       string          `json:"genesisShardId,omitempty"`
+	Reason               string          `json:"reason,omitempty"`
 }
 
 // IsArchiveBytes reports whether raw is a standard Open Memory Archive (.zip) or vault .zip.

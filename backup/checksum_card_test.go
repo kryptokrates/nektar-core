@@ -117,4 +117,3 @@ func TestPruneAcrossIdentityRotationKeepsNewestTimestamp(t *testing.T) {
 		t.Fatalf("expected 20261222 archives kept newest-first, got %+v", left)
 	}
 }
-

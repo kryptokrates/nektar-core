@@ -45,14 +45,16 @@ func (r *recordingLookupService) OutputSpent(_ context.Context, p *engine.Output
 func (r *recordingLookupService) OutputNoLongerRetainedInHistory(_ context.Context, _ *transaction.Outpoint, _ string) error {
 	return nil
 }
-func (r *recordingLookupService) OutputEvicted(_ context.Context, _ *transaction.Outpoint) error { return nil }
+func (r *recordingLookupService) OutputEvicted(_ context.Context, _ *transaction.Outpoint) error {
+	return nil
+}
 func (r *recordingLookupService) OutputBlockHeightUpdated(_ context.Context, _ *chainhash.Hash, _ uint32, _ uint64) error {
 	return nil
 }
 func (r *recordingLookupService) Lookup(_ context.Context, _ *lookup.LookupQuestion) (*lookup.LookupAnswer, error) {
 	return &lookup.LookupAnswer{}, nil
 }
-func (r *recordingLookupService) GetDocumentation() string     { return "" }
+func (r *recordingLookupService) GetDocumentation() string       { return "" }
 func (r *recordingLookupService) GetMetaData() *overlay.MetaData { return &overlay.MetaData{} }
 
 func TestTopicScopedLookupSuppressesCrossTopicNoise(t *testing.T) {

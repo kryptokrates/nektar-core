@@ -18,6 +18,10 @@ import (
 
 	"github.com/kryptokrates/nektar-core/artifactsig"
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/protocol"
+
+	"github.com/kryptokrates/nektar-core/sqliteutil"
 )
 
 const (
@@ -170,15 +174,15 @@ type OfferAd struct {
 	Exp             int64           `json:"exp"`
 	PayloadFormat   string          `json:"payloadFormat,omitempty"` // "nkt" for self-verifying .nkt capsule delivery
 	// RFC-003 non-critical odd extension keys (101..113): Gear 1 & Gear 2 Zero-Knowledge Blind-Purchase proofs.
-	ZKScheme         string            `json:"zkScheme,omitempty"`         // "plonk-bn254-v1" | "groth16-bn254-v1"
-	ZKProofCBOR      []byte            `json:"zkProofCbor,omitempty"`      // canonical CBOR zk.ProofEnvelope (<= 2 KiB)
-	CiphertextMode   string            `json:"ciphertextMode,omitempty"`   // "brc369" | "poseidon2-aead-v1" | "poseidon2-chunk-v1"
-	VerdictOutpoint  string            `json:"verdictOutpoint,omitempty"`  // Gear 2 ClaimVerdict "<txid>:<vout>"
-	VerdictBEEF      []byte            `json:"verdictBeef,omitempty"`      // Gear 2 ClaimVerdict BEEF bytes
-	ZKAnchorMetaJSON string            `json:"zkAnchorMetaJson,omitempty"` // JSON store.BatchAnchorZKMeta for pre-pay VerifyAnchorMetaV2
-	ZKNonce          string            `json:"zkNonce,omitempty"`          // 16-byte hex anti-replay offer nonce bound into OfferBindHash
-	RoyaltySplits    []core.PayeeShare `json:"royaltySplits,omitempty"`    // optional multi-payee basis-point splits settled atomically in 1 BRC-29 tx
-	Extra            []cbor.Pair       `json:"-"`                          // preserved non-critical odd CBOR extension keys
+	ZKScheme         string                `json:"zkScheme,omitempty"`         // "plonk-bn254-v1" | "groth16-bn254-v1"
+	ZKProofCBOR      []byte                `json:"zkProofCbor,omitempty"`      // canonical CBOR zk.ProofEnvelope (<= 2 KiB)
+	CiphertextMode   string                `json:"ciphertextMode,omitempty"`   // "brc369" | "poseidon2-aead-v1" | "poseidon2-chunk-v1"
+	VerdictOutpoint  string                `json:"verdictOutpoint,omitempty"`  // Gear 2 ClaimVerdict "<txid>:<vout>"
+	VerdictBEEF      []byte                `json:"verdictBeef,omitempty"`      // Gear 2 ClaimVerdict BEEF bytes
+	ZKAnchorMetaJSON string                `json:"zkAnchorMetaJson,omitempty"` // JSON store.BatchAnchorZKMeta for pre-pay VerifyAnchorMetaV2
+	ZKNonce          string                `json:"zkNonce,omitempty"`          // 16-byte hex anti-replay offer nonce bound into OfferBindHash
+	RoyaltySplits    []protocol.PayeeShare `json:"royaltySplits,omitempty"`    // optional multi-payee basis-point splits settled atomically in 1 BRC-29 tx
+	Extra            []cbor.Pair           `json:"-"`                          // preserved non-critical odd CBOR extension keys
 }
 
 // PackRef advertises a content-addressed CHIRP shard pack (or ontology/bridge repo) in a signed AnnounceAd.
@@ -330,7 +334,7 @@ func DecodePayload(b []byte) (MarketPayload, error) {
 	matchedMagic, ok := ClaimsMarketMagic(b)
 	if !ok {
 		if len(b) >= 4 && b[0] == 'n' && b[1] == 'k' && b[3] > 0x01 {
-			return MarketPayload{}, fmt.Errorf("%w: market record version %d requires newer nektar binary (run `nektar upgrade`)", core.ErrUpgradeRequired, b[3])
+			return MarketPayload{}, fmt.Errorf("%w: market record version %d requires newer nektar binary (run `nektar upgrade`)", sqliteutil.ErrUpgradeRequired, b[3])
 		}
 		return MarketPayload{}, errors.New("bstack: payload does not carry registered nk*\\x01 record magic")
 	}
@@ -359,7 +363,7 @@ func DecodePayload(b []byte) (MarketPayload, error) {
 			return MarketPayload{}, fmt.Errorf("bstack: non-uint extension key %T", p.Key)
 		}
 		if k%2 == 0 {
-			return MarketPayload{}, fmt.Errorf("bstack: %w (%w: key %d — run `nektar upgrade`)", core.ErrUnknownCriticalKey, core.ErrUpgradeRequired, k)
+			return MarketPayload{}, fmt.Errorf("bstack: %w (%w: key %d — run `nektar upgrade`)", core.ErrUnknownCriticalKey, sqliteutil.ErrUpgradeRequired, k)
 		}
 		extra = append(extra, p)
 	}

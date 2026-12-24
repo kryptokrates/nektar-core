@@ -21,6 +21,9 @@ import (
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/merkle"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 func TestAnchorShard_SponsoredToDirectTransition_FullVerification(t *testing.T) {
@@ -84,12 +87,12 @@ func TestAnchorShard_SponsoredToDirectTransition_FullVerification(t *testing.T) 
 	if b2.N != 2 {
 		t.Fatalf("expected direct n=2, got %d", b2.N)
 	}
-	var meta2 core.BatchAnchorMeta
+	var meta2 protocol.BatchAnchorMeta
 	if err := json.Unmarshal(b2.BatchMetaJSON, &meta2); err != nil {
 		t.Fatalf("unmarshal meta2: %v", err)
 	}
-	if meta2.ReanchorReason != core.ReanchorSponsoredUpgrade || meta2.ReanchorFromTxID != b1.TxID {
-		t.Fatalf("expected reanchorReason=%s fromTxid=%s, got %q / %q", core.ReanchorSponsoredUpgrade, b1.TxID, meta2.ReanchorReason, meta2.ReanchorFromTxID)
+	if meta2.ReanchorReason != protocol.ReanchorSponsoredUpgrade || meta2.ReanchorFromTxID != b1.TxID {
+		t.Fatalf("expected reanchorReason=%s fromTxid=%s, got %q / %q", protocol.ReanchorSponsoredUpgrade, b1.TxID, meta2.ReanchorReason, meta2.ReanchorFromTxID)
 	}
 	// Verify on-chain locking script carries N=2 and user's repo shard (NOT the Hub's shard!).
 	_, tx2, err := bstack.ParseCarrierBEEF(b2.Beef)
@@ -119,7 +122,7 @@ func TestAnchorShard_SponsoredToDirectTransition_FullVerification(t *testing.T) 
 	if b3.N != 3 {
 		t.Fatalf("expected direct n=3, got %d", b3.N)
 	}
-	var meta3 core.BatchAnchorMeta
+	var meta3 protocol.BatchAnchorMeta
 	_ = json.Unmarshal(b3.BatchMetaJSON, &meta3)
 	if meta3.ReanchorReason != "" {
 		t.Fatalf("expected normal Append at n=3 with empty ReanchorReason, got %q", meta3.ReanchorReason)
@@ -147,7 +150,7 @@ func TestAnchorShard_SponsoredToDirectTransition_FullVerification(t *testing.T) 
 	// 3. Adversarial check: spoofing custody_handoff on normal v4->v4 (same OwnerPKH) MUST fail closed!
 	tampered := *pb3
 	tampered.ChainTail = append([]contracts.AnchorLink(nil), pb3.ChainTail...)
-	tampered.ChainTail[3].ReanchorReason = core.ReanchorCustodyHandoff
+	tampered.ChainTail[3].ReanchorReason = protocol.ReanchorCustodyHandoff
 	if svr := contracts.VerifyFragmentStructural(tampered); svr.OK {
 		t.Fatal("expected spoofed custody_handoff with unchanged OwnerPKH to fail closed")
 	}
@@ -202,9 +205,9 @@ func TestAnchorShard_LegacyScriptUpgrade_ReseedsV4Anchor(t *testing.T) {
 		t.Fatalf("legacy AtomicBEEF: %v", err)
 	}
 	leaf1, _ := hex.DecodeString(f1.Leaf)
-	root0, _ := core.MerkleRoot([][]byte{leaf1})
+	root0, _ := merkle.MerkleRoot([][]byte{leaf1})
 	rp0 := core.ChainRp(core.Zero32Bytes(), root0, 1)
-	mmr0, _ := core.NewMMR(nil)
+	mmr0, _ := merkle.NewMMR(nil)
 	_, _ = mmr0.Append(root0)
 	q0 := core.ChainStateQ(core.Zero32Bytes(), root0, core.Zero32Bytes(), mmr0.Root())
 	_, sid, err := svc.resolveRepoGenesis(ctx, "legacy-shard", nil)
@@ -240,9 +243,9 @@ func TestAnchorShard_LegacyScriptUpgrade_ReseedsV4Anchor(t *testing.T) {
 	if b1.N != 1 {
 		t.Fatalf("expected upgraded n=1, got %d", b1.N)
 	}
-	var meta1 core.BatchAnchorMeta
+	var meta1 protocol.BatchAnchorMeta
 	_ = json.Unmarshal(b1.BatchMetaJSON, &meta1)
-	if meta1.ReanchorReason != core.ReanchorLegacyScriptUpgrade {
+	if meta1.ReanchorReason != protocol.ReanchorLegacyScriptUpgrade {
 		t.Fatalf("expected legacy_script_upgrade, got %q", meta1.ReanchorReason)
 	}
 
@@ -296,7 +299,7 @@ func TestVerifyShardChain_And_Archive_AdjudicationCheckpointTrace(t *testing.T) 
 		t.Fatalf("AnchorShard 0: %v", err)
 	}
 
-	inDigest, err := core.ComputeAdjudicationInputDigest(`can_spend("agent-1","eur",4500)`, -1, nil)
+	inDigest, err := protocol.ComputeAdjudicationInputDigest(`can_spend("agent-1","eur",4500)`, -1, nil)
 	if err != nil {
 		t.Fatalf("ComputeAdjudicationInputDigest: %v", err)
 	}
@@ -305,19 +308,19 @@ func TestVerifyShardChain_And_Archive_AdjudicationCheckpointTrace(t *testing.T) 
 		pubHex = hex.EncodeToString(sp.Compressed())
 	}
 	_, err = db.AppendAdjudicationTransition("bought/mainnet-v1", func(nextSeq uint64, prevPost string) (store.AdjudicationTransitionRow, error) {
-		cand := core.AdjudicationTransition{
+		cand := protocol.AdjudicationTransition{
 			Shard:            "bought/mainnet-v1",
 			Seq:              nextSeq,
 			QueryAtom:        `can_spend("agent-1","eur",4500)`,
 			AtAnchor:         -1,
 			PreStateRoot:     prevPost,
 			InputDigest:      inDigest,
-			Verdict:          core.VerdictProven,
+			Verdict:          protocol.VerdictProven,
 			DerivationDigest: strings.Repeat("a", 64),
 			OutputDigest:     strings.Repeat("b", 64),
 			TimestampMS:      time.Now().UnixMilli(),
 		}
-		fin, fErr := core.FinalizeAdjudicationTransition(cand, pubHex, func(dig []byte) ([]byte, error) {
+		fin, fErr := protocol.FinalizeAdjudicationTransition(cand, pubHex, func(dig []byte) ([]byte, error) {
 			return port.SignDigest(ctx, dig)
 		})
 		if fErr != nil {
@@ -368,7 +371,7 @@ func TestVerifyShardChain_And_Archive_AdjudicationCheckpointTrace(t *testing.T) 
 	tampered := append([]byte(nil), traceFrag.Data...)
 	tampered = []byte(strings.Replace(string(tampered), "4500", "9500", 1))
 	transBytes, _ := hex.DecodeString(traceFrag.TransitionHash)
-	if vErr := core.VerifyTraceRecordPayload(tampered, traceFrag.Class, transBytes); vErr == nil {
+	if vErr := protocol.VerifyTraceRecordPayload(tampered, traceFrag.Class, transBytes); vErr == nil {
 		t.Fatal("expected 1-byte tampered AdjudicationTransition trace payload to fail closed")
 	}
 }
@@ -403,9 +406,9 @@ func TestAnchorShard_CustodyHandoff_ForeignOwnerPKHToEmbedded_FullVerification(t
 		t.Fatalf("resolveRepoGenesis: %v", err)
 	}
 	leafBytes, _ := hex.DecodeString(f1.Leaf)
-	root0, _ := core.MerkleRoot([][]byte{leafBytes})
+	root0, _ := merkle.MerkleRoot([][]byte{leafBytes})
 	rp0 := core.ChainRp(core.Zero32Bytes(), root0, 1)
-	mmr0, _ := core.NewMMR(nil)
+	mmr0, _ := merkle.NewMMR(nil)
 	_, _ = mmr0.Append(root0)
 	mmrRoot0 := mmr0.Root()
 	metaHash0, meta0 := svc.buildAnchorBatchMetaStruct("handoff-shard", core.Zero32Bytes(), mmrRoot0)
@@ -483,9 +486,9 @@ func TestAnchorShard_CustodyHandoff_ForeignOwnerPKHToEmbedded_FullVerification(t
 	if b1.N != 1 {
 		t.Fatalf("expected n=1, got %d", b1.N)
 	}
-	var meta1 core.BatchAnchorMeta
+	var meta1 protocol.BatchAnchorMeta
 	_ = json.Unmarshal(b1.BatchMetaJSON, &meta1)
-	if meta1.ReanchorReason != core.ReanchorCustodyHandoff || meta1.ReanchorFromTxID != tx0.TxID().String() {
+	if meta1.ReanchorReason != protocol.ReanchorCustodyHandoff || meta1.ReanchorFromTxID != tx0.TxID().String() {
 		t.Fatalf("expected custody_handoff from %s, got reason=%q from=%q", tx0.TxID().String(), meta1.ReanchorReason, meta1.ReanchorFromTxID)
 	}
 

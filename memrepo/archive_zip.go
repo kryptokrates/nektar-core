@@ -20,10 +20,13 @@ import (
 	"time"
 	"unicode/utf8"
 
+	verifycore "github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/store"
-	verifycore "github.com/kryptokrates/nektar-core/archive"
+
+	"github.com/kryptokrates/nektar-core/merkle"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 const (
@@ -32,16 +35,16 @@ const (
 )
 
 type archiveProofPayload struct {
-	Commits           []CommitObject                  `json:"commits,omitempty"`
-	Trees             map[string]TreeObject           `json:"trees,omitempty"`
-	Blobs             map[string]BlobObject           `json:"blobs,omitempty"`
-	BlobFiles         map[string]string               `json:"blobFiles,omitempty"`
-	Fragments         []store.FragmentRecord          `json:"fragments,omitempty"`
-	FragmentFiles     map[int64]string                `json:"fragmentFiles,omitempty"`
-	Transitions       []core.TransitionRecord         `json:"transitions,omitempty"`
-	Anchors           []store.BatchAnchor             `json:"anchors,omitempty"`
+	Commits           []CommitObject                   `json:"commits,omitempty"`
+	Trees             map[string]TreeObject            `json:"trees,omitempty"`
+	Blobs             map[string]BlobObject            `json:"blobs,omitempty"`
+	BlobFiles         map[string]string                `json:"blobFiles,omitempty"`
+	Fragments         []store.FragmentRecord           `json:"fragments,omitempty"`
+	FragmentFiles     map[int64]string                 `json:"fragmentFiles,omitempty"`
+	Transitions       []core.TransitionRecord          `json:"transitions,omitempty"`
+	Anchors           []store.BatchAnchor              `json:"anchors,omitempty"`
 	BatchProofs       map[int64]*SubsetDisclosureProof `json:"batchProofs,omitempty"`
-	AnchorConsistency *core.MMRConsistencyProof       `json:"anchorConsistency,omitempty"`
+	AnchorConsistency *merkle.MMRConsistencyProof      `json:"anchorConsistency,omitempty"`
 }
 
 // --- Chunked AES-256-GCM Vault Cipher (Standard Encrypted .zip Envelope) ---
@@ -341,11 +344,11 @@ func (st *archiveBuildState) encodeBlobs(cap *MemoryCapsule, opts CapsuleEncodeO
 }
 
 func encodeTraceJSONLine(raw []byte) ([]byte, bool) {
-	ct, err := core.DecodeCanonicalTransitionCBOR(raw)
+	ct, err := protocol.DecodeCanonicalTransitionCBOR(raw)
 	if err != nil {
 		return nil, false
 	}
-	reEnc, err := core.EncodeCanonicalTransitionCBOR(ct)
+	reEnc, err := protocol.EncodeCanonicalTransitionCBOR(ct)
 	if err != nil || !bytes.Equal(reEnc, raw) {
 		return nil, false
 	}
@@ -668,11 +671,11 @@ func resolveTraceLinePayload(filePath, lineSpec, ref string, files map[string][]
 		if idx != targetIdx {
 			continue
 		}
-		var ct core.CanonicalTransition
+		var ct protocol.CanonicalTransition
 		if err := json.Unmarshal(sc.Bytes(), &ct); err != nil {
 			return nil, fmt.Errorf("memrepo: parse trace line %s: %w", ref, err)
 		}
-		return core.EncodeCanonicalTransitionCBOR(ct)
+		return protocol.EncodeCanonicalTransitionCBOR(ct)
 	}
 	return nil, fmt.Errorf("memrepo: trace line %s not found", ref)
 }

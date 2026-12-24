@@ -17,7 +17,8 @@ import (
 	"github.com/lightwebinc/bcommon/pushdrop"
 
 	"github.com/kryptokrates/nektar-core/bstack"
-	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const (
@@ -335,7 +336,7 @@ func parseSSEListParam(raw string, maxItems int) ([]string, bool) {
 }
 
 func sseClientIP(r *http.Request) (ip string, isLoopback bool) {
-	if core.IsStrictDirectLoopback(r) {
+	if sysutil.IsStrictDirectLoopback(r) {
 		host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
 		if err != nil {
 			host = strings.TrimSpace(r.RemoteAddr)

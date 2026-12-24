@@ -10,12 +10,14 @@ import (
 	"github.com/lightwebinc/bcommon/cbor"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 // BuildCommitMPE constructs the deterministic Merkle Proof Entity over a commit's metadata fields
 // so any single field (author, modelId, policyCommit, treeHash, parents, message, timestamp) can be
 // selectively disclosed and verified directly against the L1-anchored commit leaf.
-func BuildCommitMPE(c CommitObject) (*core.MPE, error) {
+func BuildCommitMPE(c CommitObject) (*merkle.MPE, error) {
 	parentBytes, err := core.EncodeCBOR(parentsToCBOR(c.Parents))
 	if err != nil {
 		return nil, err
@@ -35,7 +37,7 @@ func BuildCommitMPE(c CommitObject) (*core.MPE, error) {
 	if c.CommitKind != 0 {
 		fields["commitKind"] = []byte(strconv.Itoa(c.CommitKind))
 	}
-	return core.BuildMPE(fields)
+	return merkle.BuildMPE(fields)
 }
 
 // ComputeCommitDigest returns the 32-byte double-SHA-256 CBOR digest signed by AuthorPub.

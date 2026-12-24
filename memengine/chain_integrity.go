@@ -17,6 +17,9 @@ import (
 	"github.com/kryptokrates/nektar-core/core"
 	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/merkle"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // ShardChainReport summarizes local hash-chain, leaf-hash, automaton-transition, and anchor-chain integrity for one shard.
@@ -48,15 +51,15 @@ func verifyChainTraceLeaf(f store.FragmentRecord, hdpBytes []byte) (string, bool
 		return fmt.Sprintf("missing 32-byte trace transitionHash at seq %d", f.Seq), false
 	}
 	if len(f.Data) > 0 {
-		if err := core.VerifyTraceRecordPayload(f.Data, f.Class, transBytes); err != nil {
+		if err := protocol.VerifyTraceRecordPayload(f.Data, f.Class, transBytes); err != nil {
 			return fmt.Sprintf("%v at seq %d", err, f.Seq), false
 		}
 	} else if len(f.Ciphertext) > 0 && f.LatticeEpoch == 0 && f.BorgGroup == "" {
-		if err := core.VerifyTraceRecordPayload(f.Ciphertext, f.Class, transBytes); err != nil {
+		if err := protocol.VerifyTraceRecordPayload(f.Ciphertext, f.Class, transBytes); err != nil {
 			return fmt.Sprintf("%v at seq %d", err, f.Seq), false
 		}
 	}
-	recomputedLeaf := core.ToHex(core.ComputeTraceLeafEnvelope(hdpBytes, core.ComputeEH(f.Ciphertext), transBytes))
+	recomputedLeaf := core.ToHex(protocol.ComputeTraceLeafEnvelope(hdpBytes, core.ComputeEH(f.Ciphertext), transBytes))
 	if recomputedLeaf != f.Leaf {
 		return fmt.Sprintf("trace 0x02 leaf hash tamper detected at seq %d", f.Seq), false
 	}
@@ -225,7 +228,7 @@ func verifyShardTransitions(transitions []store.TransitionRow, rep *ShardChainRe
 type anchorChainCursor struct {
 	prevRp           []byte
 	prevStateQ       []byte
-	mmr              *core.MMR
+	mmr              *merkle.MMR
 	prevAnchorTx     *transaction.Transaction
 	prevWasSponsored bool
 	prevWasLegacy    bool
@@ -346,7 +349,7 @@ func verifySingleAnchor(i int, total int, a store.BatchAnchor, cur *anchorChainC
 	if a.StateHash != "" && !strings.EqualFold(core.ToHex(st.StateHash), a.StateHash) {
 		return failAnchor(fmt.Sprintf("anchor n=%d on-chain StateHash Q_n mismatches persisted anchor", a.N))
 	}
-	var meta core.BatchAnchorMeta
+	var meta protocol.BatchAnchorMeta
 	if len(a.BatchMetaJSON) > 0 {
 		_ = json.Unmarshal(a.BatchMetaJSON, &meta)
 		metaHash, ok := store.RecomputeBatchMetaHash(a.BatchMetaJSON)
@@ -365,7 +368,7 @@ func verifySingleAnchor(i int, total int, a store.BatchAnchor, cur *anchorChainC
 		return failAnchor(fmt.Sprintf("anchor n=%d mutated immutable genesis shard/ownerPub", a.N))
 	}
 	if cur.prevAnchorTx != nil {
-		if meta.ReanchorReason == core.ReanchorCustodyHandoff {
+		if meta.ReanchorReason == protocol.ReanchorCustodyHandoff {
 			prevSt, pErr := contracts.DecodeNektarAnchor(*cur.prevAnchorTx.Outputs[0].LockingScript)
 			if pErr != nil || bytes.Equal(prevSt.OwnerPKH, st.OwnerPKH) {
 				return failAnchor(fmt.Sprintf("anchor n=%d custody_handoff refused: ownerPKH unchanged", a.N))
@@ -438,9 +441,9 @@ func (s *Service) VerifyShardChainAuthorized(shard string, principal policy.Prin
 	if adjRows, aErr := s.db.ListAdjudicationTransitionRows(shard); aErr != nil {
 		return nil, fmt.Errorf("memory: list adjudication transitions for %s: %w", shard, aErr)
 	} else if len(adjRows) > 0 {
-		adjChain := make([]core.AdjudicationTransition, 0, len(adjRows))
+		adjChain := make([]protocol.AdjudicationTransition, 0, len(adjRows))
 		for _, row := range adjRows {
-			var tr core.AdjudicationTransition
+			var tr protocol.AdjudicationTransition
 			if uErr := json.Unmarshal(row.BodyJSON, &tr); uErr != nil {
 				rep.OK = false
 				rep.BrokenSeq = int64(row.Seq) // #nosec G115 -- monotonic SQLite row seq
@@ -449,7 +452,7 @@ func (s *Service) VerifyShardChainAuthorized(shard string, principal policy.Prin
 			}
 			adjChain = append(adjChain, tr)
 		}
-		if _, vErr := core.VerifyAdjudicationChain(adjChain, ""); vErr != nil {
+		if _, vErr := protocol.VerifyAdjudicationChain(adjChain, ""); vErr != nil {
 			rep.OK = false
 			rep.Reason = fmt.Sprintf("adjudication transition chain invalid: %v", vErr)
 			return rep, nil
@@ -461,7 +464,7 @@ func (s *Service) VerifyShardChainAuthorized(shard string, principal policy.Prin
 		return nil, err
 	}
 	rep.AnchorCount = len(anchors)
-	mmr, _ := core.NewMMR(nil)
+	mmr, _ := merkle.NewMMR(nil)
 	cur := &anchorChainCursor{
 		prevRp:     core.Zero32Bytes(),
 		prevStateQ: core.Zero32Bytes(),
@@ -497,26 +500,26 @@ func (s *Service) VerifyAllShardsIntegrity() ([]ShardChainReport, error) {
 // metadata fields of a fragment (e.g. source, time, modelId, class, level, hdp, path, chirpUrl)
 // directly against its BSV NektarAnchor UTXO ProofBundle without revealing plaintext.
 type FragmentFieldProof struct {
-	Shard               string                         `json:"shard"`
-	Seq                 int64                          `json:"seq"`
-	Leaf                string                         `json:"leaf"`
-	HDP                 string                         `json:"hdp"`
-	CiphertextHash      string                         `json:"ciphertextHash"`
-	ContentSHA256       string                         `json:"contentSha256,omitempty"`
-	CommitHash          string                         `json:"commitHash,omitempty"`
-	TransitionHash      string                         `json:"transitionHash,omitempty"`
-	RecordClass         string                         `json:"recordClass,omitempty"`
-	Level               int                            `json:"level,omitempty"`
-	Public              bool                           `json:"public,omitempty"`
-	Tainted             bool                           `json:"tainted,omitempty"`
-	Distilled           bool                           `json:"distilled,omitempty"`
-	DeltaPatchHash      string                         `json:"deltaPatchHash,omitempty"`
-	FieldsRoot          string                         `json:"fieldsRoot"`
-	Anchored            bool                           `json:"anchored"`
-	Proof               *core.SelectiveDisclosureProof `json:"proof"`
-	DisclosedClaims     []DisclosedClaimOpening        `json:"disclosedClaims,omitempty"`
-	DisclosedAssertions []DisclosedAssertionOpening    `json:"disclosedAssertions,omitempty"`
-	ProofBundle         *contracts.ProofBundle         `json:"proofBundle"`
+	Shard               string                           `json:"shard"`
+	Seq                 int64                            `json:"seq"`
+	Leaf                string                           `json:"leaf"`
+	HDP                 string                           `json:"hdp"`
+	CiphertextHash      string                           `json:"ciphertextHash"`
+	ContentSHA256       string                           `json:"contentSha256,omitempty"`
+	CommitHash          string                           `json:"commitHash,omitempty"`
+	TransitionHash      string                           `json:"transitionHash,omitempty"`
+	RecordClass         string                           `json:"recordClass,omitempty"`
+	Level               int                              `json:"level,omitempty"`
+	Public              bool                             `json:"public,omitempty"`
+	Tainted             bool                             `json:"tainted,omitempty"`
+	Distilled           bool                             `json:"distilled,omitempty"`
+	DeltaPatchHash      string                           `json:"deltaPatchHash,omitempty"`
+	FieldsRoot          string                           `json:"fieldsRoot"`
+	Anchored            bool                             `json:"anchored"`
+	Proof               *merkle.SelectiveDisclosureProof `json:"proof"`
+	DisclosedClaims     []DisclosedClaimOpening          `json:"disclosedClaims,omitempty"`
+	DisclosedAssertions []DisclosedAssertionOpening      `json:"disclosedAssertions,omitempty"`
+	ProofBundle         *contracts.ProofBundle           `json:"proofBundle"`
 }
 
 // ProveFragmentFields builds an L1-bound MPE proof over fragment (shard, seq) metadata and discloses
@@ -525,7 +528,7 @@ func (s *Service) ProveFragmentFields(ctx context.Context, shard string, seq int
 	return s.ProveFragmentFieldsAuthorized(ctx, shard, seq, fields, ownerPrincipal())
 }
 
-func (s *Service) reconstructCommittedMPEForRecord(f store.FragmentRecord, prov core.Provenance, plain []byte, dataHash string) (*core.MPE, []core.AtomicClaim, error) {
+func (s *Service) reconstructCommittedMPEForRecord(f store.FragmentRecord, prov core.Provenance, plain []byte, dataHash string) (*merkle.MPE, []protocol.AtomicClaim, error) {
 	isEncrypted := f.LatticeEpoch > 0 || f.BorgGroup != ""
 	hdpBytes, _ := hex.DecodeString(strings.TrimSpace(f.HDP))
 	claims := s.reconstructFragmentAtomicClaims(f, plain)
@@ -549,7 +552,7 @@ func (s *Service) reconstructCommittedMPEForRecord(f store.FragmentRecord, prov 
 		return nil, nil, err
 	}
 	if f.MPERoot != "" && !strings.EqualFold(mpe.RootHex, f.MPERoot) {
-		legacyClaims := make([]core.AtomicClaim, len(claims))
+		legacyClaims := make([]protocol.AtomicClaim, len(claims))
 		hadAssertions := false
 		for i, c := range claims {
 			if c.Assertion != nil {
@@ -683,27 +686,27 @@ func (s *Service) proveFragmentFieldsWithOptionalAuthorized(ctx context.Context,
 func buildDisclosedClaimAndAssertionOpenings(
 	f store.FragmentRecord,
 	plain []byte,
-	claims []core.AtomicClaim,
-	fields []core.DisclosedField,
+	claims []protocol.AtomicClaim,
+	fields []merkle.DisclosedField,
 ) ([]DisclosedClaimOpening, []DisclosedAssertionOpening) {
 	if len(claims) == 0 {
 		return nil, nil
 	}
 	isEncrypted := f.LatticeEpoch > 0 || f.BorgGroup != ""
 	hdpBytes, _ := hex.DecodeString(strings.TrimSpace(f.HDP))
-	claimByKey := make(map[string]core.AtomicClaim, len(claims))
-	assertByKey := make(map[string]core.CanonicalAssertion, len(claims))
+	claimByKey := make(map[string]protocol.AtomicClaim, len(claims))
+	assertByKey := make(map[string]protocol.CanonicalAssertion, len(claims))
 	for _, c := range claims {
-		claimByKey[core.MPEClaimKey(c.Index)] = c
+		claimByKey[protocol.MPEClaimKey(c.Index)] = c
 		if c.Assertion != nil {
-			assertByKey[core.MPEAssertionKey(c.Index)] = *c.Assertion
+			assertByKey[protocol.MPEAssertionKey(c.Index)] = *c.Assertion
 		}
 	}
 	blindHex := func(idx int) string {
 		if !isEncrypted || len(plain) == 0 || len(hdpBytes) != 32 {
 			return ""
 		}
-		tok := core.DeriveClaimBlindingToken(plain, hdpBytes, idx)
+		tok := protocol.DeriveClaimBlindingToken(plain, hdpBytes, idx)
 		return hex.EncodeToString(tok[:])
 	}
 	var disclosed []DisclosedClaimOpening

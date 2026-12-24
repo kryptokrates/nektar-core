@@ -11,6 +11,8 @@ import (
 	"github.com/kryptokrates/nektar-core/store"
 	"strings"
 	"time"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // ReceiptVerification is the traffic-light verdict returned by VerifyReceipt and GET /v1/verify/{token}.
@@ -140,12 +142,12 @@ func (s *Service) loadAndCheckReceiptEnvelopeForPrincipal(
 		return nil, nil, &ReceiptVerification{Verdict: "red", Reason: err.Error(), ReceiptHash: h, ReceiptToken: tok, Receipt: &rcp, TruthNote: reasoning.TruthNote}
 	}
 	if rcp.Network != "" && s.port != nil {
-		activeNet := core.NormalizeNetwork(s.port.Network())
-		rcpNet := core.NormalizeNetwork(rcp.Network)
+		activeNet := protocol.NormalizeNetwork(s.port.Network())
+		rcpNet := protocol.NormalizeNetwork(rcp.Network)
 		if activeNet != "" && activeNet != "memory" && rcpNet != "" && rcpNet != "memory" && activeNet != rcpNet {
 			return nil, nil, &ReceiptVerification{
 				Verdict:      "red",
-				Reason:       fmt.Sprintf("%s: receipt network %q does not match verifier network %q", core.ErrCrossNetworkArtifact.Error(), rcpNet, activeNet),
+				Reason:       fmt.Sprintf("%s: receipt network %q does not match verifier network %q", protocol.ErrCrossNetworkArtifact.Error(), rcpNet, activeNet),
 				ReceiptHash:  h,
 				ReceiptToken: tok,
 				Receipt:      &rcp,

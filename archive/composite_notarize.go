@@ -13,6 +13,9 @@ import (
 
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/merkle"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // CompositeNotarizationProof proves a Space leaf (0x01 ClassNote or 0x02 ClassTrace) was anchored on BSV
@@ -54,13 +57,13 @@ func VerifyCompositeNotarizationProof(ctx context.Context, cnp *CompositeNotariz
 	if cnp.SpaceBatchSize == 0 || cnp.SpaceBatchSize > contracts.MaxMerkleBatchSize {
 		return "", errors.New("sponsored proof: spaceBatchSize out of bounds")
 	}
-	if len(cnp.SpacePath) > core.MaxMerkleProofDepth {
+	if len(cnp.SpacePath) > merkle.MaxMerkleProofDepth {
 		return "", errors.New("sponsored proof: spacePath depth exceeds cap")
 	}
 	if cnp.SpaceLeafIndex < 0 || uint64(cnp.SpaceLeafIndex) >= cnp.SpaceBatchSize {
 		return "", errors.New("sponsored proof: spaceLeafIndex outside spaceBatchSize")
 	}
-	if len(cnp.SpacePath) != core.HeightForLeafCount(int(cnp.SpaceBatchSize)) {
+	if len(cnp.SpacePath) != merkle.HeightForLeafCount(int(cnp.SpaceBatchSize)) {
 		return "", errors.New("sponsored proof: spacePath height mismatches committed spaceBatchSize")
 	}
 	leafBytes, err := hex.DecodeString(strings.TrimSpace(cnp.SpaceLeaf))
@@ -75,7 +78,7 @@ func VerifyCompositeNotarizationProof(ctx context.Context, cnp *CompositeNotariz
 		}
 		sibs[i] = b
 	}
-	recomputedSpaceRoot, err := core.ReconstructRootChecked(leafBytes, &core.MerkleProof{
+	recomputedSpaceRoot, err := merkle.ReconstructRootChecked(leafBytes, &merkle.MerkleProof{
 		Index:    cnp.SpaceLeafIndex,
 		Siblings: sibs,
 	})
@@ -86,14 +89,14 @@ func VerifyCompositeNotarizationProof(ctx context.Context, cnp *CompositeNotariz
 	if core.ToHex(recomputedSpaceRoot) != wantRootHex {
 		return "", errors.New("sponsored proof: recomputed SpaceMerkleRoot mismatch")
 	}
-	batchDigest, err := core.SponsoredSpaceBatchDigest(wantRootHex, cnp.SpaceBatchSize)
+	batchDigest, err := protocol.SponsoredSpaceBatchDigest(wantRootHex, cnp.SpaceBatchSize)
 	if err != nil {
 		return "", err
 	}
 	if err := core.FastVerifyStrictHex(strings.TrimSpace(cnp.SubmitterPub), strings.TrimSpace(cnp.SpaceBatchSig), batchDigest); err != nil {
 		return "", fmt.Errorf("sponsored proof: spaceBatchSig invalid: %w", err)
 	}
-	hubLeafBytes, err := core.ComputeHubNotarizeLeaf(wantRootHex, strings.TrimSpace(cnp.SubmitterPub))
+	hubLeafBytes, err := protocol.ComputeHubNotarizeLeaf(wantRootHex, strings.TrimSpace(cnp.SubmitterPub))
 	if err != nil {
 		return "", err
 	}
@@ -238,14 +241,14 @@ func VerifySponsoredBatchAnchor(
 	if batchSize <= 0 || env.SpaceBatchSize == 0 || uint64(batchSize) != env.SpaceBatchSize || env.SpaceBatchSize > contracts.MaxMerkleBatchSize {
 		return true, "", 0, errors.New("sponsored batch size mismatch or out of bounds")
 	}
-	digest, dErr := core.SponsoredSpaceBatchDigest(rootHex, env.SpaceBatchSize)
+	digest, dErr := protocol.SponsoredSpaceBatchDigest(rootHex, env.SpaceBatchSize)
 	if dErr != nil {
 		return true, "", 0, fmt.Errorf("sponsored batch digest: %w", dErr)
 	}
 	if sErr := core.FastVerifyStrictHex(env.SubmitterPub, env.SpaceBatchSig, digest); sErr != nil {
 		return true, "", 0, fmt.Errorf("sponsored spaceBatchSig invalid: %w", sErr)
 	}
-	hubLeafBytes, hErr := core.ComputeHubNotarizeLeaf(rootHex, env.SubmitterPub)
+	hubLeafBytes, hErr := protocol.ComputeHubNotarizeLeaf(rootHex, env.SubmitterPub)
 	if hErr != nil {
 		return true, "", 0, fmt.Errorf("sponsored hub leaf: %w", hErr)
 	}

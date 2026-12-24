@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const (
@@ -414,7 +414,7 @@ func (d *DenyList) persistLocked() error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	_ = core.HardenSecretFileACL(tmp)
+	_ = sysutil.HardenSecretFileACL(tmp)
 	if err := os.Rename(tmp, d.path); err != nil {
 		_ = os.Remove(tmp)
 		return err

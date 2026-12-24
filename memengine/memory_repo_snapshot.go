@@ -15,6 +15,8 @@ import (
 	"github.com/kryptokrates/nektar-core/lattice"
 	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 // commitSnapshotOpts supplies optional preserved tree entries & Git identity metadata to commitFileSnapshotWithOpts.
@@ -58,7 +60,7 @@ type preparedFileSnapshot struct {
 	provBytes    []byte
 	hdp          []byte
 	hdpHex       string
-	mpe          *core.MPE
+	mpe          *merkle.MPE
 	authorPubHex string
 	policyHash   string
 	ontologyHash string

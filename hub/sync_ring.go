@@ -31,6 +31,9 @@ import (
 
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/protocol"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const (
@@ -850,8 +853,8 @@ func (n *Node) handleSyncRingPush(w http.ResponseWriter, r *http.Request) {
 		if powSol == "" {
 			powSol = strings.TrimSpace(req.PoW)
 		}
-		if pErr := core.VerifyPoWSolution(core.ProcessHMACSalt(), "sync-ring", syncBurstPoWBits, powSol, now); pErr != nil {
-			chal := core.IssuePoWChallenge(core.ProcessHMACSalt(), "sync-ring", syncBurstPoWBits, now)
+		if pErr := protocol.VerifyPoWSolution(sysutil.ProcessHMACSalt(), "sync-ring", syncBurstPoWBits, powSol, now); pErr != nil {
+			chal := protocol.IssuePoWChallenge(sysutil.ProcessHMACSalt(), "sync-ring", syncBurstPoWBits, now)
 			w.Header().Set("X-Nektar-PoW-Challenge", chal)
 			writeJSON(w, http.StatusTooManyRequests, map[string]any{
 				"error":        "pow_required",
@@ -987,8 +990,8 @@ func (n *Node) handleSyncRingTransfer(w http.ResponseWriter, r *http.Request) {
 		if powSol == "" {
 			powSol = strings.TrimSpace(req.PoW)
 		}
-		if pErr := core.VerifyPoWSolution(core.ProcessHMACSalt(), "sync-ring", syncBurstPoWBits, powSol, now); pErr != nil {
-			chal := core.IssuePoWChallenge(core.ProcessHMACSalt(), "sync-ring", syncBurstPoWBits, now)
+		if pErr := protocol.VerifyPoWSolution(sysutil.ProcessHMACSalt(), "sync-ring", syncBurstPoWBits, powSol, now); pErr != nil {
+			chal := protocol.IssuePoWChallenge(sysutil.ProcessHMACSalt(), "sync-ring", syncBurstPoWBits, now)
 			w.Header().Set("X-Nektar-PoW-Challenge", chal)
 			writeJSON(w, http.StatusTooManyRequests, map[string]any{
 				"error":        "pow_required",

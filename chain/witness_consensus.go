@@ -11,8 +11,8 @@ import (
 
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/lightwebinc/bcommon/headers"
-	"golang.org/x/sync/errgroup"
 	"github.com/lightwebinc/shard-common/pow"
+	"golang.org/x/sync/errgroup"
 )
 
 func (t *WitnessedTracker) isNativeOnly() bool {

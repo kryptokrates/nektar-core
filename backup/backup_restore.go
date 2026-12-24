@@ -17,7 +17,6 @@ import (
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/klauspost/compress/zstd"
 	"github.com/kryptokrates/nektar-core/chain"
-	"github.com/kryptokrates/nektar-core/core"
 	nwallet "github.com/kryptokrates/nektar-core/wallet"
 	"golang.org/x/crypto/argon2"
 	"io"
@@ -26,6 +25,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/kryptokrates/nektar-core/protocol"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // unpackToDir streams decryption + zstd decompression + tar extraction directly onto disk inside outDir
@@ -54,8 +56,8 @@ func unpackToDir(ctx context.Context, wallet sdkwallet.Interface, r io.Reader, o
 	if err != nil {
 		return nil, nil, err
 	}
-	if hdr.Network != "" && manifest.Network != "" && !core.NetworksCompatible(hdr.Network, manifest.Network) {
-		return nil, nil, fmt.Errorf("%w: header network %q mismatches manifest network %q", core.ErrCrossNetworkBackup, hdr.Network, manifest.Network)
+	if hdr.Network != "" && manifest.Network != "" && !protocol.NetworksCompatible(hdr.Network, manifest.Network) {
+		return nil, nil, fmt.Errorf("%w: header network %q mismatches manifest network %q", protocol.ErrCrossNetworkBackup, hdr.Network, manifest.Network)
 	}
 	if err := checkBackupNetworkMatch(manifest.Network, expectedNetwork); err != nil {
 		return nil, nil, err
@@ -64,13 +66,13 @@ func unpackToDir(ctx context.Context, wallet sdkwallet.Interface, r io.Reader, o
 }
 
 func checkBackupNetworkMatch(archiveNet, expectedNet string) error {
-	want := core.NormalizeNetwork(expectedNet)
-	got := core.NormalizeNetwork(archiveNet)
+	want := protocol.NormalizeNetwork(expectedNet)
+	got := protocol.NormalizeNetwork(archiveNet)
 	if want == "" || want == "memory" || got == "" || got == "memory" {
 		return nil
 	}
 	if want != got {
-		return fmt.Errorf("%w: archive network %q cannot be restored/verified on target network %q", core.ErrCrossNetworkBackup, got, want)
+		return fmt.Errorf("%w: archive network %q cannot be restored/verified on target network %q", protocol.ErrCrossNetworkBackup, got, want)
 	}
 	return nil
 }
@@ -159,7 +161,7 @@ func extractTarStreamToDir(
 		maxSingleArchiveFileBytes = 8 << 30  // 8 GiB hard per-file tar decompression cap
 		maxTotalArchiveBytes      = 16 << 30 // 16 GiB aggregate tar decompression cap
 	)
-	if err := core.CheckDiskCircuitBreaker(outDir, 256<<20, 0); err != nil {
+	if err := sysutil.CheckDiskCircuitBreaker(outDir, 256<<20, 0); err != nil {
 		return nil, nil, fmt.Errorf("backup: unpack disk check: %w", err)
 	}
 	fileCount := 0
@@ -364,7 +366,7 @@ func RestoreArchiveFileWithPassphrase(ctx context.Context, archivePath, targetDa
 	if err := checkBackupNetworkMatch(hdr.Network, expectedNetwork); err != nil {
 		return nil, err
 	}
-	if sentinelNet, hasSentinel, sErr := core.ReadDataDirSentinel(targetDataDir); sErr != nil {
+	if sentinelNet, hasSentinel, sErr := protocol.ReadDataDirSentinel(targetDataDir); sErr != nil {
 		return nil, sErr
 	} else if hasSentinel {
 		if err := checkBackupNetworkMatch(hdr.Network, sentinelNet); err != nil {
@@ -396,7 +398,7 @@ func RestoreArchiveFileWithPassphrase(ctx context.Context, archivePath, targetDa
 	if err != nil {
 		return nil, err
 	}
-	aad := []byte("nektar-bak-id-v1|" + core.NormalizeNetworkDefault(hdr.Network) + "|" + hdr.IdentityPub)
+	aad := []byte("nektar-bak-id-v1|" + protocol.NormalizeNetworkDefault(hdr.Network) + "|" + hdr.IdentityPub)
 	plainID, err := idGCM.Open(nil, idNonce, ct, aad)
 	if err != nil {
 		return nil, fmt.Errorf("backup: wrong passphrase or tampered identity slot: %w", err)
@@ -406,7 +408,7 @@ func RestoreArchiveFileWithPassphrase(ctx context.Context, archivePath, targetDa
 	if strings.TrimSpace(targetNet) == "" {
 		targetNet = hdr.Network
 	}
-	normID, err := nwallet.ValidateAndNormalizeIdentityJSON(plainID, core.NormalizeNetwork(targetNet) == "main", true)
+	normID, err := nwallet.ValidateAndNormalizeIdentityJSON(plainID, protocol.NormalizeNetwork(targetNet) == "main", true)
 	if err != nil {
 		return nil, err
 	}
@@ -423,9 +425,9 @@ func RestoreArchiveFileWithPassphrase(ctx context.Context, archivePath, targetDa
 	if err := os.WriteFile(keyIDPath, normID, 0o600); err != nil {
 		return nil, err
 	}
-	_ = core.HardenSecretFileACL(keyIDPath)
+	_ = sysutil.HardenSecretFileACL(keyIDPath)
 	port, err := chain.Open(ctx, chain.Config{
-		Network:     core.NormalizeNetworkDefault(targetNet),
+		Network:     protocol.NormalizeNetworkDefault(targetNet),
 		DataDir:     keyDir,
 		WalletMode:  "embedded",
 		TestTracker: chain.NewSharedMemoryChain(),
@@ -447,7 +449,7 @@ func RestoreArchiveFileWithPassphrase(ctx context.Context, archivePath, targetDa
 	if err := os.WriteFile(idPath, normID, 0o600); err != nil {
 		return nil, err
 	}
-	if err := core.HardenSecretFileACL(idPath); err != nil {
+	if err := sysutil.HardenSecretFileACL(idPath); err != nil {
 		return nil, fmt.Errorf("backup: harden restored identity.json ACL: %w", err)
 	}
 	return manifest, nil
@@ -470,13 +472,13 @@ func RestoreArchiveReaderForNetwork(ctx context.Context, wallet sdkwallet.Interf
 	if strings.TrimSpace(targetDataDir) == "" {
 		return nil, errors.New("backup: target data directory is required")
 	}
-	if sentinelNet, hasSentinel, sErr := core.ReadDataDirSentinel(targetDataDir); sErr != nil {
+	if sentinelNet, hasSentinel, sErr := protocol.ReadDataDirSentinel(targetDataDir); sErr != nil {
 		return nil, sErr
 	} else if hasSentinel {
 		if expectedNetwork == "" {
 			expectedNetwork = sentinelNet
-		} else if !core.NetworksCompatible(expectedNetwork, sentinelNet) {
-			return nil, fmt.Errorf("%w: target directory %q is bound to %q, requested %q", core.ErrCrossNetworkDataDir, targetDataDir, sentinelNet, expectedNetwork)
+		} else if !protocol.NetworksCompatible(expectedNetwork, sentinelNet) {
+			return nil, fmt.Errorf("%w: target directory %q is bound to %q, requested %q", protocol.ErrCrossNetworkDataDir, targetDataDir, sentinelNet, expectedNetwork)
 		}
 	}
 	tmpDir, err := os.MkdirTemp("", "nektar-bak-restore-*")
@@ -502,8 +504,8 @@ func RestoreArchiveReaderForNetwork(ctx context.Context, wallet sdkwallet.Interf
 	if err := os.MkdirAll(targetDataDir, 0o700); err != nil {
 		return nil, err
 	}
-	if mNet := core.NormalizeNetwork(manifest.Network); mNet == "main" || mNet == "testnet" {
-		if err := core.VerifyOrInitDataDirSentinel(targetDataDir, mNet); err != nil {
+	if mNet := protocol.NormalizeNetwork(manifest.Network); mNet == "main" || mNet == "testnet" {
+		if err := protocol.VerifyOrInitDataDirSentinel(targetDataDir, mNet); err != nil {
 			return nil, err
 		}
 	}
@@ -561,7 +563,7 @@ func RestoreArchiveReaderForNetwork(ctx context.Context, wallet sdkwallet.Interf
 		if err := atomicCopyFromStaged(staged, dst, 0o600); err != nil {
 			return nil, fmt.Errorf("backup: write %s: %w", rel, err)
 		}
-		_ = core.HardenSecretFileACL(dst)
+		_ = sysutil.HardenSecretFileACL(dst)
 		if strings.HasSuffix(rel, ".sqlite") {
 			_ = os.Remove(dst + "-wal")
 			_ = os.Remove(dst + "-shm")

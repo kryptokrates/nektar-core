@@ -15,9 +15,10 @@ import (
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/kryptokrates/nektar-core/sqliteutil"
 	sqlite "modernc.org/sqlite"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // identityFile mirrors bcommon/bwallet's identity.json schema ({"wif":"..."}) so existing
@@ -140,10 +141,10 @@ func ParseWIFForNetwork(wifStr string, mainnet bool) (*ec.PrivateKey, error) {
 	isMainWIF := first == '5' || first == 'K' || first == 'L'
 	isTestWIF := first == '9' || first == 'c'
 	if mainnet && isTestWIF {
-		return nil, fmt.Errorf("%w: testnet WIF cannot be imported onto mainnet", core.ErrCrossNetworkWIF)
+		return nil, fmt.Errorf("%w: testnet WIF cannot be imported onto mainnet", protocol.ErrCrossNetworkWIF)
 	}
 	if !mainnet && isMainWIF {
-		return nil, fmt.Errorf("%w: mainnet WIF cannot be imported onto testnet", core.ErrCrossNetworkWIF)
+		return nil, fmt.Errorf("%w: mainnet WIF cannot be imported onto testnet", protocol.ErrCrossNetworkWIF)
 	}
 	priv, err := ec.PrivateKeyFromWif(trimmed)
 	if err != nil {
@@ -205,7 +206,7 @@ func openPureGoSQLite(ctx context.Context, dbPath string, inMemory bool) (*sql.D
 		)
 	}
 
-	sqlDB := core.OpenPreparedSQLDB(&sqlite.Driver{}, dsn, nil)
+	sqlDB := sqliteutil.OpenPreparedSQLDB(&sqlite.Driver{}, dsn, nil)
 	sqlDB.SetMaxOpenConns(1)
 	sqlDB.SetMaxIdleConns(1)
 
@@ -232,7 +233,7 @@ func openPureGoSQLite(ctx context.Context, dbPath string, inMemory bool) (*sql.D
 			readerCacheKB,
 			mmapBytes,
 		)
-		rdb := core.OpenPreparedSQLDB(&sqlite.Driver{}, roDSN, nil)
+		rdb := sqliteutil.OpenPreparedSQLDB(&sqlite.Driver{}, roDSN, nil)
 		rdb.SetMaxOpenConns(4)
 		rdb.SetMaxIdleConns(2)
 		rdb.SetConnMaxIdleTime(2 * time.Minute)
@@ -248,14 +249,14 @@ func openPureGoSQLite(ctx context.Context, dbPath string, inMemory bool) (*sql.D
 const latestWalletSchemaVersion = 2
 
 func migrateWalletSchema(ctx context.Context, sqlDB *sql.DB, dbPath string) error {
-	ver, _, err := core.GuardAndSnapshotSQLite(ctx, sqlDB, dbPath, "wallet.sqlite", latestWalletSchemaVersion)
+	ver, _, err := sqliteutil.GuardAndSnapshotSQLite(ctx, sqlDB, dbPath, "wallet.sqlite", latestWalletSchemaVersion)
 	if err != nil {
 		return err
 	}
 	if ver == latestWalletSchemaVersion {
 		return nil
 	}
-	return core.RunAtomicMigrationTx(ctx, sqlDB, "wallet.sqlite", latestWalletSchemaVersion, func(tx *sql.Tx) error {
+	return sqliteutil.RunAtomicMigrationTx(ctx, sqlDB, "wallet.sqlite", latestWalletSchemaVersion, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, walletSchemaSQL); err != nil {
 			return fmt.Errorf("wallet: apply schema: %w", err)
 		}

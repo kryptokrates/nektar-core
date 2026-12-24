@@ -13,6 +13,8 @@ import (
 	"github.com/bsv-blockchain/go-sdk/script"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 //go:embed artifacts/*.json
@@ -270,17 +272,17 @@ type AnchorLink struct {
 // in O(log N) bytes via an MMR inclusion proof (Leaf -> BatchR -> MMRProof -> HeadAnchor.MmrRoot -> BUMP -> Headers),
 // eliminating O(N) ChainTail BEEF transfers for light verifiers.
 type CompactProofBundle struct {
-	Version        int                     `json:"version"`
-	Shard          string                  `json:"shard"`
-	BatchN         uint64                  `json:"batchN"`
-	BatchSize      uint64                  `json:"batchSize"`
-	BatchRoot      string                  `json:"batchRoot"`
-	Leaf           string                  `json:"leaf"`
-	LeafIndex      int                     `json:"leafIndex"`
-	BatchPath      []string                `json:"batchPath"`
-	MMRProof       *core.MMRInclusionProof `json:"mmrProof"`
-	HeadAnchor     AnchorLink              `json:"headAnchor"`
-	HeadAnchorBEEF []byte                  `json:"headAnchorBEEF"`
+	Version        int                       `json:"version"`
+	Shard          string                    `json:"shard"`
+	BatchN         uint64                    `json:"batchN"`
+	BatchSize      uint64                    `json:"batchSize"`
+	BatchRoot      string                    `json:"batchRoot"`
+	Leaf           string                    `json:"leaf"`
+	LeafIndex      int                       `json:"leafIndex"`
+	BatchPath      []string                  `json:"batchPath"`
+	MMRProof       *merkle.MMRInclusionProof `json:"mmrProof"`
+	HeadAnchor     AnchorLink                `json:"headAnchor"`
+	HeadAnchorBEEF []byte                    `json:"headAnchorBEEF"`
 }
 
 // ProofBundle is the self-contained SPV proof for one memory fragment:

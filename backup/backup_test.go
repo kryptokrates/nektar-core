@@ -14,9 +14,10 @@ import (
 
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/chain"
-	"github.com/kryptokrates/nektar-core/core"
 	memory "github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 func TestEncryptedBackupRoundTripTamperAndRetention(t *testing.T) {
@@ -238,7 +239,7 @@ func TestBackupRestoreIncludesChirp(t *testing.T) {
 func TestPassphraseBackupWrongPassphraseAndCrossNetworkRejected(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	if err := core.VerifyOrInitDataDirSentinel(dataDir, "main"); err != nil {
+	if err := protocol.VerifyOrInitDataDirSentinel(dataDir, "main"); err != nil {
 		t.Fatalf("init sentinel: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(dataDir, "wallet-mode"), []byte("embedded\n"), 0o600); err != nil {
@@ -267,7 +268,7 @@ func TestPassphraseBackupWrongPassphraseAndCrossNetworkRejected(t *testing.T) {
 	}
 
 	// 2. Cross-network target ("testnet" vs "main" archive) MUST fail with ErrCrossNetworkBackup.
-	if _, err := RestoreArchiveFileWithPassphrase(ctx, arcPath, t.TempDir(), "testnet", goodPass); !errors.Is(err, core.ErrCrossNetworkBackup) {
+	if _, err := RestoreArchiveFileWithPassphrase(ctx, arcPath, t.TempDir(), "testnet", goodPass); !errors.Is(err, protocol.ErrCrossNetworkBackup) {
 		t.Fatalf("expected ErrCrossNetworkBackup on testnet target, got %v", err)
 	}
 

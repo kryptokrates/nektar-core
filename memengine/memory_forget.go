@@ -11,9 +11,12 @@ import (
 
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
-	"github.com/kryptokrates/nektar-core/memrepo"
 	policy "github.com/kryptokrates/nektar-core/guard"
+	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/merkle"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 type fragmentBlobSpec struct {
@@ -81,19 +84,19 @@ func (s *Service) buildFragmentBlob(spec fragmentBlobSpec) (*memrepo.BlobObject,
 }
 
 type fragmentMPESpec struct {
-	shard       string
-	hdpHex      string
-	hdpBytes    []byte
-	prov        core.Provenance
-	level       int
-	class       string
-	relPath     string
-	mediaType   string
-	chirpURL    string
-	dataHashHex string
-	ontologyID  string
-	edgesRoot   string
-	claims         []core.AtomicClaim
+	shard          string
+	hdpHex         string
+	hdpBytes       []byte
+	prov           core.Provenance
+	level          int
+	class          string
+	relPath        string
+	mediaType      string
+	chirpURL       string
+	dataHashHex    string
+	ontologyID     string
+	edgesRoot      string
+	claims         []protocol.AtomicClaim
 	encrypted      bool
 	data           []byte
 	tainted        bool
@@ -103,7 +106,7 @@ type fragmentMPESpec struct {
 	deltaPatchHash string
 }
 
-func buildCommittedFragmentMPE(spec fragmentMPESpec) (*core.MPE, error) {
+func buildCommittedFragmentMPE(spec fragmentMPESpec) (*merkle.MPE, error) {
 	fields := map[string][]byte{
 		"shard":      []byte(spec.shard),
 		"hdp":        []byte(spec.hdpHex),
@@ -144,11 +147,11 @@ func buildCommittedFragmentMPE(spec fragmentMPESpec) (*core.MPE, error) {
 		if len(hdpB) == 0 && spec.hdpHex != "" {
 			hdpB, _ = hex.DecodeString(spec.hdpHex)
 		}
-		if err := core.AppendClaimsToMPEFields(fields, spec.claims, spec.encrypted, spec.data, hdpB); err != nil {
+		if err := protocol.AppendClaimsToMPEFields(fields, spec.claims, spec.encrypted, spec.data, hdpB); err != nil {
 			return nil, err
 		}
 	}
-	return core.BuildMPE(fields)
+	return merkle.BuildMPE(fields)
 }
 
 func collectForgetTargets(rtx *store.RepoTx, rec store.FragmentRecord, seq int64) (map[string]bool, map[string]bool) {

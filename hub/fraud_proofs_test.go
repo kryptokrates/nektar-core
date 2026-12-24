@@ -12,7 +12,7 @@ import (
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 func TestHubOracleFraudProofDelistsAndBlocksSlashedProvider(t *testing.T) {
@@ -66,13 +66,13 @@ func TestHubOracleFraudProofDelistsAndBlocksSlashedProvider(t *testing.T) {
 	}
 
 	// Provider signs a bait-and-switch transition serving baitRoot != pinnedRoot within the offer validity window!
-	badTr, err := core.FinalizeAdjudicationTransition(core.AdjudicationTransition{
+	badTr, err := protocol.FinalizeAdjudicationTransition(protocol.AdjudicationTransition{
 		Shard:            "compliance",
 		Seq:              1,
 		QueryAtom:        `allow_trade("ACME")`,
 		InputDigest:      pinnedRoot,
 		RulesRoot:        baitRoot,
-		Verdict:          core.VerdictProven,
+		Verdict:          protocol.VerdictProven,
 		DerivationDigest: baitRoot,
 		OutputDigest:     baitRoot,
 		TimestampMS:      now * 1000,
@@ -88,13 +88,13 @@ func TestHubOracleFraudProofDelistsAndBlocksSlashedProvider(t *testing.T) {
 	}
 
 	// Adversarial check: an honest transition (RulesRoot == pinnedRoot) MUST be rejected as a false accusation!
-	honestTr, _ := core.FinalizeAdjudicationTransition(core.AdjudicationTransition{
+	honestTr, _ := protocol.FinalizeAdjudicationTransition(protocol.AdjudicationTransition{
 		Shard:            "compliance",
 		Seq:              1,
 		QueryAtom:        `allow_trade("ACME")`,
 		InputDigest:      pinnedRoot,
 		RulesRoot:        pinnedRoot,
-		Verdict:          core.VerdictProven,
+		Verdict:          protocol.VerdictProven,
 		DerivationDigest: pinnedRoot,
 		OutputDigest:     pinnedRoot,
 		TimestampMS:      now * 1000,
@@ -102,8 +102,8 @@ func TestHubOracleFraudProofDelistsAndBlocksSlashedProvider(t *testing.T) {
 		sig, _ := priv.Sign(d)
 		return sig.Serialize(), nil
 	})
-	falseFP, _ := json.Marshal(core.OracleFraudProof{
-		Kind:           core.FraudKindOfferRootViolation,
+	falseFP, _ := json.Marshal(protocol.OracleFraudProof{
+		Kind:           protocol.FraudKindOfferRootViolation,
 		ProviderPubHex: pubHex,
 		OfferID:        offer.ID,
 		OfferRawJSON:   rawOffer,
@@ -116,8 +116,8 @@ func TestHubOracleFraudProofDelistsAndBlocksSlashedProvider(t *testing.T) {
 	}
 
 	// Submit real self-verifying OracleFraudProof (zero auth header needed — ECDSA proof is self-authenticating).
-	validFP, _ := json.Marshal(core.OracleFraudProof{
-		Kind:           core.FraudKindOfferRootViolation,
+	validFP, _ := json.Marshal(protocol.OracleFraudProof{
+		Kind:           protocol.FraudKindOfferRootViolation,
 		ProviderPubHex: pubHex,
 		OfferID:        offer.ID,
 		OfferRawJSON:   rawOffer,

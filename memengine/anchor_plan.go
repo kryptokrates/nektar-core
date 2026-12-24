@@ -9,8 +9,9 @@ import (
 	"github.com/lightwebinc/bcommon/guard"
 
 	"github.com/kryptokrates/nektar-core/contracts"
-	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 type anchorDeployPlan struct {
@@ -34,7 +35,7 @@ func (s *Service) planAnchorDeployment(ctx context.Context, anchors []store.Batc
 	if _, sponsored := decodeSponsoredBatchEnvelope(last.BatchMetaJSON); sponsored {
 		return anchorDeployPlan{
 			useFreshDeploy:   true,
-			reanchorReason:   core.ReanchorSponsoredUpgrade,
+			reanchorReason:   protocol.ReanchorSponsoredUpgrade,
 			reanchorFromTxID: last.TxID,
 		}, nil
 	}
@@ -45,7 +46,7 @@ func (s *Service) planAnchorDeployment(ctx context.Context, anchors []store.Batc
 	if !contracts.IsSpendableNektarAnchorScript(*prevTx.Outputs[0].LockingScript) {
 		return anchorDeployPlan{
 			useFreshDeploy:   true,
-			reanchorReason:   core.ReanchorLegacyScriptUpgrade,
+			reanchorReason:   protocol.ReanchorLegacyScriptUpgrade,
 			reanchorFromTxID: last.TxID,
 		}, nil
 	}
@@ -53,7 +54,7 @@ func (s *Service) planAnchorDeployment(ctx context.Context, anchors []store.Batc
 	if dErr != nil || prevSt.Shard != shardID || prevSt.N != uint64(max(last.N, 0)) {
 		return anchorDeployPlan{ //nolint:nilerr // undecodable legacy anchor script intentionally triggers fresh covenant deploy
 			useFreshDeploy:   true,
-			reanchorReason:   core.ReanchorLegacyScriptUpgrade,
+			reanchorReason:   protocol.ReanchorLegacyScriptUpgrade,
 			reanchorFromTxID: last.TxID,
 		}, nil
 	}
@@ -63,7 +64,7 @@ func (s *Service) planAnchorDeployment(ctx context.Context, anchors []store.Batc
 		if !rotatedAway && len(curOwnerPKH) == 20 && !bytes.Equal(prevSt.OwnerPKH, curOwnerPKH) {
 			return anchorDeployPlan{
 				useFreshDeploy:   true,
-				reanchorReason:   core.ReanchorCustodyHandoff,
+				reanchorReason:   protocol.ReanchorCustodyHandoff,
 				reanchorFromTxID: last.TxID,
 			}, nil
 		}

@@ -16,15 +16,20 @@ const modulePrefix = "github.com/kryptokrates/nektar-core/"
 
 // packageLayer enforces nektar-core's directed acyclic layering.
 var packageLayer = map[string]int{
-	// Layer 0: foundational leaf packages.
-	"buildinfo": 0,
-	"core":      0,
-	"eventbus":  0,
-	"ilangcore": 0,
-	"store":     0,
-	"telemetry": 0,
+	// Layer 0: foundational leaf packages (crypto/CBOR TCB, Merkle proofs, ABox, protocol schemas, SQLite/OS helpers).
+	"abox":       0,
+	"buildinfo":  0,
+	"core":       0,
+	"eventbus":   0,
+	"ilangcore":  0,
+	"merkle":     0,
+	"protocol":   0,
+	"sqliteutil": 0,
+	"store":      0,
+	"sysutil":    0,
+	"telemetry":  0,
 
-	// Layer 1: cryptography, guard/authz/scrub, wallet custody, contracts, LightBSV primitives, receipts.
+	// Layer 1: cryptography, guard/authz/scrub, wallet custody, contracts, LightBSV primitives, receipts, spend caps.
 	"artifactsig": 1,
 	"autonomy":    1,
 	"bstack":      1,
@@ -33,6 +38,7 @@ var packageLayer = map[string]int{
 	"guard":       1,
 	"lattice":     1,
 	"receipt":     1,
+	"spendguard":  1,
 	"wallet":      1,
 
 	// Layer 2: chain port, Git-DAG memrepo, archive/SPV verification, backup, overlay module, p2p GASP, testkit.
@@ -225,9 +231,6 @@ func TestArchFileSizeRatchet(t *testing.T) {
 		"bstack/wire_cbor.go":                     881,
 		"chain/broadcaster.go":                    965,
 		"chain/port.go":                           810,
-		"core/abox_index.go":                      1099,
-		"core/schema.go":                          914,
-		"core/spendguard.go":                      830,
 		"discovery/directory_peers.go":            900,
 		"fabric/fabric.go":                        931,
 		"hub/http.go":                             1134,
@@ -285,7 +288,6 @@ func TestArchPackageSizeRatchet(t *testing.T) {
 	legacyPkgCeilings := map[string]int{
 		"memengine": 19700,
 		"bstack":    16600,
-		"core":      14050, // pure-Go constant-time secp256k1 (ec_consttime.go) + transition signing (transition_sig.go)
 		"wallet":    13600,
 		"hub":       12500,
 		"chain":     9100,
@@ -336,30 +338,36 @@ func TestArchPackageSizeRatchet(t *testing.T) {
 func TestArchAllowedDependencies(t *testing.T) {
 	allowed := map[string]map[string]bool{
 		"core":        {},
+		"sysutil":     {},
 		"buildinfo":   {},
 		"eventbus":    {},
 		"telemetry":   {},
-		"artifactsig": {"core": true},
-		"autonomy":    {"core": true},
-		"contracts":   {"core": true},
-		"guard":       {"core": true},
-		"ilangcore":   {"core": true},
-		"receipt":     {"core": true},
-		"store":       {"core": true},
-		"wallet":      {"core": true},
+		"merkle":      {"core": true},
+		"sqliteutil":  {"sysutil": true},
+		"abox":        {"core": true, "merkle": true},
+		"protocol":    {"abox": true, "core": true, "merkle": true},
+		"spendguard":  {"core": true, "sysutil": true},
+		"artifactsig": {"core": true, "protocol": true, "sysutil": true},
+		"autonomy":    {"core": true, "protocol": true, "sysutil": true},
+		"contracts":   {"core": true, "merkle": true, "protocol": true},
+		"guard":       {"core": true, "merkle": true, "protocol": true, "sysutil": true},
+		"ilangcore":   {"core": true, "protocol": true},
+		"receipt":     {"abox": true, "core": true, "merkle": true, "protocol": true},
+		"store":       {"core": true, "merkle": true, "protocol": true, "sqliteutil": true, "sysutil": true},
+		"wallet":      {"core": true, "protocol": true, "spendguard": true, "sqliteutil": true, "sysutil": true},
 		"fabric":      {"eventbus": true},
-		"archive":     {"contracts": true, "core": true},
-		"bstack":      {"artifactsig": true, "core": true, "guard": true},
-		"chain":       {"contracts": true, "core": true, "wallet": true},
-		"lattice":     {"bstack": true, "core": true},
-		"module":      {"bstack": true, "buildinfo": true, "core": true},
-		"p2pgasp":     {"bstack": true, "core": true},
+		"archive":     {"abox": true, "contracts": true, "core": true, "merkle": true, "protocol": true},
+		"bstack":      {"artifactsig": true, "core": true, "guard": true, "merkle": true, "protocol": true, "sqliteutil": true, "sysutil": true},
+		"chain":       {"contracts": true, "core": true, "merkle": true, "protocol": true, "spendguard": true, "sysutil": true, "wallet": true},
+		"lattice":     {"bstack": true, "core": true, "merkle": true, "protocol": true},
+		"module":      {"bstack": true, "buildinfo": true, "core": true, "protocol": true, "sysutil": true},
+		"p2pgasp":     {"bstack": true, "core": true, "protocol": true, "sysutil": true},
 		"testkit":     {"bstack": true, "module": true},
-		"backup":      {"bstack": true, "chain": true, "core": true, "store": true, "wallet": true},
-		"memrepo":     {"archive": true, "bstack": true, "chain": true, "contracts": true, "core": true, "store": true},
-		"memengine":   {"archive": true, "bstack": true, "chain": true, "contracts": true, "core": true, "eventbus": true, "guard": true, "lattice": true, "memrepo": true, "receipt": true, "store": true, "wallet": true},
-		"discovery":   {"bstack": true, "buildinfo": true, "chain": true, "core": true, "fabric": true, "memengine": true, "memrepo": true, "store": true, "wallet": true},
-		"hub":         {"bstack": true, "buildinfo": true, "chain": true, "contracts": true, "core": true, "eventbus": true, "fabric": true, "guard": true, "module": true, "p2pgasp": true, "telemetry": true, "wallet": true},
+		"backup":      {"bstack": true, "chain": true, "core": true, "protocol": true, "sqliteutil": true, "store": true, "sysutil": true, "wallet": true},
+		"memrepo":     {"abox": true, "archive": true, "bstack": true, "chain": true, "contracts": true, "core": true, "merkle": true, "protocol": true, "store": true, "sysutil": true},
+		"memengine":   {"abox": true, "archive": true, "bstack": true, "chain": true, "contracts": true, "core": true, "eventbus": true, "guard": true, "lattice": true, "memrepo": true, "merkle": true, "protocol": true, "receipt": true, "spendguard": true, "store": true, "sysutil": true, "wallet": true},
+		"discovery":   {"bstack": true, "buildinfo": true, "chain": true, "core": true, "fabric": true, "memengine": true, "memrepo": true, "merkle": true, "protocol": true, "spendguard": true, "sqliteutil": true, "store": true, "sysutil": true, "wallet": true},
+		"hub":         {"bstack": true, "buildinfo": true, "chain": true, "contracts": true, "core": true, "eventbus": true, "fabric": true, "guard": true, "merkle": true, "module": true, "p2pgasp": true, "protocol": true, "spendguard": true, "sqliteutil": true, "sysutil": true, "telemetry": true, "wallet": true},
 	}
 
 	walkProdGoFiles(t, func(relPath string, f *ast.File) {
@@ -392,15 +400,18 @@ func TestArchAllowedDependencies(t *testing.T) {
 func TestArchFileFanOutAndNoInitSpaghetti(t *testing.T) {
 	const defaultMaxFanOut = 8
 	pinnedFanOut := map[string]int{
-		"memengine/memory.go": 10,
+		"discovery/directory.go":     9,
+		"hub/hub.go":                 9,
+		"memengine/memory.go":        11,
+		"memengine/memory_anchor.go": 9,
 	}
 	allowedLegacyInits := map[string]bool{
-		"chain/spv_verify.go": true,
-		"core/ecverify.go":    true,
-		"core/schema.go":      true,
-		"core/smt.go":         true,
-		"hub/hub.go":          true,
-		"ilangcore/verbs.go":  true,
+		"chain/spv_verify.go":       true,
+		"core/ecverify.go":          true,
+		"core/schema_provenance.go": true,
+		"hub/hub.go":                true,
+		"ilangcore/verbs.go":        true,
+		"merkle/smt.go":             true,
 	}
 	walkProdGoFiles(t, func(relPath string, f *ast.File) {
 		src := topPkgName(relPath)
@@ -427,5 +438,23 @@ func TestArchFileFanOutAndNoInitSpaghetti(t *testing.T) {
 				t.Errorf("%s: forbidden hidden func init() side effect — use explicit initialization instead", relPath)
 			}
 		}
+	})
+}
+
+// TestArchNoNewWritersToTagBatchMetaV2 ensures TagBatchMetaV2 remains strictly isolated to
+// its definition (core/hash.go) and the frozen read-only block #977626 verifier (protocol/legacy_anchor_v2.go).
+func TestArchNoNewWritersToTagBatchMetaV2(t *testing.T) {
+	allowedFiles := map[string]bool{
+		"core/hash.go":                 true,
+		"protocol/legacy_anchor_v2.go": true,
+	}
+	walkProdGoFiles(t, func(relPath string, f *ast.File) {
+		ast.Inspect(f, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if ok && id.Name == "TagBatchMetaV2" && !allowedFiles[relPath] {
+				t.Errorf("%s: forbidden reference to TagBatchMetaV2 (frozen strictly for block #977626 read-only verifier)", relPath)
+			}
+			return true
+		})
 	})
 }

@@ -6,9 +6,9 @@ import (
 
 	sqlite "modernc.org/sqlite"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sqliteutil"
 )
 
 func openTrackedSQLite(dsn string, busyCounter *atomic.Uint64) *sql.DB {
-	return core.OpenPreparedSQLDB(&sqlite.Driver{}, dsn, busyCounter)
+	return sqliteutil.OpenPreparedSQLDB(&sqlite.Driver{}, dsn, busyCounter)
 }

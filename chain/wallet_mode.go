@@ -10,9 +10,9 @@ import (
 	"strings"
 
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
-
-	"github.com/kryptokrates/nektar-core/core"
 	nwallet "github.com/kryptokrates/nektar-core/wallet"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 const walletModeMarkerFile = "wallet-mode.json"
@@ -68,6 +68,7 @@ func shortHexPreview(hexStr string) string {
 //     2. If legacy embedded wallet files already exist in <dir>/wallet/, stick to "embedded".
 //     3. On a fresh data dir, fast-probe BSV Desktop on wireURL (<= 250ms when offline); if running,
 //     unlocked, and on the matching network, choose "client" (zero local wallet); else "embedded".
+//
 // ErrWalletModeCorrupt indicates an existing wallet-mode.json file could not be read or parsed (fail closed).
 var ErrWalletModeCorrupt = errors.New("chain: corrupt or unreadable wallet-mode.json")
 
@@ -78,8 +79,8 @@ func resolveWalletMode(ctx context.Context, dir, netName, requestedMode, wireURL
 		return "", false, false, mErr
 	}
 	if hasMarker {
-		if marker.Network != "" && netName != "memory" && !core.NetworksCompatible(marker.Network, netName) {
-			return "", false, false, fmt.Errorf("%w: wallet-mode.json in %q is bound to %q, refused open as %q", core.ErrCrossNetworkDataDir, dir, marker.Network, netName)
+		if marker.Network != "" && netName != "memory" && !protocol.NetworksCompatible(marker.Network, netName) {
+			return "", false, false, fmt.Errorf("%w: wallet-mode.json in %q is bound to %q, refused open as %q", protocol.ErrCrossNetworkDataDir, dir, marker.Network, netName)
 		}
 	}
 	if netName == "memory" || netName == "regtest" {

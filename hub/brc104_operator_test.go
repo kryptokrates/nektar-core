@@ -14,8 +14,8 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 
-	"github.com/kryptokrates/nektar-core/hub"
 	policy "github.com/kryptokrates/nektar-core/guard"
+	"github.com/kryptokrates/nektar-core/hub"
 )
 
 type proxyFFTransport struct {

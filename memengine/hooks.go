@@ -73,17 +73,17 @@ type VerifiedFactInfo struct {
 // with domain-specific authorization, formal Datalog entailment, secondary indexing, or
 // anchor holds without duplicating core storage, encryption, Git-DAG, or BSV SPV code.
 type Hooks struct {
-	Authorize                func(principal policy.Principal, action string, resource policy.Resource, contextAttrs map[string]string) (policy.Decision, error)
-	PolicyCommitmentHash     func() string
-	PolicyDAGRoot            func() string
-	CommittedRules           func() []reasoning.CommittedRule
-	CheckRememberConsistency func(ctx context.Context, in RememberInput, resolvedRefines []core.RefinementEdge) error
-	TransformRememberInput   func(ctx context.Context, in *RememberInput, resolvedRefines []core.RefinementEdge) error
-	AfterRemember            func(ctx context.Context, rec store.FragmentRecord, plaintext []byte)
-	SanitizeForEntailment    func(raw string, quarantineLogicalFacts bool) string
-	AppendConsensusTime      func(ref reasoning.FragmentRef, blockHeight, consensusUnix int64, text string) string
-	Entail                   reasoning.EntailFunc
-	CheckCitationConsistency func(refs []reasoning.FragmentRef, fetchedTexts map[reasoning.FragmentRef]string, rules []reasoning.CommittedRule) error
+	Authorize                  func(principal policy.Principal, action string, resource policy.Resource, contextAttrs map[string]string) (policy.Decision, error)
+	PolicyCommitmentHash       func() string
+	PolicyDAGRoot              func() string
+	CommittedRules             func() []reasoning.CommittedRule
+	CheckRememberConsistency   func(ctx context.Context, in RememberInput, resolvedRefines []core.RefinementEdge) error
+	TransformRememberInput     func(ctx context.Context, in *RememberInput, resolvedRefines []core.RefinementEdge) error
+	AfterRemember              func(ctx context.Context, rec store.FragmentRecord, plaintext []byte)
+	SanitizeForEntailment      func(raw string, quarantineLogicalFacts bool) string
+	AppendConsensusTime        func(ref reasoning.FragmentRef, blockHeight, consensusUnix int64, text string) string
+	Entail                     reasoning.EntailFunc
+	CheckCitationConsistency   func(refs []reasoning.FragmentRef, fetchedTexts map[reasoning.FragmentRef]string, rules []reasoning.CommittedRule) error
 	VerifyDerivations          func(ctx context.Context, rcp *reasoning.Receipt, facts map[reasoning.FragmentRef]VerifiedFactInfo, ruleHashes map[reasoning.FragmentRef]map[string]bool, maxBlockHeight int64, principal policy.Principal) (int, error)
 	ExtractRuleHashes          func(ref reasoning.FragmentRef, data []byte) (map[string]bool, string)
 	MatchesCommittedPolicyHash func(committedHash, candidateHash string) bool

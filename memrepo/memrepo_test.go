@@ -13,6 +13,8 @@ import (
 
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 func TestBlobTreeCommitAndVerify(t *testing.T) {
@@ -204,7 +206,7 @@ func TestProofShardingSubsetDisclosure(t *testing.T) {
 		for i := range count {
 			leaves[i] = core.DSHA256(core.U64LE(uint64(i + 1)))
 		}
-		root, err := core.MerkleRoot(leaves)
+		root, err := merkle.MerkleRoot(leaves)
 		if err != nil {
 			t.Fatalf("MerkleRoot(%d): %v", count, err)
 		}

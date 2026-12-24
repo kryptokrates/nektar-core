@@ -17,7 +17,7 @@ var (
 	secpB3       = func() (v dsecp.FieldVal) { v.SetInt(21); return }()
 	secpGenOnce  sync.Once
 	secpGenTable [64][16]projPoint // table[i][j] = j * 16^i * G (affine-normalized for faster base mult)
-	secpGenProj = func() projPoint {
+	secpGenProj  = func() projPoint {
 		var g dsecp.JacobianPoint
 		var one dsecp.ModNScalar
 		one.SetInt(1)

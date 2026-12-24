@@ -16,38 +16,38 @@ import (
 // became orphaned once wallet.sqlite migrated to pure-Go wallet_outputs / wallet_txs.
 // Only tables in this explicit allowlist may ever be inspected or dropped by PruneLegacyBSVTables.
 var legacyGORMBSVTables = map[string]bool{
-	"bsv_settings":               true,
-	"bsv_users":                  true,
-	"bsv_output_baskets":         true,
-	"bsv_certificates":           true,
-	"bsv_certificate_fields":     true,
-	"bsv_transactions":           true,
-	"bsv_outputs":                true,
-	"bsv_user_utxos":             true,
-	"bsv_transaction_labels":     true,
-	"bsv_output_tags":            true,
-	"bsv_known_txes":             true,
-	"bsv_labels":                 true,
-	"bsv_numeric_id_lookups":     true,
-	"bsv_sync_states":            true,
-	"bsv_key_values":             true,
-	"bsv_tags":                   true,
-	"bsv_commissions":            true,
-	"bsv_tx_notes":               true,
+	"bsv_settings":                 true,
+	"bsv_users":                    true,
+	"bsv_output_baskets":           true,
+	"bsv_certificates":             true,
+	"bsv_certificate_fields":       true,
+	"bsv_transactions":             true,
+	"bsv_outputs":                  true,
+	"bsv_user_utxos":               true,
+	"bsv_transaction_labels":       true,
+	"bsv_output_tags":              true,
+	"bsv_known_txes":               true,
+	"bsv_labels":                   true,
+	"bsv_numeric_id_lookups":       true,
+	"bsv_sync_states":              true,
+	"bsv_key_values":               true,
+	"bsv_tags":                     true,
+	"bsv_commissions":              true,
+	"bsv_tx_notes":                 true,
 	"bsv_chaintracks_live_headers": true,
-	"bsv_chaintracks_bulk_files": true,
+	"bsv_chaintracks_bulk_files":   true,
 }
 
 // LegacyTablesReport summarizes orphaned legacy GORM bsv_* tables in wallet.sqlite.
 type LegacyTablesReport struct {
-	TablesFound       []string `json:"tablesFound,omitempty"`
-	TablesDropped     []string `json:"tablesDropped,omitempty"`
-	ActiveTablesOK    bool     `json:"activeTablesOk"`
-	BackupPath        string   `json:"backupPath,omitempty"`
-	SizeBeforeBytes   int64    `json:"sizeBeforeBytes,omitempty"`
-	SizeAfterBytes    int64    `json:"sizeAfterBytes,omitempty"`
-	BytesReclaimed    int64    `json:"bytesReclaimed,omitempty"`
-	Pruned            bool     `json:"pruned"`
+	TablesFound     []string `json:"tablesFound,omitempty"`
+	TablesDropped   []string `json:"tablesDropped,omitempty"`
+	ActiveTablesOK  bool     `json:"activeTablesOk"`
+	BackupPath      string   `json:"backupPath,omitempty"`
+	SizeBeforeBytes int64    `json:"sizeBeforeBytes,omitempty"`
+	SizeAfterBytes  int64    `json:"sizeAfterBytes,omitempty"`
+	BytesReclaimed  int64    `json:"bytesReclaimed,omitempty"`
+	Pruned          bool     `json:"pruned"`
 }
 
 func (e *Engine) walletSQLitePath() string {

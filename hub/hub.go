@@ -12,7 +12,6 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/kryptokrates/nektar-core/bstack"
-	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/eventbus"
 	"github.com/kryptokrates/nektar-core/fabric"
 	policy "github.com/kryptokrates/nektar-core/guard"
@@ -42,6 +41,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/kryptokrates/nektar-core/protocol"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 func init() {
@@ -225,7 +227,7 @@ type Node struct {
 	packZips            map[string][]byte
 	offersMu            sync.RWMutex
 	offers              map[string]RulebookServiceOffer
-	offerFraudProofs    map[string]core.OracleFraudProof
+	offerFraudProofs    map[string]protocol.OracleFraudProof
 	slashedProviders    map[string]string
 	offerTunnelMu       sync.Mutex
 	offerTunnel         *offerTunnelBroker
@@ -383,11 +385,11 @@ func NewNode(cfg Config) (*Node, error) {
 		hostWallet = pw
 	}
 	opPubs := parseOperatorPubKeys(cfg.OperatorPubKeys, getenv("OVERLAY_OPERATOR_PUBKEYS"))
-	trustedProxies := core.TrustedProxiesFromEnv()
+	trustedProxies := sysutil.TrustedProxiesFromEnv()
 	if tp := strings.TrimSpace(getenv("NEKTAR_TRUSTED_PROXIES")); tp != "" {
-		trustedProxies = core.ParseTrustedProxies(tp)
+		trustedProxies = sysutil.ParseTrustedProxies(tp)
 	} else if strings.TrimSpace(getenv("NEKTAR_TRUST_PROXY")) == "1" && len(trustedProxies) == 0 {
-		trustedProxies = core.ParseTrustedProxies("127.0.0.0/8,::1/128")
+		trustedProxies = sysutil.ParseTrustedProxies("127.0.0.0/8,::1/128")
 	}
 	authSrv, aErr := auth104.New(modCtx, auth104.Config{
 		Wallet:     hostWallet,
@@ -395,7 +397,7 @@ func NewNode(cfg Config) (*Node, error) {
 		PerAddress: auth104.Budget{Rate: 100, Burst: 200},
 		Responses:  auth104.Budget{Rate: 250, Burst: 500},
 		ClientAddr: func(r *http.Request) string {
-			if addr, ok := core.ExtractTrustedClientAddr(r, trustedProxies); ok {
+			if addr, ok := sysutil.ExtractTrustedClientAddr(r, trustedProxies); ok {
 				return addr.String()
 			}
 			return r.RemoteAddr
@@ -448,7 +450,7 @@ func NewNode(cfg Config) (*Node, error) {
 		maxPushHops:      parseMaxPushHops(getenv("OVERLAY_PUSH_MAX_HOPS")),
 		submitLimiter:    newSubmitRateLimiter(getenv),
 		lookupLimiter:    newLookupRateLimiter(getenv),
-		httpClient:       core.SafeHTTPClientForNetwork(netName, 30*time.Second),
+		httpClient:       sysutil.SafeHTTPClientForNetwork(netName, 30*time.Second),
 		metricsToken:     strings.TrimSpace(getenv("OVERLAY_METRICS_TOKEN")),
 		startedAt:        time.Now(),
 		tel:              hubTel,

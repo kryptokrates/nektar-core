@@ -1,4 +1,4 @@
-package core
+package core_test
 
 import (
 	"bytes"
@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"pgregory.net/rapid"
+
+	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/spendguard"
 )
 
 type spendGuardSM struct {
@@ -18,7 +21,7 @@ type spendGuardSM struct {
 	maxFee    uint64
 	maxDay    uint64
 	resTTL    time.Duration
-	guard     *SpendGuard
+	guard     *spendguard.SpendGuard
 	dayKey    string
 	spent     uint64
 	txCount   int
@@ -51,8 +54,8 @@ func (m *spendGuardSM) init(t *rapid.T) {
 	m.guard = m.openGuard()
 }
 
-func (m *spendGuardSM) openGuard() *SpendGuard {
-	return NewSpendGuard(SpendGuardOpts{
+func (m *spendGuardSM) openGuard() *spendguard.SpendGuard {
+	return spendguard.NewSpendGuard(spendguard.SpendGuardOpts{
 		MaxFeeSatsPerTx: m.maxFee,
 		MaxSpendSatsDay: m.maxDay,
 		ReservationTTL:  m.resTTL,
@@ -250,8 +253,8 @@ func TestSpendGuardMutationBoundaries(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sg.json")
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
-	newG := func() *SpendGuard {
-		return NewSpendGuard(SpendGuardOpts{
+	newG := func() *spendguard.SpendGuard {
+		return spendguard.NewSpendGuard(spendguard.SpendGuardOpts{
 			MaxFeeSatsPerTx: 500,
 			MaxSpendSatsDay: 1000,
 			ReservationTTL:  60 * time.Second,
@@ -310,17 +313,17 @@ func FuzzCBORSeqReaderAndSplitMap(f *testing.F) {
 		if len(data) > 4096 {
 			return
 		}
-		if v, err := DecodeCBOR(data); err == nil {
-			re, rErr := EncodeCBOR(v)
+		if v, err := core.DecodeCBOR(data); err == nil {
+			re, rErr := core.EncodeCBOR(v)
 			if rErr != nil {
 				t.Fatalf("re-encode valid CBOR failed: %v", rErr)
 			}
 			if !bytes.Equal(re, data) {
 				t.Fatalf("non-canonical CBOR accepted: in=%x re=%x", data, re)
 			}
-			_, _, _ = SplitCBORMap(v, known)
+			_, _, _ = core.SplitCBORMap(v, known)
 		}
-		r := NewCBORSeqReader(bytes.NewReader(data), 4096)
+		r := core.NewCBORSeqReader(bytes.NewReader(data), 4096)
 		for range 16 {
 			if _, _, err := r.Next(); err != nil {
 				break
@@ -336,6 +339,6 @@ func FuzzDecodeTransitionCBOR(f *testing.F) {
 		if len(data) > 8192 {
 			return
 		}
-		_, _ = DecodeTransitionCBOR(data)
+		_, _ = core.DecodeTransitionCBOR(data)
 	})
 }

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/kryptokrates/nektar-core/chain"
-	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/store"
 	_ "modernc.org/sqlite"
 	"os"
@@ -15,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const (
@@ -457,11 +458,11 @@ func (m *Manager) BackupToSink(ctx context.Context, sink Sink, keep int) (*Resul
 	if checkDir == "" {
 		checkDir = os.TempDir()
 	}
-	if err := core.CheckDiskCircuitBreaker(checkDir, 256<<20, 0); err != nil {
+	if err := sysutil.CheckDiskCircuitBreaker(checkDir, 256<<20, 0); err != nil {
 		return nil, fmt.Errorf("backup: temp disk check: %w", err)
 	}
 	if localSink, ok := sink.(*LocalDirSink); ok && localSink.Dir != "" {
-		if err := core.CheckDiskCircuitBreaker(localSink.Dir, 256<<20, 0); err != nil {
+		if err := sysutil.CheckDiskCircuitBreaker(localSink.Dir, 256<<20, 0); err != nil {
 			return nil, fmt.Errorf("backup: target disk check: %w", err)
 		}
 	}

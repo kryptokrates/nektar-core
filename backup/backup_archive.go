@@ -16,7 +16,6 @@ import (
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/klauspost/compress/zstd"
 	"github.com/kryptokrates/nektar-core/chain"
-	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/store"
 	nwallet "github.com/kryptokrates/nektar-core/wallet"
 	"golang.org/x/crypto/argon2"
@@ -28,6 +27,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 type stagedMember struct {
@@ -411,7 +412,7 @@ func writeEncryptedArchiveFile(
 			return 0, "", fmt.Errorf("backup: read %s for bare-metal passphrase slot: %w", idPath, rErr)
 		}
 		defer clear(rawID)
-		normID, vErr := nwallet.ValidateAndNormalizeIdentityJSON(rawID, core.NormalizeNetwork(manifest.Network) == "main", false)
+		normID, vErr := nwallet.ValidateAndNormalizeIdentityJSON(rawID, protocol.NormalizeNetwork(manifest.Network) == "main", false)
 		if vErr != nil {
 			return 0, "", vErr
 		}
@@ -434,7 +435,7 @@ func writeEncryptedArchiveFile(
 		if gErr != nil {
 			return 0, "", gErr
 		}
-		aad := []byte("nektar-bak-id-v1|" + core.NormalizeNetworkDefault(manifest.Network) + "|" + manifest.IdentityPub)
+		aad := []byte("nektar-bak-id-v1|" + protocol.NormalizeNetworkDefault(manifest.Network) + "|" + manifest.IdentityPub)
 		ctID := idGCM.Seal(nil, idNonce, normID, aad)
 		envHdr.EncryptedIdentityB64 = base64.StdEncoding.EncodeToString(ctID)
 		envHdr.IdentitySaltB64 = base64.StdEncoding.EncodeToString(salt)

@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/kryptokrates/nektar-core/bstack"
-	"github.com/kryptokrates/nektar-core/memrepo"
 	policy "github.com/kryptokrates/nektar-core/guard"
+	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/store"
 )
 

@@ -24,6 +24,9 @@ import (
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/merkle"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 func newZeroBalanceMemoryService(t *testing.T) (*Service, *chain.Port) {
@@ -81,17 +84,17 @@ func buildMockHubAnchorResponse(t *testing.T, spaceRootHex, submitterPub string,
 	pkh := core.Hash160(hubPubBytes)
 	shardID := core.ShardIDFromPubkey(hubPubBytes)
 
-	hubLeaf, err := core.ComputeHubNotarizeLeaf(spaceRootHex, submitterPub)
+	hubLeaf, err := protocol.ComputeHubNotarizeLeaf(spaceRootHex, submitterPub)
 	if err != nil {
 		t.Fatal(err)
 	}
 	leaves := [][]byte{hubLeaf}
-	tree, err := core.BuildTree(leaves)
+	tree, err := merkle.BuildTree(leaves)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rp := core.ChainRp(core.Zero32Bytes(), tree.Root, 1)
-	mmr, _ := core.NewMMR(nil)
+	mmr, _ := merkle.NewMMR(nil)
 	_, _ = mmr.Append(tree.Root)
 	mmrRoot := mmr.Root()
 	stateQ := core.ChainStateQ(core.Zero32Bytes(), tree.Root, core.Zero32Bytes(), mmrRoot)

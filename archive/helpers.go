@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // Reserved internal Memory-as-Law system shards anchored by NektarAnchor.
@@ -47,14 +49,14 @@ type InstanceLineageEdge struct {
 
 // DisclosedClaimOpening reveals one atomic claim plus its blinding token for MPE selective disclosure.
 type DisclosedClaimOpening struct {
-	Claim            core.AtomicClaim `json:"claim"`
-	BlindingTokenHex string           `json:"blindingTokenHex,omitempty"`
+	Claim            protocol.AtomicClaim `json:"claim"`
+	BlindingTokenHex string               `json:"blindingTokenHex,omitempty"`
 }
 
 // DisclosedAssertionOpening reveals one canonical assertion plus its blinding token.
 type DisclosedAssertionOpening struct {
-	Assertion        core.CanonicalAssertion `json:"assertion"`
-	BlindingTokenHex string                  `json:"blindingTokenHex,omitempty"`
+	Assertion        protocol.CanonicalAssertion `json:"assertion"`
+	BlindingTokenHex string                      `json:"blindingTokenHex,omitempty"`
 }
 
 // RevocationKeyDigest maps a signing key ID to its 256-bit Sparse Merkle revocation key.

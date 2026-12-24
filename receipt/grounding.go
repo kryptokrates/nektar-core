@@ -410,23 +410,23 @@ type PaymentSummary struct {
 // binding cited ABox fragments, committed PolicyDAG, committed __ontology__ TBox rules,
 // and offline-verifiable DerivationStep proof witnesses.
 type Receipt struct {
-	Answer              string           `json:"answer"`
-	FragmentRefs        []FragmentRef    `json:"fragmentRefs"`
-	CheckResult         string           `json:"checkResult"` // verified | unverifiable | failed
-	ModelID             ModelIdentity    `json:"modelId"`
-	Timestamp           int64            `json:"timestamp"`
-	GroundingReportHash string           `json:"groundingReportHash,omitempty"`
-	GroundingTier       string           `json:"groundingTier,omitempty"`
-	PolicyCommitHash    string           `json:"policyCommitHash,omitempty"`
-	PolicyRef           *FragmentRef     `json:"policyRef,omitempty"`
-	OntologyCommitHash  string           `json:"ontologyCommitHash,omitempty"`
-	RuleRefs            []FragmentRef    `json:"ruleRefs,omitempty"`
-	Derivations         []DerivationStep `json:"derivations,omitempty"`
-	GroundedClaims      []Claim          `json:"groundedClaims,omitempty"`
-	PrivateCitations    bool             `json:"privateCitations,omitempty"`
-	TruthNote           string           `json:"truthNote"`
-	Delegations         []Delegation     `json:"delegations,omitempty"`
-	Payment             *PaymentSummary  `json:"payment,omitempty"`
+	Answer              string                  `json:"answer"`
+	FragmentRefs        []FragmentRef           `json:"fragmentRefs"`
+	CheckResult         string                  `json:"checkResult"` // verified | unverifiable | failed
+	ModelID             ModelIdentity           `json:"modelId"`
+	Timestamp           int64                   `json:"timestamp"`
+	GroundingReportHash string                  `json:"groundingReportHash,omitempty"`
+	GroundingTier       string                  `json:"groundingTier,omitempty"`
+	PolicyCommitHash    string                  `json:"policyCommitHash,omitempty"`
+	PolicyRef           *FragmentRef            `json:"policyRef,omitempty"`
+	OntologyCommitHash  string                  `json:"ontologyCommitHash,omitempty"`
+	RuleRefs            []FragmentRef           `json:"ruleRefs,omitempty"`
+	Derivations         []DerivationStep        `json:"derivations,omitempty"`
+	GroundedClaims      []Claim                 `json:"groundedClaims,omitempty"`
+	PrivateCitations    bool                    `json:"privateCitations,omitempty"`
+	TruthNote           string                  `json:"truthNote"`
+	Delegations         []Delegation            `json:"delegations,omitempty"`
+	Payment             *PaymentSummary         `json:"payment,omitempty"`
 	ConsensusTime       int64                   `json:"consensusTime,omitempty"`
 	DecisionHash        string                  `json:"decisionHash,omitempty"`
 	Network             string                  `json:"network,omitempty"`

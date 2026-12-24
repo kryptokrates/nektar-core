@@ -9,7 +9,6 @@ import (
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
-	"github.com/kryptokrates/nektar-core/core"
 	"github.com/lightwebinc/bcommon/chirp"
 	"github.com/lightwebinc/bcommon/heldpay"
 	"io"
@@ -19,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // ChirpOrigin strips any `/chirp/v1/...` path suffix from baseURL (such as `ad.URL` from `storerec.DecodeAdvertisement`)
@@ -334,7 +335,7 @@ type chirpFetchReq struct {
 
 func resolveChirp429Retry(ctx context.Context, headers map[string]string, retryAfter, powChal string, attempt int) (retry bool, err error) {
 	if powChal != "" {
-		if sol, sErr := core.SolvePoW(powChal); sErr == nil && sol != "" {
+		if sol, sErr := protocol.SolvePoW(powChal); sErr == nil && sol != "" {
 			headers["x-nektar-pow"] = sol
 			return true, nil
 		}

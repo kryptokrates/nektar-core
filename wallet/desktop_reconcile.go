@@ -18,15 +18,15 @@ import (
 	"github.com/lightwebinc/bcommon/guard"
 	"github.com/lightwebinc/bcommon/wirewallet"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const maxPendingBRC29PerPass = 10
 
-func (e *Engine) ensureBRC29Backoff() *core.KeyBackoff[int64] {
+func (e *Engine) ensureBRC29Backoff() *sysutil.KeyBackoff[int64] {
 	e.closeMu.Lock()
 	if e.brc29Backoff == nil {
-		e.brc29Backoff = core.NewKeyBackoff[int64](512, 30*time.Second, 15*time.Minute)
+		e.brc29Backoff = sysutil.NewKeyBackoff[int64](512, 30*time.Second, 15*time.Minute)
 	}
 	kb := e.brc29Backoff
 	e.closeMu.Unlock()
@@ -93,7 +93,7 @@ func (e *Engine) findFundTxOnWoCByScript(ctx context.Context, lockScriptHex stri
 		} else if e.cfg.InMemoryStore {
 			netName = "memory"
 		}
-		cli = core.SafeHTTPClientForNetwork(netName, 10*time.Second)
+		cli = sysutil.SafeHTTPClientForNetwork(netName, 10*time.Second)
 	}
 	resp, err := cli.Do(req)
 	if err != nil {

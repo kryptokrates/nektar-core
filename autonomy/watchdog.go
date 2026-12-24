@@ -15,7 +15,7 @@ import (
 
 	"github.com/sony/gobreaker/v2"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const (
@@ -177,7 +177,7 @@ func NewWatchdog(cfg Config) *Watchdog {
 		cfg.Now = time.Now
 	}
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = core.SafeHTTPClientForNetwork(cfg.Network, 4*time.Second)
+		cfg.HTTPClient = sysutil.SafeHTTPClientForNetwork(cfg.Network, 4*time.Second)
 	}
 	initClockStatus := "pending"
 	if cfg.ConsensusTipProbe == nil && len(cfg.HTTPDateURLs) == 0 {

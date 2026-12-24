@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/kryptokrates/nektar-core/memrepo"
 	policy "github.com/kryptokrates/nektar-core/guard"
+	"github.com/kryptokrates/nektar-core/memrepo"
 )
 
 // ErrMergeConflict is returned when a 3-way merge detects overlapping edits that require resolution.

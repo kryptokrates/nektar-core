@@ -16,6 +16,8 @@ import (
 	"github.com/kryptokrates/nektar-core/store"
 	"strings"
 	"time"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // RememberInput describes a fragment (text fact, semantic triples, or volumetric file/blob) to commit into a Memory Repo.
@@ -65,32 +67,32 @@ type RememberInput struct {
 
 // RememberResult summarizes a persisted, Git-committed, automaton-transitioned fragment.
 type RememberResult struct {
-	Shard            string                `json:"shard"`
-	Branch           string                `json:"branch,omitempty"`
-	Path             string                `json:"path,omitempty"`
-	Seq              int64                 `json:"seq"`
-	AORGKind         core.AORGKind         `json:"aorgKind"`
-	Claims           []core.AtomicClaim    `json:"claims,omitempty"`
-	HDP              string                `json:"hdp"`
-	Leaf             string                `json:"leaf"`
-	MPERoot          string                `json:"mpeRoot,omitempty"`
-	CommitHash       string                `json:"commitHash,omitempty"`
-	TreeHash         string                `json:"treeHash,omitempty"`
-	TransitionHash   string                `json:"transitionHash,omitempty"`
-	DeltaPatchHash   string                `json:"deltaPatchHash,omitempty"`
-	StateQ           string                `json:"stateQ,omitempty"`
-	ChirpURL         string                `json:"chirpUrl,omitempty"`
-	Encrypted        bool                  `json:"encrypted"`
-	Public           bool                  `json:"public,omitempty"`
-	Distilled        bool                  `json:"distilled,omitempty"`
-	LatticeEpoch     uint64                `json:"latticeEpoch,omitempty"`
-	BorgGroup        string                `json:"borgGroup,omitempty"`
-	BorgEpoch        int64                 `json:"borgEpoch,omitempty"`
-	Refines          []core.RefinementEdge `json:"refines,omitempty"`
-	PremiseStoreRoot string                `json:"premiseStoreRoot,omitempty"`
-	Dedup            bool                  `json:"dedup"`
-	AnchorTxID       string                `json:"anchorTxid,omitempty"`
-	ImpactedReceipts []string              `json:"impactedReceipts,omitempty"`
+	Shard            string                 `json:"shard"`
+	Branch           string                 `json:"branch,omitempty"`
+	Path             string                 `json:"path,omitempty"`
+	Seq              int64                  `json:"seq"`
+	AORGKind         protocol.AORGKind      `json:"aorgKind"`
+	Claims           []protocol.AtomicClaim `json:"claims,omitempty"`
+	HDP              string                 `json:"hdp"`
+	Leaf             string                 `json:"leaf"`
+	MPERoot          string                 `json:"mpeRoot,omitempty"`
+	CommitHash       string                 `json:"commitHash,omitempty"`
+	TreeHash         string                 `json:"treeHash,omitempty"`
+	TransitionHash   string                 `json:"transitionHash,omitempty"`
+	DeltaPatchHash   string                 `json:"deltaPatchHash,omitempty"`
+	StateQ           string                 `json:"stateQ,omitempty"`
+	ChirpURL         string                 `json:"chirpUrl,omitempty"`
+	Encrypted        bool                   `json:"encrypted"`
+	Public           bool                   `json:"public,omitempty"`
+	Distilled        bool                   `json:"distilled,omitempty"`
+	LatticeEpoch     uint64                 `json:"latticeEpoch,omitempty"`
+	BorgGroup        string                 `json:"borgGroup,omitempty"`
+	BorgEpoch        int64                  `json:"borgEpoch,omitempty"`
+	Refines          []core.RefinementEdge  `json:"refines,omitempty"`
+	PremiseStoreRoot string                 `json:"premiseStoreRoot,omitempty"`
+	Dedup            bool                   `json:"dedup"`
+	AnchorTxID       string                 `json:"anchorTxid,omitempty"`
+	ImpactedReceipts []string               `json:"impactedReceipts,omitempty"`
 }
 
 func appendRememberTriples(in *RememberInput) error {

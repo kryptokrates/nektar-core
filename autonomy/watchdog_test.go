@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/spendguard"
 )
 
 func TestWatchdogConsensusMTPAndHTTPDateMedianTripAndRecovery(t *testing.T) {
@@ -82,7 +82,7 @@ func TestWatchdogConsensusMTPAndHTTPDateMedianTripAndRecovery(t *testing.T) {
 		t.Fatalf("expected 1 OnTrip callback, got %d", len(tripped))
 	}
 
-	sg := core.NewSpendGuard(core.SpendGuardOpts{MaxFeeSatsPerTx: 1000, MaxSpendSatsDay: 10000})
+	sg := spendguard.NewSpendGuard(spendguard.SpendGuardOpts{MaxFeeSatsPerTx: 1000, MaxSpendSatsDay: 10000})
 	sg.SetPreCheck(w.AllowAutonomousSpend)
 	if _, err := sg.Reserve(10, 100); !errors.Is(err, ErrClockSkewTripped) {
 		t.Fatalf("expected SpendGuard.Reserve to fail with ErrClockSkewTripped, got %v", err)

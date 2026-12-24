@@ -1,4 +1,4 @@
-package core
+package core_test
 
 import (
 	"bytes"
@@ -6,6 +6,9 @@ import (
 	"testing"
 
 	"github.com/lightwebinc/bcommon/cbor"
+
+	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 func TestCanonicalCBORAndTransitionRoundtrip(t *testing.T) {
@@ -14,37 +17,37 @@ func TestCanonicalCBORAndTransitionRoundtrip(t *testing.T) {
 		{Key: uint64(1), Val: uint64(42)},
 		{Key: uint64(2), Val: []byte{0xde, 0xad, 0xbe, 0xef}},
 	}
-	raw, err := EncodeCBOR(m)
+	raw, err := core.EncodeCBOR(m)
 	if err != nil {
 		t.Fatalf("EncodeCBOR: %v", err)
 	}
-	v, err := DecodeCBOR(raw)
+	v, err := core.DecodeCBOR(raw)
 	if err != nil {
 		t.Fatalf("DecodeCBOR: %v", err)
 	}
-	got, err := CBORMapToUintMap(v)
+	got, err := core.CBORMapToUintMap(v)
 	if err != nil {
 		t.Fatalf("CBORMapToUintMap: %v", err)
 	}
-	if s, _ := cborText(got, 0); s != "hello" {
+	if s, _ := core.CBORText(got, 0); s != "hello" {
 		t.Fatalf("cborText = %q, want hello", s)
 	}
 	// Non-canonical float (CBOR major 7 half-float 0xf9 0x00 0x00) MUST be rejected.
-	if _, err := DecodeCBOR([]byte{0xf9, 0x00, 0x00}); err == nil {
+	if _, err := core.DecodeCBOR([]byte{0xf9, 0x00, 0x00}); err == nil {
 		t.Fatal("expected non-canonical CBOR float rejection")
 	}
 
-	prevQ := Zero32Bytes()
-	inDig := SHA256([]byte("input-sigma"))
-	commitH := SHA256([]byte("commit-1"))
-	treeH := SHA256([]byte("tree-1"))
-	polH := SHA256([]byte("policy-1"))
-	ontH := SHA256([]byte("ontology-1"))
-	nextQ, err := NextStepStateQ(prevQ, inDig, commitH, treeH, polH, ontH)
+	prevQ := core.Zero32Bytes()
+	inDig := core.SHA256([]byte("input-sigma"))
+	commitH := core.SHA256([]byte("commit-1"))
+	treeH := core.SHA256([]byte("tree-1"))
+	polH := core.SHA256([]byte("policy-1"))
+	ontH := core.SHA256([]byte("ontology-1"))
+	nextQ, err := core.NextStepStateQ(prevQ, inDig, commitH, treeH, polH, ontH)
 	if err != nil {
 		t.Fatalf("NextStepStateQ: %v", err)
 	}
-	tr := TransitionRecord{
+	tr := core.TransitionRecord{
 		Shard:        "alpha",
 		Seq:          1,
 		PrevStateQ:   prevQ,
@@ -56,40 +59,40 @@ func TestCanonicalCBORAndTransitionRoundtrip(t *testing.T) {
 		OntologyHash: ontH,
 		Timestamp:    1730000100,
 	}
-	h, err := ComputeTransitionHash(tr)
+	h, err := core.ComputeTransitionHash(tr)
 	if err != nil {
 		t.Fatalf("ComputeTransitionHash: %v", err)
 	}
 	tr.Hash = h
-	enc, err := EncodeTransitionCBOR(tr)
+	enc, err := core.EncodeTransitionCBOR(tr)
 	if err != nil {
 		t.Fatalf("EncodeTransitionCBOR: %v", err)
 	}
-	dec, err := DecodeTransitionCBOR(enc)
+	dec, err := core.DecodeTransitionCBOR(enc)
 	if err != nil {
 		t.Fatalf("DecodeTransitionCBOR: %v", err)
 	}
-	if dec.Shard != tr.Shard || dec.Seq != tr.Seq || !EqualBytes(dec.NextStateQ, tr.NextStateQ) || !EqualBytes(dec.Hash, tr.Hash) {
+	if dec.Shard != tr.Shard || dec.Seq != tr.Seq || !core.EqualBytes(dec.NextStateQ, tr.NextStateQ) || !core.EqualBytes(dec.Hash, tr.Hash) {
 		t.Fatalf("transition roundtrip mismatch: %+v", dec)
 	}
 	// Tampering any byte of the encoded CBOR must fail decoding or hash check.
 	tampered := append([]byte(nil), enc...)
 	tampered[len(tampered)-1] ^= 0x01
-	if _, err := DecodeTransitionCBOR(tampered); err == nil {
+	if _, err := core.DecodeTransitionCBOR(tampered); err == nil {
 		t.Fatal("expected tampered transition CBOR to fail verification")
 	}
 }
 
 func TestProvenanceRefinesAndLeafCommitsDAG(t *testing.T) {
-	targetHDP := hex.EncodeToString(SHA256([]byte("hdp-0")))
-	targetLeaf := hex.EncodeToString(SHA256([]byte("leaf-0")))
-	edges := []RefinementEdge{
+	targetHDP := hex.EncodeToString(core.SHA256([]byte("hdp-0")))
+	targetLeaf := hex.EncodeToString(core.SHA256([]byte("leaf-0")))
+	edges := []core.RefinementEdge{
 		{
 			TargetShard: "ops",
 			TargetSeq:   1,
 			TargetHDP:   targetHDP,
 			TargetLeaf:  targetLeaf,
-			Kind:        RefinementSupersedes,
+			Kind:        core.RefinementSupersedes,
 			Reason:      "updated threshold",
 		},
 	}
@@ -97,8 +100,8 @@ func TestProvenanceRefinesAndLeafCommitsDAG(t *testing.T) {
 		t.Fatalf("edge validate: %v", err)
 	}
 	// Test both nil-modality + refines and present-modality + refines roundtrip.
-	for _, mod := range []*Modality{nil, {Kind: "deontic", Qualifier: "obligation:audit"}} {
-		p := Provenance{
+	for _, mod := range []*core.Modality{nil, {Kind: "deontic", Qualifier: "obligation:audit"}} {
+		p := core.Provenance{
 			Source:    "agent-1",
 			Time:      1730000200,
 			Signature: []byte{0x01, 0x02, 0x03},
@@ -106,12 +109,12 @@ func TestProvenanceRefinesAndLeafCommitsDAG(t *testing.T) {
 			Modality:  mod,
 			Refines:   edges,
 		}
-		raw := SerializeProvenance(p)
-		dec, err := ParseProvenance(raw)
+		raw := core.SerializeProvenance(p)
+		dec, err := core.ParseProvenance(raw)
 		if err != nil {
 			t.Fatalf("ParseProvenance (mod=%v): %v", mod, err)
 		}
-		if len(dec.Refines) != 1 || dec.Refines[0].TargetHDP != targetHDP || dec.Refines[0].Kind != RefinementSupersedes {
+		if len(dec.Refines) != 1 || dec.Refines[0].TargetHDP != targetHDP || dec.Refines[0].Kind != core.RefinementSupersedes {
 			t.Fatalf("refines roundtrip mismatch: %+v", dec.Refines)
 		}
 		if (mod == nil) != (dec.Modality == nil) {
@@ -119,52 +122,52 @@ func TestProvenanceRefinesAndLeafCommitsDAG(t *testing.T) {
 		}
 		// Mutating refinement edge MUST change ProvenanceDigest & ComputeHDPV2!
 		p2 := p
-		p2.Refines = []RefinementEdge{{
+		p2.Refines = []core.RefinementEdge{{
 			TargetShard: "ops",
 			TargetSeq:   1,
 			TargetHDP:   targetHDP,
 			TargetLeaf:  targetLeaf,
-			Kind:        RefinementContradicts,
+			Kind:        core.RefinementContradicts,
 			Reason:      "updated threshold",
 		}}
-		if bytes.Equal(ProvenanceDigest([]byte("fact"), p), ProvenanceDigest([]byte("fact"), p2)) {
+		if bytes.Equal(core.ProvenanceDigest([]byte("fact"), p), core.ProvenanceDigest([]byte("fact"), p2)) {
 			t.Fatal("ProvenanceDigest failed to commit to RefinementEdge.Kind")
 		}
-		if bytes.Equal(ComputeHDPV2([]byte("fact"), p), ComputeHDPV2([]byte("fact"), p2)) {
+		if bytes.Equal(core.ComputeHDPV2([]byte("fact"), p), core.ComputeHDPV2([]byte("fact"), p2)) {
 			t.Fatal("ComputeHDPV2 failed to commit to RefinementEdge.Kind")
 		}
 	}
 
 	// ComputeLeaf MUST commit to both CommitHash and TransitionHash.
-	base := Fragment{
+	base := core.Fragment{
 		Data:           []byte("x"),
-		Provenance:     Provenance{Source: "s", Time: 1, ModelID: "m"},
-		MPERoot:        SHA256([]byte("mpe")),
-		CommitHash:     SHA256([]byte("commit-A")),
-		TransitionHash: SHA256([]byte("trans-A")),
+		Provenance:     core.Provenance{Source: "s", Time: 1, ModelID: "m"},
+		MPERoot:        core.SHA256([]byte("mpe")),
+		CommitHash:     core.SHA256([]byte("commit-A")),
+		TransitionHash: core.SHA256([]byte("trans-A")),
 	}
-	lA := ComputeLeaf(base)
+	lA := core.ComputeLeaf(base)
 	altCommit := base
-	altCommit.CommitHash = SHA256([]byte("commit-B"))
-	if EqualBytes(lA, ComputeLeaf(altCommit)) {
+	altCommit.CommitHash = core.SHA256([]byte("commit-B"))
+	if core.EqualBytes(lA, core.ComputeLeaf(altCommit)) {
 		t.Fatal("ComputeLeaf failed to commit to CommitHash")
 	}
 	altTrans := base
-	altTrans.TransitionHash = SHA256([]byte("trans-B"))
-	if EqualBytes(lA, ComputeLeaf(altTrans)) {
+	altTrans.TransitionHash = core.SHA256([]byte("trans-B"))
+	if core.EqualBytes(lA, core.ComputeLeaf(altTrans)) {
 		t.Fatal("ComputeLeaf failed to commit to TransitionHash")
 	}
 }
 
 func TestMMRInclusionAndConsistency(t *testing.T) {
-	mmr, err := NewMMR(nil)
+	mmr, err := merkle.NewMMR(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	roots := make([][]byte, 0, 129)
-	roots = append(roots, Zero32Bytes()) // size 0 unused
+	roots = append(roots, core.Zero32Bytes()) // size 0 unused
 	for i := range 128 {
-		leaf := DSHA256([]byte{byte(i), byte(i >> 8), 0x42})
+		leaf := core.DSHA256([]byte{byte(i), byte(i >> 8), 0x42})
 		idx, err := mmr.Append(leaf)
 		if err != nil || idx != uint64(i) {
 			t.Fatalf("Append(%d): idx=%d err=%v", i, idx, err)
@@ -180,13 +183,13 @@ func TestMMRInclusionAndConsistency(t *testing.T) {
 				if err != nil {
 					t.Fatalf("size=%d ProveInclusion(%d): %v", i+1, ci, err)
 				}
-				ciLeaf := DSHA256([]byte{byte(ci), byte(ci >> 8), 0x42})
-				if err := VerifyMMRInclusion(ciLeaf, p, r); err != nil {
+				ciLeaf := core.DSHA256([]byte{byte(ci), byte(ci >> 8), 0x42})
+				if err := merkle.VerifyMMRInclusion(ciLeaf, p, r); err != nil {
 					t.Fatalf("size=%d VerifyMMRInclusion(%d): %v", i+1, ci, err)
 				}
 				// Forged leaf MUST fail.
-				badLeaf := DSHA256([]byte("forged"))
-				if err := VerifyMMRInclusion(badLeaf, p, r); err == nil {
+				badLeaf := core.DSHA256([]byte("forged"))
+				if err := merkle.VerifyMMRInclusion(badLeaf, p, r); err == nil {
 					t.Fatalf("size=%d VerifyMMRInclusion accepted forged leaf", i+1)
 				}
 			}
@@ -205,15 +208,15 @@ func TestMMRInclusionAndConsistency(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ProveConsistency(%d->%d): %v", oldN, newN, err)
 			}
-			if err := VerifyMMRConsistency(roots[oldN], roots[newN], cp); err != nil {
+			if err := merkle.VerifyMMRConsistency(roots[oldN], roots[newN], cp); err != nil {
 				t.Fatalf("VerifyMMRConsistency(%d->%d): %v", oldN, newN, err)
 			}
 			// Forged oldRoot or newRoot MUST fail.
 			if oldN < newN {
-				if err := VerifyMMRConsistency(roots[oldN], roots[oldN], cp); err == nil {
+				if err := merkle.VerifyMMRConsistency(roots[oldN], roots[oldN], cp); err == nil {
 					t.Fatalf("VerifyMMRConsistency(%d->%d) accepted wrong newRoot", oldN, newN)
 				}
-				if err := VerifyMMRConsistency(roots[newN], roots[newN], cp); err == nil {
+				if err := merkle.VerifyMMRConsistency(roots[newN], roots[newN], cp); err == nil {
 					t.Fatalf("VerifyMMRConsistency(%d->%d) accepted wrong oldRoot", oldN, newN)
 				}
 			}
@@ -222,7 +225,7 @@ func TestMMRInclusionAndConsistency(t *testing.T) {
 
 	// Scale test: N=1024 leaves -> O(log N) proof size <= 20 hashes.
 	for i := 128; i < 1024; i++ {
-		_, err := mmr.Append(DSHA256(U64LE(uint64(i))))
+		_, err := mmr.Append(core.DSHA256(core.U64LE(uint64(i))))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -235,7 +238,7 @@ func TestMMRInclusionAndConsistency(t *testing.T) {
 	if len(cpBig.OldPeaks)+len(cpBig.RightChunks) > 22 {
 		t.Fatalf("consistency proof not O(log N): oldPeaks=%d rightChunks=%d", len(cpBig.OldPeaks), len(cpBig.RightChunks))
 	}
-	if err := VerifyMMRConsistency(roots[37], r1024, cpBig); err != nil {
+	if err := merkle.VerifyMMRConsistency(roots[37], r1024, cpBig); err != nil {
 		t.Fatalf("VerifyMMRConsistency(37->1024): %v", err)
 	}
 }

@@ -19,7 +19,7 @@ import (
 	oestore "github.com/lightwebinc/overlay-engine/pkg/store"
 	_ "modernc.org/sqlite" // pure-Go SQLite driver for one-time index.sqlite -> Pebble inspection
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sqliteutil"
 )
 
 const latestOverlayStoreEpoch = 1
@@ -287,12 +287,12 @@ func OpenOverlayStoreWithEnv(ctx context.Context, defaultIdxPath, defaultBlobsDi
 	if filePath, ok := strings.CutPrefix(idxURL, "sqlite://"); ok {
 		nativeIdx := filepath.FromSlash(filePath)
 		metaPath := filepath.Join(filepath.Dir(nativeIdx), "nektar-overlay-schema.json")
-		if err := core.GuardAndSnapshotDirEpoch(metaPath, nativeIdx, "overlay/index.sqlite", latestOverlayStoreEpoch); err != nil {
+		if err := sqliteutil.GuardAndSnapshotDirEpoch(metaPath, nativeIdx, "overlay/index.sqlite", latestOverlayStoreEpoch); err != nil {
 			return nil, err
 		}
 	} else if dirPath, ok := strings.CutPrefix(idxURL, "pebble://"); ok {
 		metaPath := filepath.Join(filepath.FromSlash(dirPath), "nektar-overlay-schema.json")
-		if err := core.GuardAndSnapshotDirEpoch(metaPath, "", "overlay/pebble", latestOverlayStoreEpoch); err != nil {
+		if err := sqliteutil.GuardAndSnapshotDirEpoch(metaPath, "", "overlay/pebble", latestOverlayStoreEpoch); err != nil {
 			return nil, err
 		}
 	}

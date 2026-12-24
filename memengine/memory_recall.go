@@ -14,42 +14,44 @@ import (
 	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/store"
 	"strings"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // RecallInput specifies a shard/repo recall query (omit Shard/Repo to search across all non-system repos).
 // Optionally pass Branch or AtCommit (commit hash/prefix or tag name) for epistemic time-travel recall,
 // or Clearance for strict offline CLKA cryptographic lattice decryption.
 type RecallInput struct {
-	Memory                   string             `json:"memory,omitempty"`   // canonical memory name
-	Shard                    string             `json:"shard,omitempty"`    // backward-compatible alias for Memory
-	Repo                     string             `json:"repo,omitempty"`     // backward-compatible alias for Memory
-	Branch                   string             `json:"branch,omitempty"`   // optional branch (defaults to main)
-	AtCommit                 string             `json:"atCommit,omitempty"` // optional historical commit SHA/prefix or tag for time-travel recall
-	Query                    string             `json:"query,omitempty"`
-	Principal                policy.Principal `json:"principal"`
-	KeyRing                  *lattice.KeyRing `json:"keyRing,omitempty"`
-	CallerPub                string             `json:"callerPub,omitempty"`
-	Action                   string             `json:"-"` // internal Cedar action ("read" default, or "disclose")
-	DisallowBorg             bool               `json:"-"` // internal: when true, Borg-encrypted fragments are skipped
-	DisallowPrivate          bool               `json:"-"` // internal: when true, CLKA-encrypted fragments are skipped
-	ExcludeShardPrefixes     []string           `json:"-"` // internal: skip matching shard prefixes before scanning in RecallAllShards
-	AllowShard               func(string) bool  `json:"-"` // internal: per-caller Space filter (DockGrant); nil allows all
-	HidePaused               bool               `json:"-"` // internal: hide paused/archived Spaces and paused notes (AI-app callers)
-	IncludeCode              bool               `json:"includeCode,omitempty"`
-	IncludeSuperseded        bool               `json:"includeSuperseded,omitempty"`
-	VerifySPV                bool               `json:"verifySpv,omitempty"`
-	AllowUnanchoredDraft     bool               `json:"allowUnanchoredDraft,omitempty"` // explicit opt-in to inspect unanchored BatchN<0 staging drafts
-	DeterministicLexicalOnly bool               `json:"deterministicLexicalOnly,omitempty"`
-	Limit                    int                `json:"limit,omitempty"`
-	AllowMarketFallback      bool               `json:"allowMarketFallback,omitempty"` // opt-in per_query 402 fallback on local recall miss
-	MaxFallbackSats          uint64             `json:"maxFallbackSats,omitempty"`     // optional satoshi cap for per_query fallback
+	Memory                   string            `json:"memory,omitempty"`   // canonical memory name
+	Shard                    string            `json:"shard,omitempty"`    // backward-compatible alias for Memory
+	Repo                     string            `json:"repo,omitempty"`     // backward-compatible alias for Memory
+	Branch                   string            `json:"branch,omitempty"`   // optional branch (defaults to main)
+	AtCommit                 string            `json:"atCommit,omitempty"` // optional historical commit SHA/prefix or tag for time-travel recall
+	Query                    string            `json:"query,omitempty"`
+	Principal                policy.Principal  `json:"principal"`
+	KeyRing                  *lattice.KeyRing  `json:"keyRing,omitempty"`
+	CallerPub                string            `json:"callerPub,omitempty"`
+	Action                   string            `json:"-"` // internal Cedar action ("read" default, or "disclose")
+	DisallowBorg             bool              `json:"-"` // internal: when true, Borg-encrypted fragments are skipped
+	DisallowPrivate          bool              `json:"-"` // internal: when true, CLKA-encrypted fragments are skipped
+	ExcludeShardPrefixes     []string          `json:"-"` // internal: skip matching shard prefixes before scanning in RecallAllShards
+	AllowShard               func(string) bool `json:"-"` // internal: per-caller Space filter (DockGrant); nil allows all
+	HidePaused               bool              `json:"-"` // internal: hide paused/archived Spaces and paused notes (AI-app callers)
+	IncludeCode              bool              `json:"includeCode,omitempty"`
+	IncludeSuperseded        bool              `json:"includeSuperseded,omitempty"`
+	VerifySPV                bool              `json:"verifySpv,omitempty"`
+	AllowUnanchoredDraft     bool              `json:"allowUnanchoredDraft,omitempty"` // explicit opt-in to inspect unanchored BatchN<0 staging drafts
+	DeterministicLexicalOnly bool              `json:"deterministicLexicalOnly,omitempty"`
+	Limit                    int               `json:"limit,omitempty"`
+	AllowMarketFallback      bool              `json:"allowMarketFallback,omitempty"` // opt-in per_query 402 fallback on local recall miss
+	MaxFallbackSats          uint64            `json:"maxFallbackSats,omitempty"`     // optional satoshi cap for per_query fallback
 }
 
 // RecalledFragment is one authorized, decrypted, optionally SPV-verified fragment.
 type RecalledFragment struct {
 	Shard          string                  `json:"shard"`
 	Seq            int64                   `json:"seq"`
-	AORGKind       core.AORGKind           `json:"aorgKind,omitempty"`
+	AORGKind       protocol.AORGKind       `json:"aorgKind,omitempty"`
 	Claims         []RecalledClaim         `json:"claims,omitempty"`
 	Path           string                  `json:"path,omitempty"`
 	CommitHash     string                  `json:"commitHash,omitempty"`
@@ -364,7 +366,7 @@ func (s *Service) buildRecalledFragment(ctx context.Context, r store.FragmentRec
 	item := RecalledFragment{
 		Shard:          r.Shard,
 		Seq:            r.Seq,
-		AORGKind:       core.ClassifyAORGKind(refines),
+		AORGKind:       protocol.ClassifyAORGKind(refines),
 		Claims:         recalledClaims,
 		Path:           r.Path,
 		CommitHash:     r.CommitHash,

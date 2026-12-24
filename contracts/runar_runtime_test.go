@@ -11,6 +11,8 @@ import (
 	sighash "github.com/bsv-blockchain/go-sdk/transaction/sighash"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 func privKeySigner(keys ...*ec.PrivateKey) CovenantSighashSigner {
@@ -48,7 +50,7 @@ func TestNektarAnchorChronicleVM(t *testing.T) {
 	// Genesis anchor (n=0) with consensus-enforced StateHash Q_0 and MMR root.
 	r0 := core.SHA256([]byte("batch-0-root"))
 	rp0 := core.ChainRp(core.Zero32Bytes(), r0, 3)
-	mmr, _ := core.NewMMR([][]byte{r0})
+	mmr, _ := merkle.NewMMR([][]byte{r0})
 	meta0 := core.ComputeBatchMetaHash(core.SHA256([]byte("tree-0")), core.SHA256([]byte("pol-0")), core.SHA256([]byte("ont-0")))
 	q0 := core.ChainStateQ(core.Zero32Bytes(), r0, meta0, mmr.Root())
 	st0 := AnchorState{

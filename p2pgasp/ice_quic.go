@@ -24,11 +24,11 @@ import (
 )
 
 const (
-	quicALPN           = "nektar-gasp-p2p/1"
-	iceCardDomain      = "nektar-sync-ice-v1"
-	iceGatherTimeout   = 4 * time.Second
-	iceDialTimeout     = 12 * time.Second
-	directDialTimeout  = 4 * time.Second
+	quicALPN          = "nektar-gasp-p2p/1"
+	iceCardDomain     = "nektar-sync-ice-v1"
+	iceGatherTimeout  = 4 * time.Second
+	iceDialTimeout    = 12 * time.Second
+	directDialTimeout = 4 * time.Second
 
 	// PathDirectLAN indicates a direct LAN UDP/QUIC session with zero Hub traffic.
 	PathDirectLAN = "direct-lan-quic"
@@ -195,10 +195,14 @@ func (c *singlePeerPacketConn) Close() error {
 	return err
 }
 
-func (c *singlePeerPacketConn) LocalAddr() net.Addr                { return c.localAddr }
-func (c *singlePeerPacketConn) SetDeadline(t time.Time) error      { return c.iceConn.SetDeadline(t) }
-func (c *singlePeerPacketConn) SetReadDeadline(t time.Time) error  { return c.iceConn.SetReadDeadline(t) }
-func (c *singlePeerPacketConn) SetWriteDeadline(t time.Time) error { return c.iceConn.SetWriteDeadline(t) }
+func (c *singlePeerPacketConn) LocalAddr() net.Addr           { return c.localAddr }
+func (c *singlePeerPacketConn) SetDeadline(t time.Time) error { return c.iceConn.SetDeadline(t) }
+func (c *singlePeerPacketConn) SetReadDeadline(t time.Time) error {
+	return c.iceConn.SetReadDeadline(t)
+}
+func (c *singlePeerPacketConn) SetWriteDeadline(t time.Time) error {
+	return c.iceConn.SetWriteDeadline(t)
+}
 
 type silentPionLogger struct{}
 

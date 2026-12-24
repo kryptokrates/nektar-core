@@ -24,6 +24,8 @@ import (
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/hub"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 func makeTestBoxEnvelopeCBOR(t *testing.T, ctx context.Context, senderW sdkwallet.Interface, office, fromHex, toHex, relaySecretHex string, content []byte) ([]byte, [32]byte) {
@@ -109,7 +111,7 @@ func TestHubBboxFastlaneFreePoWAndRecipientScoping(t *testing.T) {
 	if resp.StatusCode != http.StatusTooManyRequests || chal == "" {
 		t.Fatalf("expected 429 + powChallenge, got %d chal=%q body=%s", resp.StatusCode, chal, string(rawBody))
 	}
-	sol, err := core.SolvePoW(chal)
+	sol, err := protocol.SolvePoW(chal)
 	if err != nil {
 		t.Fatalf("SolvePoW: %v", err)
 	}

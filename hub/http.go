@@ -25,9 +25,10 @@ import (
 
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/buildinfo"
-	"github.com/kryptokrates/nektar-core/core"
 	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/telemetry"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const (
@@ -157,7 +158,7 @@ func (n *Node) handleReadyz(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	if n.dataDir != "" {
-		if err := core.CheckDiskCircuitBreaker(n.dataDir, 512<<20, 0); err != nil {
+		if err := sysutil.CheckDiskCircuitBreaker(n.dataDir, 512<<20, 0); err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 				"status": "degraded",
 				"reason": "disk_space_low",
@@ -404,7 +405,7 @@ func (n *Node) buildHubMetricsPayload() []byte {
 	writeHubPromCounter(&b, "nektar_hub_relay_refused_402_total", "Total unpaid tm_bbox_* envelope submissions refused with HTTP 402.", netLbl, float64(rs.Refused402))
 
 	if n.dataDir != "" {
-		if ds, err := core.DiskUsage(n.dataDir); err == nil {
+		if ds, err := sysutil.DiskUsage(n.dataDir); err == nil {
 			writeHubPromGauge(&b, "nektar_disk_free_bytes", "Free filesystem bytes on the Hub data directory mount.", netLbl, float64(ds.FreeBytes))
 			writeHubPromGauge(&b, "nektar_disk_free_ratio", "Fraction of free filesystem capacity (0.0..1.0) on the Hub data mount.", netLbl, ds.AvailRatio)
 		}

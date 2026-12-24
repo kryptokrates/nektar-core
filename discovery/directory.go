@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/lightwebinc/bcommon/hostset"
 	"github.com/lightwebinc/bcommon/resolve"
-	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/sony/gobreaker/v2"
 
 	"github.com/kryptokrates/nektar-core/bstack"
@@ -23,6 +23,11 @@ import (
 	memory "github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/store"
 	nwallet "github.com/kryptokrates/nektar-core/wallet"
+
+	"github.com/kryptokrates/nektar-core/protocol"
+	"github.com/kryptokrates/nektar-core/sysutil"
+
+	"github.com/kryptokrates/nektar-core/sqliteutil"
 )
 
 // SeedHubSpec describes one curated Layer-0 bootstrap LightBSV overlay origin.
@@ -92,31 +97,31 @@ type WithholdingWarning struct {
 // Service manages Layer 0 (seeds/hosts), Layer 1 (dir lane AnnounceAd + bfinger handles),
 // and Layer 2 (market-discovered CHIRP pack auto-seeding).
 type Service struct {
-	mu                 sync.RWMutex
-	mem                *memory.Service
-	network            string
-	envHosts           []string
-	signer             *nwallet.MarketSigner
-	keyInitErr         error
-	httpClient         *http.Client
-	termsCache         *HubTermsCache
-	relayCache         *lru.Cache[string, cachedRelayDesc]
+	mu                       sync.RWMutex
+	mem                      *memory.Service
+	network                  string
+	envHosts                 []string
+	signer                   *nwallet.MarketSigner
+	keyInitErr               error
+	httpClient               *http.Client
+	termsCache               *HubTermsCache
+	relayCache               *lru.Cache[string, cachedRelayDesc]
 	laneRouter               *hubLaneRouter
 	catalogCache             hubCatalogCache
 	topupLocks               map[string]*sync.Mutex
 	breakers                 map[string]*gobreaker.CircuitBreaker[[]byte]
-	feeApprover        HubFeeApprover
-	feeRecorder        HubFeeRecorder
-	carrierTree        *CarrierTreeManager
-	fingerProd         *bstack.BfingerProducer
-	peers              map[string]PeerInfo
-	handleBoxes        map[string]string
-	bdnsPins           map[string]PinnedZone
-	withholdings       []WithholdingWarning
-	localHandle        string
-	localPublicURL     string
-	localBboxOffice    string
-	activeHostsCache   []string
+	feeApprover              HubFeeApprover
+	feeRecorder              HubFeeRecorder
+	carrierTree              *CarrierTreeManager
+	fingerProd               *bstack.BfingerProducer
+	peers                    map[string]PeerInfo
+	handleBoxes              map[string]string
+	bdnsPins                 map[string]PinnedZone
+	withholdings             []WithholdingWarning
+	localHandle              string
+	localPublicURL           string
+	localBboxOffice          string
+	activeHostsCache         []string
 	activeHostsCacheAt       time.Time
 	singleDatagramOverBudget atomic.Uint64
 }
@@ -137,19 +142,19 @@ func New(mem *memory.Service, envHosts []string, hc *http.Client) *Service {
 		netName = mem.Chain().Network()
 	}
 	if hc == nil {
-		hc = core.SafeHTTPClientForNetwork(netName, 30*time.Second)
+		hc = sysutil.SafeHTTPClientForNetwork(netName, 30*time.Second)
 	}
 	signer, keyErr := initMarketSigner(mem)
 	cleanEnv := normalizeHosts(envHosts)
 	return &Service{
-		mem:        mem,
-		network:    netName,
-		envHosts:   cleanEnv,
-		signer:     signer,
-		keyInitErr: keyErr,
-		httpClient: hc,
-		termsCache: NewHubTermsCache(),
-		relayCache: newRelayPolicyCache(),
+		mem:         mem,
+		network:     netName,
+		envHosts:    cleanEnv,
+		signer:      signer,
+		keyInitErr:  keyErr,
+		httpClient:  hc,
+		termsCache:  NewHubTermsCache(),
+		relayCache:  newRelayPolicyCache(),
 		laneRouter:  newHubLaneRouter(),
 		topupLocks:  make(map[string]*sync.Mutex),
 		breakers:    make(map[string]*gobreaker.CircuitBreaker[[]byte]),
@@ -371,9 +376,9 @@ func (s *Service) JoinHost(ctx context.Context, rawURL string) (hubURL string, d
 			}
 		}
 	}
-	if localNet := core.NormalizeNetwork(s.network); localNet != "" && localNet != "memory" && readyNetwork != "" {
-		if core.NormalizeNetwork(readyNetwork) != "memory" && !core.NetworksCompatible(readyNetwork, localNet) {
-			return "", nil, fmt.Errorf("%w: hub %s reports network %q, local node is on %q", core.ErrCrossNetworkHub, probeURL, readyNetwork, localNet)
+	if localNet := protocol.NormalizeNetwork(s.network); localNet != "" && localNet != "memory" && readyNetwork != "" {
+		if protocol.NormalizeNetwork(readyNetwork) != "memory" && !protocol.NetworksCompatible(readyNetwork, localNet) {
+			return "", nil, fmt.Errorf("%w: hub %s reports network %q, local node is on %q", protocol.ErrCrossNetworkHub, probeURL, readyNetwork, localNet)
 		}
 	}
 	topicsOK := false
@@ -408,7 +413,7 @@ func (s *Service) resolveJoinProbeURL(ctx context.Context, base string) (string,
 	var discovered []string
 	// Probe BRC-180 /manifest.json first so pasting any LightBSV sovereign domain or overlay origin works seamlessly.
 	mf, mErr := s.fetchManifestFromBaseURL(ctx, base)
-	if errors.Is(mErr, core.ErrUpgradeRequired) {
+	if errors.Is(mErr, sqliteutil.ErrUpgradeRequired) {
 		return "", nil, mErr
 	}
 	if mErr == nil && mf != nil {
@@ -482,7 +487,7 @@ func (s *Service) fetchManifestFromBaseURL(ctx context.Context, base string) (*r
 }
 
 func (s *Service) verifyRemoteHubNetwork(ctx context.Context, rawBase, probeURL string) error {
-	localNet := core.NormalizeNetwork(s.network)
+	localNet := protocol.NormalizeNetwork(s.network)
 	if localNet == "" || localNet == "memory" {
 		return nil
 	}
@@ -504,7 +509,7 @@ func (s *Service) verifyRemoteHubNetwork(ctx context.Context, rawBase, probeURL 
 				}
 			}
 			if !sawWantNet && sawOtherNet != "" {
-				return fmt.Errorf("%w: hub %s carries %q topics, local node is on %q", core.ErrCrossNetworkHub, probeURL, sawOtherNet, localNet)
+				return fmt.Errorf("%w: hub %s carries %q topics, local node is on %q", protocol.ErrCrossNetworkHub, probeURL, sawOtherNet, localNet)
 			}
 		}
 	}
@@ -523,9 +528,9 @@ func (s *Service) verifyRemoteHubNetwork(ctx context.Context, rawBase, probeURL 
 					var wk struct {
 						Network string `json:"network"`
 					}
-					if json.Unmarshal(raw, &wk) == nil && wk.Network != "" && core.NormalizeNetwork(wk.Network) != "memory" && !core.NetworksCompatible(wk.Network, localNet) {
+					if json.Unmarshal(raw, &wk) == nil && wk.Network != "" && protocol.NormalizeNetwork(wk.Network) != "memory" && !protocol.NetworksCompatible(wk.Network, localNet) {
 						cancel()
-						return fmt.Errorf("%w: hub %s reports network %q, local node is on %q", core.ErrCrossNetworkHub, u, wk.Network, localNet)
+						return fmt.Errorf("%w: hub %s reports network %q, local node is on %q", protocol.ErrCrossNetworkHub, u, wk.Network, localNet)
 					}
 				}
 			}
@@ -683,13 +688,13 @@ func checkManifestNektarCompatibility(base string, body []byte) error {
 	if nk.MinSupportedVersion > buildinfo.APIProtocolVersion {
 		return fmt.Errorf(
 			"%w: hub %s requires nektar protocol >= %d (local binary v%s speaks protocol %d) — run `nektar upgrade`",
-			core.ErrUpgradeRequired, base, nk.MinSupportedVersion, buildinfo.CleanVersion(), buildinfo.APIProtocolVersion,
+			sqliteutil.ErrUpgradeRequired, base, nk.MinSupportedVersion, buildinfo.CleanVersion(), buildinfo.APIProtocolVersion,
 		)
 	}
 	if nk.MinWireVersion > buildinfo.MarketWireVersion {
 		return fmt.Errorf(
 			"%w: hub %s requires nektar market wire >= %d (local binary v%s speaks wire %d) — run `nektar upgrade`",
-			core.ErrUpgradeRequired, base, nk.MinWireVersion, buildinfo.CleanVersion(), buildinfo.MarketWireVersion,
+			sqliteutil.ErrUpgradeRequired, base, nk.MinWireVersion, buildinfo.CleanVersion(), buildinfo.MarketWireVersion,
 		)
 	}
 	return nil

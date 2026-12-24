@@ -13,6 +13,8 @@ import (
 	sighash "github.com/bsv-blockchain/go-sdk/transaction/sighash"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 func TestAnchorEncodeDecodeAndSaleBRC369(t *testing.T) {
@@ -33,7 +35,7 @@ func TestAnchorEncodeDecodeAndSaleBRC369(t *testing.T) {
 	pkh := core.Hash160(pubBytes)
 	r0 := core.SHA256([]byte("batch0"))
 	rp0 := core.ChainRp(core.Zero32Bytes(), r0, 4)
-	mmr0, _ := core.NewMMR([][]byte{r0})
+	mmr0, _ := merkle.NewMMR([][]byte{r0})
 	meta0 := core.ComputeBatchMetaHash(core.SHA256([]byte("tree0")), core.SHA256([]byte("pol0")), core.Zero32Bytes())
 	q0 := core.ChainStateQ(core.Zero32Bytes(), r0, meta0, mmr0.Root())
 

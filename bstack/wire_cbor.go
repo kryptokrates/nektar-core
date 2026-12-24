@@ -9,6 +9,8 @@ import (
 	"github.com/lightwebinc/bcommon/cbor"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // SignedCBORArtifact is implemented by every protocol message signed via SignArtifact/VerifyArtifact.
@@ -391,7 +393,7 @@ func decodeOfferDeliveryFields(m map[uint64]cbor.Value, o *OfferAd) error {
 	if o.Description, err = core.CBORText(m, 29); err != nil {
 		return err
 	}
-	o.Description = core.SanitizeUntrustedText(o.Description, 280)
+	o.Description = sysutil.SanitizeUntrustedText(o.Description, 280)
 	if o.Tags, err = core.CBORStrings(m, 30); err != nil {
 		return err
 	}
@@ -540,11 +542,11 @@ func decodePackRefSkillExt(m map[uint64]cbor.Value, pk *PackRef) error {
 	if pk.Description, err = core.CBORText(m, 111); err != nil {
 		return err
 	}
-	pk.Description = core.SanitizeUntrustedText(pk.Description, 280)
+	pk.Description = sysutil.SanitizeUntrustedText(pk.Description, 280)
 	if pk.PreviewSample, err = core.CBORText(m, 113); err != nil {
 		return err
 	}
-	pk.PreviewSample = core.SanitizeUntrustedText(pk.PreviewSample, 280)
+	pk.PreviewSample = sysutil.SanitizeUntrustedText(pk.PreviewSample, 280)
 	pk.BondSats, err = core.CBORUint(m, 115)
 	return err
 }

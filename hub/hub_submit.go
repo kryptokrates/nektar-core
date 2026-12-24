@@ -10,7 +10,6 @@ import (
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/kryptokrates/nektar-core/bstack"
-	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/fabric"
 	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/lightwebinc/bcommon/guard"
@@ -33,6 +32,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 func isAtomicBEEF(raw []byte) bool {
@@ -61,7 +62,7 @@ func (n *Node) submit(ctx context.Context, rawBEEF []byte, topics []string, skip
 		return nil, fmt.Errorf("%w: empty BEEF", ErrHubRefused)
 	}
 	if n.dataDir != "" {
-		if dErr := core.CheckDiskCircuitBreaker(n.dataDir, 256<<20, 0.02); dErr != nil {
+		if dErr := sysutil.CheckDiskCircuitBreaker(n.dataDir, 256<<20, 0.02); dErr != nil {
 			return nil, fmt.Errorf("%w: %w", ErrHubTransient, dErr)
 		}
 	}

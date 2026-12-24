@@ -29,6 +29,10 @@ import (
 
 	"github.com/kryptokrates/nektar-core/core"
 	nwallet "github.com/kryptokrates/nektar-core/wallet"
+
+	"github.com/kryptokrates/nektar-core/protocol"
+	"github.com/kryptokrates/nektar-core/spendguard"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const (
@@ -66,7 +70,7 @@ type Config struct {
 	RPCUser                  string
 	RPCPass                  string
 	WoCKey                   string
-	SpendGuard               core.SpendGuardOpts
+	SpendGuard               spendguard.SpendGuardOpts
 	// TestTracker optionally overrides the ChainTracker strictly for offline unit tests.
 	TestTracker chaintracker.ChainTracker
 	// FastBroadcaster optionally overrides the broadcaster (e.g. parallel non-blocking mock ARC in scale benchmarks).
@@ -140,39 +144,39 @@ func (s *SharedMemoryChain) Proof(txid string) (*transaction.MerklePath, uint32,
 // FuelKeeper, Monitor); in client mode it speaks standard BRC-100 binary wire (bcommon/wirewallet)
 // to BSV Desktop, Metanet Desktop, or an external go-wallet-toolbox instance.
 type Port struct {
-	mu              sync.Mutex
-	walletMu        sync.RWMutex
-	tcMu            *sync.Mutex
-	network         string
-	mainnet         bool
+	mu                sync.Mutex
+	walletMu          sync.RWMutex
+	tcMu              *sync.Mutex
+	network           string
+	mainnet           bool
 	walletMode        string
 	wireURL           string
 	pinnedIdentityPub string
 	pinnedHandle      string
 	dataDir           string
-	clientTxDir     string
-	settleDepth     int
-	zeroConfMax     uint64
-	zeroConfAgg     uint64
-	maxUnconfAnc    int
-	guard           *core.SpendGuard
-	wallet          sdkwallet.Interface
-	engine          *nwallet.Engine // active embedded engine (nil in client mode)
-	embeddedEngine  *nwallet.Engine // retained when runtime-attached to a BRC-100 desktop signer
-	signer          *bwallet.Signer
-	tracker         chaintracker.ChainTracker
-	witnessed       *WitnessedTracker
-	testChain       *testchain.Chain
-	nodeChain       nodeapi.Chain
-	woc             *nodeapi.WoC
-	broadcaster     nwallet.Broadcaster
-	broadcasterURLs []string
-	feeSource       feepolicy.Source
-	httpClient      *http.Client
-	exposure        *acceptance.Exposure
-	acceptMon       *acceptance.Monitor
-	claimsMu        sync.Mutex
-	zeroConfClaims  *payee.Claims
+	clientTxDir       string
+	settleDepth       int
+	zeroConfMax       uint64
+	zeroConfAgg       uint64
+	maxUnconfAnc      int
+	guard             *spendguard.SpendGuard
+	wallet            sdkwallet.Interface
+	engine            *nwallet.Engine // active embedded engine (nil in client mode)
+	embeddedEngine    *nwallet.Engine // retained when runtime-attached to a BRC-100 desktop signer
+	signer            *bwallet.Signer
+	tracker           chaintracker.ChainTracker
+	witnessed         *WitnessedTracker
+	testChain         *testchain.Chain
+	nodeChain         nodeapi.Chain
+	woc               *nodeapi.WoC
+	broadcaster       nwallet.Broadcaster
+	broadcasterURLs   []string
+	feeSource         feepolicy.Source
+	httpClient        *http.Client
+	exposure          *acceptance.Exposure
+	acceptMon         *acceptance.Monitor
+	claimsMu          sync.Mutex
+	zeroConfClaims    *payee.Claims
 
 	reorgMu      sync.RWMutex
 	reorgHooks   []ReorgHandler
@@ -198,7 +202,7 @@ type Port struct {
 //   - "memory" (default for tests): in-process bcommon/testchain + pure-Go SQLite embedded wallet
 //   - "regtest" | "testnet" | "main": bcommon/headers + bcommon/nodeapi + embedded wallet (or BRC-100 wirewallet)
 func Open(ctx context.Context, cfg Config) (*Port, error) {
-	netName := core.NormalizeNetwork(cfg.Network)
+	netName := protocol.NormalizeNetwork(cfg.Network)
 	if netName == "" {
 		netName = "memory"
 	}
@@ -206,7 +210,7 @@ func Open(ctx context.Context, cfg Config) (*Port, error) {
 
 	dir := cfg.DataDir
 	if dir != "" && (netName == "main" || netName == "testnet") {
-		if sErr := core.VerifyOrInitDataDirSentinel(dir, netName); sErr != nil {
+		if sErr := protocol.VerifyOrInitDataDirSentinel(dir, netName); sErr != nil {
 			return nil, sErr
 		}
 	}
@@ -232,7 +236,7 @@ func Open(ctx context.Context, cfg Config) (*Port, error) {
 		}
 	}
 
-	spec := core.SpecForNetwork(netName)
+	spec := protocol.SpecForNetwork(netName)
 	guardOpts := cfg.SpendGuard
 	if (netName == "main" || netName == "testnet") && guardOpts.MaxFeeSatsPerTx == 0 {
 		guardOpts.MaxFeeSatsPerTx = spec.MaxFeePerTx
@@ -249,7 +253,7 @@ func Open(ctx context.Context, cfg Config) (*Port, error) {
 	if guardOpts.KillPath == "" && cfg.DataDir != "" && netName != "memory" {
 		guardOpts.KillPath = filepath.Join(cfg.DataDir, "KILL")
 	}
-	guardInst := core.NewSpendGuard(guardOpts)
+	guardInst := spendguard.NewSpendGuard(guardOpts)
 
 	settleDepth := cfg.SettleDepth
 	if settleDepth <= 0 {
@@ -267,7 +271,7 @@ func Open(ctx context.Context, cfg Config) (*Port, error) {
 			return newWoCPacingTransport(base, 400*time.Millisecond)
 		}
 	}
-	httpCli := core.SafeHTTPClientForNetworkWithWrapper(netName, 20*time.Second, wrap)
+	httpCli := sysutil.SafeHTTPClientForNetworkWithWrapper(netName, 20*time.Second, wrap)
 	exp := acceptance.NewExposure()
 	p := &Port{
 		tcMu:             &sync.Mutex{},
@@ -403,7 +407,7 @@ func (p *Port) AcceptanceMonitor() *acceptance.Monitor   { return p.acceptMon }
 func (p *Port) ZeroConfMaxSats() uint64                  { return p.zeroConfMax }
 func (p *Port) ZeroConfMaxAggregateSats() uint64         { return p.zeroConfAgg }
 func (p *Port) MaxUnconfirmedAncestors() int             { return p.maxUnconfAnc }
-func (p *Port) SpendGuard() *core.SpendGuard             { return p.guard }
+func (p *Port) SpendGuard() *spendguard.SpendGuard       { return p.guard }
 func (p *Port) WalletInterface() sdkwallet.Interface {
 	return p.guardedWalletInterface()
 }

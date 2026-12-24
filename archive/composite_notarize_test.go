@@ -13,6 +13,9 @@ import (
 
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/merkle"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 func buildTestHubProofBundle(t *testing.T, hubLeaves [][]byte, leafIdx int) (contracts.ProofBundle, *contracts.AnchorAuthorship) {
@@ -25,16 +28,16 @@ func buildTestHubProofBundle(t *testing.T, hubLeaves [][]byte, leafIdx int) (con
 	pkh := core.Hash160(priv.PubKey().SerializeCompressed())
 	shardID := hex.EncodeToString(pkh)
 
-	tree, err := core.BuildTree(hubLeaves)
+	tree, err := merkle.BuildTree(hubLeaves)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mp, err := core.ComputeMerkleProof(hubLeaves, leafIdx)
+	mp, err := merkle.ComputeMerkleProof(hubLeaves, leafIdx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rp := core.ChainRp(core.Zero32Bytes(), tree.Root, uint64(len(hubLeaves)))
-	mmr, _ := core.NewMMR(nil)
+	mmr, _ := merkle.NewMMR(nil)
 	_, _ = mmr.Append(tree.Root)
 	mmrRoot := mmr.Root()
 	stateQ := core.ChainStateQ(core.Zero32Bytes(), tree.Root, core.Zero32Bytes(), mmrRoot)
@@ -135,12 +138,12 @@ func TestCompositeNotarizationProofAndOddLeafDuplicationDefense(t *testing.T) {
 		core.DSHA256([]byte("trace-leaf-1")),
 		core.DSHA256([]byte("note-leaf-2")),
 	}
-	spaceTree, err := core.BuildTree(spaceLeaves)
+	spaceTree, err := merkle.BuildTree(spaceLeaves)
 	if err != nil {
 		t.Fatal(err)
 	}
 	spaceRootHex := core.ToHex(spaceTree.Root)
-	spaceMP, err := core.ComputeMerkleProof(spaceLeaves, 2)
+	spaceMP, err := merkle.ComputeMerkleProof(spaceLeaves, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +152,7 @@ func TestCompositeNotarizationProofAndOddLeafDuplicationDefense(t *testing.T) {
 		spacePathHex[i] = core.ToHex(s)
 	}
 
-	batchDigest, err := core.SponsoredSpaceBatchDigest(spaceRootHex, uint64(len(spaceLeaves)))
+	batchDigest, err := protocol.SponsoredSpaceBatchDigest(spaceRootHex, uint64(len(spaceLeaves)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +161,7 @@ func TestCompositeNotarizationProofAndOddLeafDuplicationDefense(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hubLeaf0, err := core.ComputeHubNotarizeLeaf(spaceRootHex, submitterPub)
+	hubLeaf0, err := protocol.ComputeHubNotarizeLeaf(spaceRootHex, submitterPub)
 	if err != nil {
 		t.Fatal(err)
 	}

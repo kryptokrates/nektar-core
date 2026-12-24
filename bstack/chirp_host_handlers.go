@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/kryptokrates/nektar-core/core"
 	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/lightwebinc/bcommon/chirp"
 	"github.com/lightwebinc/bstore/auth104"
@@ -20,6 +19,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kryptokrates/nektar-core/protocol"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 func (h *ChirpHost) handleUploadCreate(w http.ResponseWriter, r *http.Request) {
@@ -32,20 +34,20 @@ func (h *ChirpHost) handleUploadCreate(w http.ResponseWriter, r *http.Request) {
 	dl := h.deny
 	payVerifier := h.paymentVerifier
 	h.mu.RUnlock()
-	if err := core.CheckDiskCircuitBreaker(h.dir, q.MinDiskFreeBytes, q.MinDiskFreeRatio); err != nil {
+	if err := sysutil.CheckDiskCircuitBreaker(h.dir, q.MinDiskFreeBytes, q.MinDiskFreeRatio); err != nil {
 		auth104.Write(w, auth104.Error(http.StatusInsufficientStorage, "ERR_DISK_FULL", err.Error()))
 		return
 	}
 	if q.UploadPoWBits > 0 {
 		now := time.Now()
-		if pErr := core.VerifyPoWSolution(core.ProcessHMACSalt(), "chirp-upload", q.UploadPoWBits, r.Header.Get("X-Nektar-PoW"), now); pErr != nil {
-			chal := core.IssuePoWChallenge(core.ProcessHMACSalt(), "chirp-upload", q.UploadPoWBits, now)
+		if pErr := protocol.VerifyPoWSolution(sysutil.ProcessHMACSalt(), "chirp-upload", q.UploadPoWBits, r.Header.Get("X-Nektar-PoW"), now); pErr != nil {
+			chal := protocol.IssuePoWChallenge(sysutil.ProcessHMACSalt(), "chirp-upload", q.UploadPoWBits, now)
 			w.Header().Set("X-Nektar-PoW-Challenge", chal)
 			auth104.Write(w, auth104.Error(http.StatusTooManyRequests, "ERR_POW_REQUIRED", "solve X-Nektar-PoW-Challenge in X-Nektar-PoW header"))
 			return
 		}
 	}
-	subnetKey := core.ClientSubnetSybilKey(r, core.TrustedProxiesFromEnv(), core.ProcessHMACSalt())
+	subnetKey := sysutil.ClientSubnetSybilKey(r, sysutil.TrustedProxiesFromEnv(), sysutil.ProcessHMACSalt())
 	h.auth.Serve(w, r, 4<<10, func(ctx context.Context, reqHTTP *http.Request, body []byte, who *auth104.Caller) auth104.Reply {
 		if who == nil {
 			return auth104.Error(http.StatusUnauthorized, "ERR_AUTH_REQUIRED", "an upload session is opened over BRC-104 authentication")
@@ -211,7 +213,7 @@ func (h *ChirpHost) uploadObject(method, id string, obj [32]byte, body []byte, w
 		}
 		return auth104.Reply{Status: http.StatusNotFound}
 	}
-	if err := core.CheckDiskCircuitBreaker(h.dir, q.MinDiskFreeBytes, q.MinDiskFreeRatio); err != nil {
+	if err := sysutil.CheckDiskCircuitBreaker(h.dir, q.MinDiskFreeBytes, q.MinDiskFreeRatio); err != nil {
 		return auth104.Error(http.StatusInsufficientStorage, "ERR_DISK_FULL", err.Error())
 	}
 	if sha256.Sum256(body) != obj {
@@ -248,7 +250,7 @@ func (h *ChirpHost) uploadObject(method, id string, obj [32]byte, body []byte, w
 	if h.store.Has(obj) {
 		status = http.StatusNoContent
 	} else if err := h.store.PutObject(obj, body); err != nil {
-		if errors.Is(err, core.ErrInsufficientDiskSpace) {
+		if errors.Is(err, sysutil.ErrInsufficientDiskSpace) {
 			return auth104.Error(http.StatusInsufficientStorage, "ERR_DISK_FULL", err.Error())
 		}
 		return auth104.Error(http.StatusInternalServerError, "ERR_STORE", err.Error())

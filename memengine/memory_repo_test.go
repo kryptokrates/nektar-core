@@ -16,6 +16,8 @@ import (
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 func TestPerRepoGenesisIsolationAndL1BoundMPE(t *testing.T) {
@@ -89,7 +91,7 @@ func TestPerRepoGenesisIsolationAndL1BoundMPE(t *testing.T) {
 	}
 	// Tampering any disclosed field MUST fail closed!
 	tampered := *fp.Proof
-	tamperedFields := append([]core.DisclosedField(nil), fp.Proof.Fields...)
+	tamperedFields := append([]merkle.DisclosedField(nil), fp.Proof.Fields...)
 	tamperedFields[0].Value = []byte("forged")
 	tampered.Fields = tamperedFields
 	if badVR := contracts.VerifyAnchoredMPEProof(ctx, fp.HDP, fp.CiphertextHash, fp.ContentSHA256, fp.FieldsRoot, fp.CommitHash, fp.TransitionHash, &tampered, *fp.ProofBundle, port.Tracker(), contracts.LeafGovernanceMeta{RecordClass: fp.RecordClass, Level: fp.Level, Public: fp.Public, Tainted: fp.Tainted, Distilled: fp.Distilled, DeltaPatchHash: fp.DeltaPatchHash}); badVR.OK {
@@ -270,7 +272,7 @@ func TestStrictUTXOLineageFailClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	leaf1, _ := hex.DecodeString(f2.Leaf)
-	root1, _ := core.MerkleRoot([][]byte{leaf1})
+	root1, _ := merkle.MerkleRoot([][]byte{leaf1})
 	prevRp, _ := hex.DecodeString(a0.ChainedHex)
 	rp1 := core.ChainRp(prevRp, root1, 1)
 	genPub, err := port.DeriveRepoGenesisPubKey(ctx, "strict", "main")

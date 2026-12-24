@@ -13,6 +13,8 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 func buildTestLocalSignedZip(t *testing.T, priv *ec.PrivateKey, noteText string, notBeforeH uint32, notBeforeHash string) []byte {
@@ -134,7 +136,7 @@ func TestArchiveRenewalAndHonestFinality(t *testing.T) {
 		PriorArchiveSHA256: hex.EncodeToString(priorSum[:]),
 		PriorFormat:        ArchiveFormatV2,
 		RenewedAtUnix:      1766500000,
-		Reason:             core.ReanchorEvidenceRenewal,
+		Reason:             protocol.ReanchorEvidenceRenewal,
 		NotBeforeHeight:    980500,
 		NotBeforeBlockHash: strings.Repeat("ef", 32),
 		SignerPub:          hex.EncodeToString(newKey.PubKey().Compressed()),

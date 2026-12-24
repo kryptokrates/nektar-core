@@ -20,6 +20,9 @@ import (
 
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/merkle"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 const (
@@ -85,35 +88,35 @@ type ArchiveVaultEnvelope struct {
 // ArchiveFragmentProof holds the cryptographic metadata for one Note or Execution Trace in `.nektar/proof.json`.
 // Plaintext bytes live once in `notes/*` or `traces/*.jsonl` (referenced by FragmentFiles) to prevent duplication.
 type ArchiveFragmentProof struct {
-	Shard          string   `json:"shard"`
-	Seq            int64    `json:"seq"`
-	HDP            string   `json:"hdp"`
-	Leaf           string   `json:"leaf"`
-	Data           []byte   `json:"data,omitempty"`
-	Ciphertext     []byte   `json:"ciphertext,omitempty"`
-	KeyedMeta      []byte   `json:"keyedMeta,omitempty"`
-	Provenance     []byte   `json:"provenance,omitempty"`
-	Level          int      `json:"level"`
-	Public         bool     `json:"public,omitempty"`
-	Tainted        bool     `json:"tainted,omitempty"`
-	Distilled      bool     `json:"distilled,omitempty"`
-	DeltaPatchHash string   `json:"deltaPatchHash,omitempty"`
-	Class          string   `json:"class,omitempty"`
-	BorgGroup      string   `json:"borgGroup,omitempty"`
-	LatticeEpoch   uint64   `json:"latticeEpoch,omitempty"`
-	BatchN         int64    `json:"batchN"`
-	LeafIndex      int      `json:"leafIndex"`
-	AnchorTxID     string   `json:"anchorTxid,omitempty"`
-	Forgotten      bool     `json:"forgotten,omitempty"`
-	CreatedAt      int64    `json:"createdAt,omitempty"`
-	Path           string   `json:"path,omitempty"`
-	ContentSHA256  string   `json:"contentSha256,omitempty"`
-	MPERoot        string   `json:"mpeRoot,omitempty"`
-	CommitHash     string   `json:"commitHash,omitempty"`
-	TransitionHash string   `json:"transitionHash,omitempty"`
-	RecordClass    string   `json:"recordClass,omitempty"`
-	SessionID      string   `json:"sessionId,omitempty"`
-	TraceID        string   `json:"traceId,omitempty"`
+	Shard          string `json:"shard"`
+	Seq            int64  `json:"seq"`
+	HDP            string `json:"hdp"`
+	Leaf           string `json:"leaf"`
+	Data           []byte `json:"data,omitempty"`
+	Ciphertext     []byte `json:"ciphertext,omitempty"`
+	KeyedMeta      []byte `json:"keyedMeta,omitempty"`
+	Provenance     []byte `json:"provenance,omitempty"`
+	Level          int    `json:"level"`
+	Public         bool   `json:"public,omitempty"`
+	Tainted        bool   `json:"tainted,omitempty"`
+	Distilled      bool   `json:"distilled,omitempty"`
+	DeltaPatchHash string `json:"deltaPatchHash,omitempty"`
+	Class          string `json:"class,omitempty"`
+	BorgGroup      string `json:"borgGroup,omitempty"`
+	LatticeEpoch   uint64 `json:"latticeEpoch,omitempty"`
+	BatchN         int64  `json:"batchN"`
+	LeafIndex      int    `json:"leafIndex"`
+	AnchorTxID     string `json:"anchorTxid,omitempty"`
+	Forgotten      bool   `json:"forgotten,omitempty"`
+	CreatedAt      int64  `json:"createdAt,omitempty"`
+	Path           string `json:"path,omitempty"`
+	ContentSHA256  string `json:"contentSha256,omitempty"`
+	MPERoot        string `json:"mpeRoot,omitempty"`
+	CommitHash     string `json:"commitHash,omitempty"`
+	TransitionHash string `json:"transitionHash,omitempty"`
+	RecordClass    string `json:"recordClass,omitempty"`
+	SessionID      string `json:"sessionId,omitempty"`
+	TraceID        string `json:"traceId,omitempty"`
 }
 
 // ArchiveAnchorProof holds one BSV NektarAnchor batch proof inside `.nektar/proof.json`.
@@ -136,12 +139,12 @@ type ArchiveAnchorProof struct {
 
 // ArchiveProofDoc is the `.nektar/proof.json` subset verified offline by verifycore (CLI & server).
 type ArchiveProofDoc struct {
-	Fragments         []ArchiveFragmentProof                `json:"fragments,omitempty"`
-	FragmentFiles     map[int64]string                      `json:"fragmentFiles,omitempty"` // seq -> ZIP path (or "traces/<s>.jsonl#<line>")
-	Transitions       []core.TransitionRecord               `json:"transitions,omitempty"`
-	Anchors           []ArchiveAnchorProof                  `json:"anchors,omitempty"`
-	BatchProofs       map[int64]*core.SubsetDisclosureProof `json:"batchProofs,omitempty"`
-	AnchorConsistency *core.MMRConsistencyProof             `json:"anchorConsistency,omitempty"`
+	Fragments         []ArchiveFragmentProof                  `json:"fragments,omitempty"`
+	FragmentFiles     map[int64]string                        `json:"fragmentFiles,omitempty"` // seq -> ZIP path (or "traces/<s>.jsonl#<line>")
+	Transitions       []core.TransitionRecord                 `json:"transitions,omitempty"`
+	Anchors           []ArchiveAnchorProof                    `json:"anchors,omitempty"`
+	BatchProofs       map[int64]*merkle.SubsetDisclosureProof `json:"batchProofs,omitempty"`
+	AnchorConsistency *merkle.MMRConsistencyProof             `json:"anchorConsistency,omitempty"`
 }
 
 // VerifiedArchiveNote summarizes one verified Markdown note inside a Space `.zip` archive.
@@ -376,11 +379,11 @@ func resolveTraceLineJSON(filePath, lineSpec, ref string, seq int64, files map[s
 		if idx != targetIdx {
 			continue
 		}
-		var ct core.CanonicalTransition
+		var ct protocol.CanonicalTransition
 		if err := json.Unmarshal(sc.Bytes(), &ct); err != nil {
 			return nil, fmt.Errorf("parse trace line %s: %w", ref, err)
 		}
-		return core.EncodeCanonicalTransitionCBOR(ct)
+		return protocol.EncodeCanonicalTransitionCBOR(ct)
 	}
 	return nil, fmt.Errorf("trace line %s not found", ref)
 }
@@ -466,7 +469,7 @@ func verifySingleArchiveAnchor(ctx context.Context, idx int, a ArchiveAnchorProo
 				failArchive(cur.rep, fmt.Sprintf("incremental sponsored archive at anchor n=%d missing MMR consistency proof", a.N))
 				return false
 			}
-			if cErr := core.VerifyMMRConsistency(cur.manifest.BaseMmrRoot, mmrBytes, cur.proof.AnchorConsistency); cErr != nil {
+			if cErr := merkle.VerifyMMRConsistency(cur.manifest.BaseMmrRoot, mmrBytes, cur.proof.AnchorConsistency); cErr != nil {
 				failArchive(cur.rep, fmt.Sprintf("anchor n=%d sponsored MMR consistency proof invalid: %v", a.N, cErr))
 				return false
 			}
@@ -502,9 +505,9 @@ func verifySingleArchiveAnchor(ctx context.Context, idx int, a ArchiveAnchorProo
 		// Historical pre-v4 non-spendable anchor prior to a verified legacy_script_upgrade.
 		hasLegacyUpgrade := false
 		for j := idx + 1; j < len(cur.proof.Anchors); j++ {
-			var nextMeta core.BatchAnchorMeta
+			var nextMeta protocol.BatchAnchorMeta
 			if len(cur.proof.Anchors[j].BatchMetaJSON) > 0 && json.Unmarshal(cur.proof.Anchors[j].BatchMetaJSON, &nextMeta) == nil &&
-				nextMeta.ReanchorReason == core.ReanchorLegacyScriptUpgrade {
+				nextMeta.ReanchorReason == protocol.ReanchorLegacyScriptUpgrade {
 				hasLegacyUpgrade = true
 				break
 			}
@@ -552,9 +555,9 @@ func verifySingleArchiveAnchor(ctx context.Context, idx int, a ArchiveAnchorProo
 		return false
 	}
 	if cur.prevTx != nil {
-		var meta core.BatchAnchorMeta
+		var meta protocol.BatchAnchorMeta
 		_ = json.Unmarshal(a.BatchMetaJSON, &meta)
-		if meta.ReanchorReason == core.ReanchorCustodyHandoff {
+		if meta.ReanchorReason == protocol.ReanchorCustodyHandoff {
 			prevSt, pErr := contracts.DecodeNektarAnchor(*cur.prevTx.Outputs[0].LockingScript)
 			if pErr != nil || prevSt.Shard != st.Shard || prevSt.OwnerPub != st.OwnerPub || bytes.Equal(prevSt.OwnerPKH, st.OwnerPKH) {
 				failArchive(cur.rep, fmt.Sprintf("anchor n=%d invalid custody_handoff boundary", a.N))
@@ -582,7 +585,7 @@ func verifyArchiveAnchorLink(idx int, a ArchiveAnchorProof, st *contracts.Anchor
 			failArchive(cur.rep, fmt.Sprintf("incremental archive at anchor n=%d missing MMR consistency proof", a.N))
 			return false
 		}
-		if cErr := core.VerifyMMRConsistency(cur.manifest.BaseMmrRoot, st.MmrRoot, cur.proof.AnchorConsistency); cErr != nil {
+		if cErr := merkle.VerifyMMRConsistency(cur.manifest.BaseMmrRoot, st.MmrRoot, cur.proof.AnchorConsistency); cErr != nil {
 			failArchive(cur.rep, fmt.Sprintf("anchor n=%d MMR consistency proof invalid: %v", a.N, cErr))
 			return false
 		}
@@ -667,8 +670,8 @@ func verifyArchiveBatchRoots(proof *ArchiveProofDoc, fragsByBatch map[int64]map[
 	return true
 }
 
-func verifyArchiveSingleSubsetBatch(n int64, anc ArchiveAnchorProof, sp *core.SubsetDisclosureProof, batchMap map[int]string, rep *ArchiveVerifyReport) bool {
-	if err := core.VerifySubsetProof(anc.RootHex, anc.Size, sp); err != nil {
+func verifyArchiveSingleSubsetBatch(n int64, anc ArchiveAnchorProof, sp *merkle.SubsetDisclosureProof, batchMap map[int]string, rep *ArchiveVerifyReport) bool {
+	if err := merkle.VerifySubsetProof(anc.RootHex, anc.Size, sp); err != nil {
 		failArchive(rep, fmt.Sprintf("batch n=%d subset Merkle proof invalid: %v", n, err))
 		return false
 	}
@@ -699,7 +702,7 @@ func verifyArchiveSingleFullBatch(n int64, anc ArchiveAnchorProof, batchMap map[
 		}
 		ordered[idx] = lb
 	}
-	root, err := core.MerkleRoot(ordered)
+	root, err := merkle.MerkleRoot(ordered)
 	if err != nil || !strings.EqualFold(hex.EncodeToString(root), anc.RootHex) {
 		failArchive(rep, fmt.Sprintf("batch n=%d Merkle root mismatch vs anchor R", n))
 		return false

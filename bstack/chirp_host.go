@@ -9,7 +9,6 @@ import (
 	"fmt"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
-	"github.com/kryptokrates/nektar-core/core"
 	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/lightwebinc/bstore/auth104"
 	"net/http"
@@ -20,6 +19,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const (
@@ -145,7 +146,7 @@ func NewChirpHost(ctx context.Context, dir, baseURL string, walletIfc auth104.Wa
 		PerAddress: auth104.Budget{Rate: 100, Burst: 200},
 		Responses:  auth104.Budget{Rate: 250, Burst: 500},
 		ClientAddr: func(r *http.Request) string {
-			if addr, ok := core.ExtractTrustedClientAddr(r, core.TrustedProxiesFromEnv()); ok {
+			if addr, ok := sysutil.ExtractTrustedClientAddr(r, sysutil.TrustedProxiesFromEnv()); ok {
 				return addr.String()
 			}
 			return r.RemoteAddr
@@ -215,7 +216,7 @@ func loadOrCreateChirpHostWallet(keyPath string) (*sdkwallet.CompletedProtoWalle
 			return nil, fmt.Errorf("chirp host: generate key: %w", err)
 		}
 		_ = os.WriteFile(keyPath, []byte(hex.EncodeToString(priv.Serialize())), 0o600)
-		_ = core.HardenSecretFileACL(keyPath)
+		_ = sysutil.HardenSecretFileACL(keyPath)
 	}
 	return sdkwallet.NewCompletedProtoWallet(priv)
 }

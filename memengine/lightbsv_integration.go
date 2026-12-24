@@ -18,10 +18,10 @@ import (
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/lightwebinc/bcommon/carrier"
 
+	verifycore "github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/lattice"
-	verifycore "github.com/kryptokrates/nektar-core/archive"
 	nwallet "github.com/kryptokrates/nektar-core/wallet"
 )
 

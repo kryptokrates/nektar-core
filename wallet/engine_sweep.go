@@ -14,7 +14,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 	"github.com/lightwebinc/bcommon/guard"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 type mintTxAlias = transaction.Transaction
@@ -281,7 +281,7 @@ func (e *Engine) resolveSweepDestination(args SweepArgs) (string, *script.Script
 		if aErr != nil {
 			return "", nil, fmt.Errorf("%w: invalid address %q: %w", ErrInvalidArgs, args.ToAddress, aErr)
 		}
-		if cErr := core.ValidateAddressForNetwork(args.ToAddress, e.cfg.Mainnet); cErr != nil {
+		if cErr := protocol.ValidateAddressForNetwork(args.ToAddress, e.cfg.Mainnet); cErr != nil {
 			return "", nil, cErr
 		}
 		staticLock, err := p2pkh.Lock(addr)

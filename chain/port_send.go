@@ -23,6 +23,8 @@ import (
 
 	"github.com/kryptokrates/nektar-core/core"
 	nwallet "github.com/kryptokrates/nektar-core/wallet"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // Send pays to a P2PKH address or BRC-100 identity key (BRC-29) in either embedded or client mode.
@@ -53,7 +55,7 @@ func (p *Port) Send(ctx context.Context, args nwallet.SendArgs) (*nwallet.SendRe
 		if aErr != nil {
 			return nil, fmt.Errorf("chain: invalid address %q: %w", args.ToAddress, aErr)
 		}
-		if cErr := core.ValidateAddressForNetwork(args.ToAddress, p.mainnet); cErr != nil {
+		if cErr := protocol.ValidateAddressForNetwork(args.ToAddress, p.mainnet); cErr != nil {
 			return nil, cErr
 		}
 		lockScript, err = p2pkh.Lock(addr)

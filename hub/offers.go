@@ -17,6 +17,8 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const (
@@ -65,38 +67,38 @@ type ExpectedVerdictSpec struct {
 // Zero .zip bytes are uploaded or sold: the proprietary Rules stay private on the provider node, while
 // buyers verify every paid verdict offline against RulesRoot/PolicyRoot (and ABoxRoot when aboxMode == "pinned").
 type RulebookServiceOffer struct {
-	Schema                string                `json:"schema"` // "nektar-rulebook-capability/v1"
-	ID                    string                `json:"id"`
-	Title                 string                `json:"title"`
-	Summary               string                `json:"summary"`
-	Category              string                `json:"category,omitempty"`
-	Shard                 string                `json:"shard"`
-	AdjudicateURL         string                `json:"adjudicateUrl"`
-	TunnelMode            bool                  `json:"tunnelMode,omitempty"`
+	Schema                  string                `json:"schema"` // "nektar-rulebook-capability/v1"
+	ID                      string                `json:"id"`
+	Title                   string                `json:"title"`
+	Summary                 string                `json:"summary"`
+	Category                string                `json:"category,omitempty"`
+	Shard                   string                `json:"shard"`
+	AdjudicateURL           string                `json:"adjudicateUrl"`
+	TunnelMode              bool                  `json:"tunnelMode,omitempty"`
 	ProviderPubHex          string                `json:"providerPubHex"`
 	PublisherIdentityPubHex string                `json:"publisherIdentityPubHex,omitempty"` // optional BRC-100 root identity key when ProviderPubHex is a BRC-42 derived signing key
 	ProviderHandle          string                `json:"providerHandle,omitempty"`
-	PayeePubHex           string                `json:"payeePubHex"`
-	BRC179Fingerprint     string                `json:"brc179Fingerprint,omitempty"` // self-declared operator profile (not hardware TEE)
-	MaxPublicTier         int                   `json:"maxPublicTier"`
-	VerdictPriceSats      uint64                `json:"verdictPriceSats"`
-	PaymentProtocol       string                `json:"paymentProtocol"` // "BRC-105"
-	RulesRoot             string                `json:"rulesRoot"`
-	PolicyRoot            string                `json:"policyRoot,omitempty"`
-	ABoxMode              string                `json:"aboxMode"` // "pinned" | "anchored_tip"
-	ABoxRoot              string                `json:"aboxRoot,omitempty"`
-	Version               uint64                `json:"version"`
-	Status                string                `json:"status"` // "active" | "revoked"
-	SupportedVerdicts     []string              `json:"supportedVerdicts"`
-	QueryCapabilities     []QueryCapability     `json:"queryCapabilities"`
-	RequiredInputs        []InputFactSpec       `json:"requiredInputs,omitempty"`
-	ProhibitionPredicates []string              `json:"prohibitionPredicates,omitempty"`
-	ExpectedOutcomes      []ExpectedVerdictSpec `json:"expectedOutcomes,omitempty"`
-	HonestyBoundary       string                `json:"honestyBoundary"`
-	IssuedAt              int64                 `json:"issuedAt"`
-	ExpiresAt             int64                 `json:"expiresAt"`
-	ManifestHash          string                `json:"manifestHash"`
-	ManifestSigHex        string                `json:"manifestSigHex"`
+	PayeePubHex             string                `json:"payeePubHex"`
+	BRC179Fingerprint       string                `json:"brc179Fingerprint,omitempty"` // self-declared operator profile (not hardware TEE)
+	MaxPublicTier           int                   `json:"maxPublicTier"`
+	VerdictPriceSats        uint64                `json:"verdictPriceSats"`
+	PaymentProtocol         string                `json:"paymentProtocol"` // "BRC-105"
+	RulesRoot               string                `json:"rulesRoot"`
+	PolicyRoot              string                `json:"policyRoot,omitempty"`
+	ABoxMode                string                `json:"aboxMode"` // "pinned" | "anchored_tip"
+	ABoxRoot                string                `json:"aboxRoot,omitempty"`
+	Version                 uint64                `json:"version"`
+	Status                  string                `json:"status"` // "active" | "revoked"
+	SupportedVerdicts       []string              `json:"supportedVerdicts"`
+	QueryCapabilities       []QueryCapability     `json:"queryCapabilities"`
+	RequiredInputs          []InputFactSpec       `json:"requiredInputs,omitempty"`
+	ProhibitionPredicates   []string              `json:"prohibitionPredicates,omitempty"`
+	ExpectedOutcomes        []ExpectedVerdictSpec `json:"expectedOutcomes,omitempty"`
+	HonestyBoundary         string                `json:"honestyBoundary"`
+	IssuedAt                int64                 `json:"issuedAt"`
+	ExpiresAt               int64                 `json:"expiresAt"`
+	ManifestHash            string                `json:"manifestHash"`
+	ManifestSigHex          string                `json:"manifestSigHex"`
 }
 
 // ComputeOfferManifestHash computes the canonical 32-byte domain-separated digest and 64-hex hash
@@ -150,11 +152,11 @@ func ValidateOfferEndpointURL(rawURL, network string) error {
 	netNorm := strings.ToLower(strings.TrimSpace(network))
 	isLocalTest := netNorm == "memory" || netNorm == "regtest" || netNorm == "local" ||
 		strings.TrimSpace(os.Getenv("NEKTAR_ALLOW_LOCAL_OFFER_TEST")) == "1"
-	opts := core.SafeHTTPOpts{
+	opts := sysutil.SafeHTTPOpts{
 		AllowPrivate: isLocalTest,
 		RequireHTTPS: !isLocalTest && (netNorm == "" || netNorm == "main" || netNorm == "mainnet"),
 	}
-	u, err := core.ValidateOutboundURL(strings.TrimSpace(rawURL), opts)
+	u, err := sysutil.ValidateOutboundURL(strings.TrimSpace(rawURL), opts)
 	if err != nil {
 		return fmt.Errorf("hub: unsafe adjudicateUrl: %w", err)
 	}

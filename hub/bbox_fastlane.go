@@ -15,7 +15,9 @@ import (
 	"github.com/lightwebinc/bbox/boxrec"
 
 	"github.com/kryptokrates/nektar-core/bstack"
-	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/protocol"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const (
@@ -266,8 +268,8 @@ func (n *Node) handleBboxFastlaneSubmit(w http.ResponseWriter, r *http.Request) 
 		if powSol == "" {
 			powSol = strings.TrimSpace(req.PoW)
 		}
-		if pErr := core.VerifyPoWSolution(core.ProcessHMACSalt(), "bbox-fastlane", fastlaneFreePoWBits, powSol, now); pErr != nil {
-			chal := core.IssuePoWChallenge(core.ProcessHMACSalt(), "bbox-fastlane", fastlaneFreePoWBits, now)
+		if pErr := protocol.VerifyPoWSolution(sysutil.ProcessHMACSalt(), "bbox-fastlane", fastlaneFreePoWBits, powSol, now); pErr != nil {
+			chal := protocol.IssuePoWChallenge(sysutil.ProcessHMACSalt(), "bbox-fastlane", fastlaneFreePoWBits, now)
 			w.Header().Set("X-Nektar-PoW-Challenge", chal)
 			writeJSON(w, http.StatusTooManyRequests, map[string]any{
 				"error":        "pow_required",

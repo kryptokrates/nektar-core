@@ -14,6 +14,8 @@ import (
 	"github.com/kryptokrates/nektar-core/lattice"
 	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 func syncExportPrincipal(maxLevel int) policy.Principal {
@@ -168,7 +170,7 @@ func (s *Service) resealSyncedFragment(
 	transBytes, _ := hex.DecodeString(strings.TrimSpace(f.TransitionHash))
 	deltaBytes, _ := hex.DecodeString(strings.TrimSpace(f.DeltaPatchHash))
 	if core.NormalizeRecordClass(f.RecordClass) == core.RecordClassTrace {
-		f.Leaf = core.ToHex(core.ComputeTraceLeafEnvelope(hdpBytes, core.ComputeEH(ctBytes), transBytes))
+		f.Leaf = core.ToHex(protocol.ComputeTraceLeafEnvelope(hdpBytes, core.ComputeEH(ctBytes), transBytes))
 	} else {
 		f.Leaf = core.ToHex(core.ComputeLeaf(core.Fragment{
 			HDP:            hdpBytes,

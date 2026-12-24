@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 const (
@@ -21,7 +21,7 @@ const (
 
 func (n *Node) initOfferFraudProofsLocked() {
 	if n.offerFraudProofs == nil {
-		n.offerFraudProofs = make(map[string]core.OracleFraudProof)
+		n.offerFraudProofs = make(map[string]protocol.OracleFraudProof)
 	}
 	if n.slashedProviders == nil {
 		n.slashedProviders = make(map[string]string)
@@ -33,13 +33,13 @@ func (n *Node) initOfferFraudProofsLocked() {
 	if err != nil {
 		return
 	}
-	var list []core.OracleFraudProof
+	var list []protocol.OracleFraudProof
 	if json.Unmarshal(raw, &list) != nil {
 		return
 	}
 	for _, fp := range list {
-		if core.VerifyOracleFraudProof(fp) == nil {
-			id := core.ComputeOracleFraudProofID(fp)
+		if protocol.VerifyOracleFraudProof(fp) == nil {
+			id := protocol.ComputeOracleFraudProofID(fp)
 			fp.ID = id
 			pub := strings.ToLower(strings.TrimSpace(fp.ProviderPubHex))
 			fp.ProviderPubHex = pub
@@ -53,7 +53,7 @@ func (n *Node) saveOfferFraudProofsLocked() error {
 	if strings.TrimSpace(n.dataDir) == "" {
 		return nil
 	}
-	list := make([]core.OracleFraudProof, 0, len(n.offerFraudProofs))
+	list := make([]protocol.OracleFraudProof, 0, len(n.offerFraudProofs))
 	for _, fp := range n.offerFraudProofs {
 		list = append(list, fp)
 	}
@@ -68,7 +68,7 @@ func (n *Node) saveOfferFraudProofsLocked() error {
 func (n *Node) handleListOfferFraudProofs(w http.ResponseWriter, r *http.Request) {
 	filterPub := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("providerPubHex")))
 	n.offersMu.RLock()
-	out := make([]core.OracleFraudProof, 0, len(n.offerFraudProofs))
+	out := make([]protocol.OracleFraudProof, 0, len(n.offerFraudProofs))
 	for _, fp := range n.offerFraudProofs {
 		if filterPub != "" && !strings.EqualFold(fp.ProviderPubHex, filterPub) {
 			continue
@@ -85,18 +85,18 @@ func (n *Node) handleListOfferFraudProofs(w http.ResponseWriter, r *http.Request
 }
 
 func (n *Node) handleReportOfferFraudProof(w http.ResponseWriter, r *http.Request) {
-	var fp core.OracleFraudProof
+	var fp protocol.OracleFraudProof
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxHubFraudProofBodyBytes))
 	if err := dec.Decode(&fp); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("decode fraud proof: %v", err)})
 		return
 	}
-	if err := core.VerifyOracleFraudProof(fp); err != nil {
+	if err := protocol.VerifyOracleFraudProof(fp); err != nil {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 		return
 	}
 	fp.ProviderPubHex = strings.ToLower(strings.TrimSpace(fp.ProviderPubHex))
-	fp.ID = core.ComputeOracleFraudProofID(fp)
+	fp.ID = protocol.ComputeOracleFraudProofID(fp)
 	if fp.ReportedAt <= 0 {
 		fp.ReportedAt = time.Now().Unix()
 	}
@@ -104,7 +104,7 @@ func (n *Node) handleReportOfferFraudProof(w http.ResponseWriter, r *http.Reques
 	n.offersMu.Lock()
 	defer n.offersMu.Unlock()
 	if n.offerFraudProofs == nil {
-		n.offerFraudProofs = make(map[string]core.OracleFraudProof)
+		n.offerFraudProofs = make(map[string]protocol.OracleFraudProof)
 	}
 	if n.slashedProviders == nil {
 		n.slashedProviders = make(map[string]string)

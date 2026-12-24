@@ -8,6 +8,8 @@ import (
 
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 type preparedRememberItem struct {
@@ -69,7 +71,7 @@ func (s *Service) finalizeRememberOutcome(ctx context.Context, prep *preparedRem
 		Branch:           prep.branch,
 		Path:             out.finalPath,
 		Seq:              out.stored.Seq,
-		AORGKind:         core.ClassifyAORGKind(prep.resolvedRefines),
+		AORGKind:         protocol.ClassifyAORGKind(prep.resolvedRefines),
 		Claims:           attachShardSeqEvidenceRefs(out.stored.Shard, out.stored.Seq, prep.txParams.claims),
 		HDP:              out.stored.HDP,
 		Leaf:             out.stored.Leaf,

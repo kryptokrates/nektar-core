@@ -52,43 +52,43 @@ type SyncDevice struct {
 // Separate per-device BSV wallets prevent UTXO double-spend collisions, while the shared
 // Borg-style epoch key encrypts every delta end-to-end before leaving the laptop.
 type SyncGroupConfig struct {
-	Version          int               `json:"v"`
-	GroupID          string            `json:"groupId"`
-	GroupTag         string            `json:"groupTag"`
-	LocalDeviceID    string            `json:"localDeviceId"`
-	LocalLabel       string            `json:"localLabel,omitempty"`
-	Epoch            uint64            `json:"epoch"`
-	EpochKeyB64      string            `json:"epochKeyB64"`
-	PrevEpochKeys    map[uint64]string `json:"prevEpochKeys,omitempty"`
-	Transport        string            `json:"transport"` // "ring" | "auto" | "blogs"
-	HubURLs          []string          `json:"hubUrls"`
-	BlogsStream      string            `json:"blogsStream,omitempty"`
+	Version            int               `json:"v"`
+	GroupID            string            `json:"groupId"`
+	GroupTag           string            `json:"groupTag"`
+	LocalDeviceID      string            `json:"localDeviceId"`
+	LocalLabel         string            `json:"localLabel,omitempty"`
+	Epoch              uint64            `json:"epoch"`
+	EpochKeyB64        string            `json:"epochKeyB64"`
+	PrevEpochKeys      map[uint64]string `json:"prevEpochKeys,omitempty"`
+	Transport          string            `json:"transport"` // "ring" | "auto" | "blogs"
+	HubURLs            []string          `json:"hubUrls"`
+	BlogsStream        string            `json:"blogsStream,omitempty"`
 	Devices            []SyncDevice      `json:"devices"`
 	IncludeLockedVault bool              `json:"includeLockedVault,omitempty"`
 	ExcludedShards     []string          `json:"excludedShards,omitempty"`
-	LastPushedCommit map[string]string `json:"lastPushedCommit,omitempty"`
-	LastPulledSeq    map[string]uint64 `json:"lastPulledSeq,omitempty"`
-	AppliedFrames    map[string]int64  `json:"appliedFrames,omitempty"`
-	PolicyHash       string            `json:"policyHash,omitempty"`
-	CreatedAt        int64             `json:"createdAt"`
-	UpdatedAt        int64             `json:"updatedAt"`
+	LastPushedCommit   map[string]string `json:"lastPushedCommit,omitempty"`
+	LastPulledSeq      map[string]uint64 `json:"lastPulledSeq,omitempty"`
+	AppliedFrames      map[string]int64  `json:"appliedFrames,omitempty"`
+	PolicyHash         string            `json:"policyHash,omitempty"`
+	CreatedAt          int64             `json:"createdAt"`
+	UpdatedAt          int64             `json:"updatedAt"`
 }
 
 // SyncPairingPayload is encoded into a one-time `nektarsync1.<b64url>` pairing code.
 type SyncPairingPayload struct {
-	Version      int      `json:"v"`
-	GroupID      string   `json:"groupId"`
-	Epoch        uint64   `json:"epoch"`
-	EpochKeyB64  string   `json:"epochKeyB64"`
-	IssuerPub    string   `json:"issuerPub"`
-	IssuerDevice string   `json:"issuerDevice"`
-	IssuerLabel  string   `json:"issuerLabel,omitempty"`
-	HubURLs      []string `json:"hubUrls"`
+	Version            int      `json:"v"`
+	GroupID            string   `json:"groupId"`
+	Epoch              uint64   `json:"epoch"`
+	EpochKeyB64        string   `json:"epochKeyB64"`
+	IssuerPub          string   `json:"issuerPub"`
+	IssuerDevice       string   `json:"issuerDevice"`
+	IssuerLabel        string   `json:"issuerLabel,omitempty"`
+	HubURLs            []string `json:"hubUrls"`
 	Transport          string   `json:"transport,omitempty"`
 	BlogsStream        string   `json:"blogsStream,omitempty"`
 	IncludeLockedVault bool     `json:"includeLockedVault,omitempty"`
 	IssuedAt           int64    `json:"issuedAt"`
-	ExpiresAt    int64    `json:"expiresAt"`
+	ExpiresAt          int64    `json:"expiresAt"`
 }
 
 // SyncDeltaEnvelope is the E2E-encrypted inner payload carried identically over Direct P2P QUIC
@@ -244,23 +244,23 @@ func JoinPersonalSyncGroup(p SyncPairingPayload, localPubHex, label string) (*Sy
 		})
 	}
 	return &SyncGroupConfig{
-		Version:          1,
-		GroupID:          p.GroupID,
-		GroupTag:         DeriveSyncGroupTag(p.GroupID),
-		LocalDeviceID:    "dev-" + devID,
-		LocalLabel:       strings.TrimSpace(label),
-		Epoch:            p.Epoch,
-		EpochKeyB64:      p.EpochKeyB64,
-		Transport:        NormalizeSyncTransport(p.Transport),
-		HubURLs:          cleanSyncHubURLs(p.HubURLs),
+		Version:            1,
+		GroupID:            p.GroupID,
+		GroupTag:           DeriveSyncGroupTag(p.GroupID),
+		LocalDeviceID:      "dev-" + devID,
+		LocalLabel:         strings.TrimSpace(label),
+		Epoch:              p.Epoch,
+		EpochKeyB64:        p.EpochKeyB64,
+		Transport:          NormalizeSyncTransport(p.Transport),
+		HubURLs:            cleanSyncHubURLs(p.HubURLs),
 		BlogsStream:        strings.TrimSpace(p.BlogsStream),
 		Devices:            devices,
 		IncludeLockedVault: p.IncludeLockedVault,
 		LastPushedCommit:   make(map[string]string),
-		LastPulledSeq:    make(map[string]uint64),
-		AppliedFrames:    make(map[string]int64),
-		CreatedAt:        now,
-		UpdatedAt:        now,
+		LastPulledSeq:      make(map[string]uint64),
+		AppliedFrames:      make(map[string]int64),
+		CreatedAt:          now,
+		UpdatedAt:          now,
 	}, nil
 }
 
@@ -291,19 +291,19 @@ func (g *SyncGroupConfig) EncodePairingToken(issuerPubHex string, ttl time.Durat
 		ttl = DefaultSyncPairingTTL
 	}
 	p := SyncPairingPayload{
-		Version:      1,
-		GroupID:      g.GroupID,
-		Epoch:        g.Epoch,
-		EpochKeyB64:  g.EpochKeyB64,
-		IssuerPub:    pub,
-		IssuerDevice: g.LocalDeviceID,
-		IssuerLabel:  g.LocalLabel,
-		HubURLs:      append([]string(nil), g.HubURLs...),
+		Version:            1,
+		GroupID:            g.GroupID,
+		Epoch:              g.Epoch,
+		EpochKeyB64:        g.EpochKeyB64,
+		IssuerPub:          pub,
+		IssuerDevice:       g.LocalDeviceID,
+		IssuerLabel:        g.LocalLabel,
+		HubURLs:            append([]string(nil), g.HubURLs...),
 		Transport:          g.Transport,
 		BlogsStream:        g.BlogsStream,
 		IncludeLockedVault: g.IncludeLockedVault,
 		IssuedAt:           now.Unix(),
-		ExpiresAt:    now.Add(ttl).Unix(),
+		ExpiresAt:          now.Add(ttl).Unix(),
 	}
 	raw, err := json.Marshal(p)
 	if err != nil {

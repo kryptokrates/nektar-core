@@ -19,6 +19,10 @@ import (
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/merkle"
+	"github.com/kryptokrates/nektar-core/protocol"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // SponsoredBatchEnvelope is persisted inside BatchAnchorMeta.SponsoredEnvelope whenever a 0-sat Space batch
@@ -181,7 +185,7 @@ func (s *Service) postSponsorNotarizeBRC104(ctx context.Context, targetURL strin
 		if s.port != nil && s.port.Network() != "" {
 			netName = s.port.Network()
 		}
-		hc = core.SafeHTTPClientForNetwork(netName, 35*time.Second)
+		hc = sysutil.SafeHTTPClientForNetwork(netName, 35*time.Second)
 	}
 	if s.port == nil || s.port.WalletInterface() == nil {
 		return nil, errors.New("sponsor notarize: BRC-100 identity wallet unavailable")
@@ -230,7 +234,7 @@ func (s *Service) anchorShardViaSponsorRelay(ctx context.Context, in sponsorBatc
 	}
 	rootHex := core.ToHex(in.root)
 	batchSize := uint64(len(in.leaves))
-	digest, err := core.SponsoredSpaceBatchDigest(rootHex, batchSize)
+	digest, err := protocol.SponsoredSpaceBatchDigest(rootHex, batchSize)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +254,7 @@ func (s *Service) anchorShardViaSponsorRelay(ctx context.Context, in sponsorBatc
 		return nil, err
 	}
 
-	mp0, err := core.ComputeMerkleProof(in.leaves, 0)
+	mp0, err := merkle.ComputeMerkleProof(in.leaves, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -483,7 +487,7 @@ func (s *Service) buildSponsoredCompositeProofForFragment(f store.FragmentRecord
 		}
 		leaves[i] = b
 	}
-	mp, err := core.ComputeMerkleProof(leaves, f.LeafIndex)
+	mp, err := merkle.ComputeMerkleProof(leaves, f.LeafIndex)
 	if err != nil {
 		return nil, false
 	}

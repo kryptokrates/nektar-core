@@ -100,12 +100,12 @@ func TestWycheproofECDHSecp256k1(t *testing.T) {
 	wf := readWycheproof(t, "ecdh_secp256k1_test.json")
 	type ecdhGroup struct {
 		Tests []struct {
-			TcID    int    `json:"tcId"`
-			Comment string `json:"comment"`
-			Public  string `json:"public"`
-			Private string `json:"private"`
-			Shared  string `json:"shared"`
-			Result  string `json:"result"`
+			TcID    int      `json:"tcId"`
+			Comment string   `json:"comment"`
+			Public  string   `json:"public"`
+			Private string   `json:"private"`
+			Shared  string   `json:"shared"`
+			Result  string   `json:"result"`
 			Flags   []string `json:"flags"`
 		} `json:"tests"`
 	}

@@ -20,7 +20,7 @@ import (
 	"github.com/lightwebinc/bcommon/guard"
 	"github.com/lightwebinc/bcommon/nodeapi"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const blockHeaderBytesLen = 80
@@ -450,7 +450,7 @@ func (s *chainSync) fetchWoCBEEF(ctx context.Context, txID string) (*transaction
 		if s.cfg.Mainnet {
 			netName = "main"
 		}
-		cli = core.SafeHTTPClientForNetwork(netName, 12*time.Second)
+		cli = sysutil.SafeHTTPClientForNetwork(netName, 12*time.Second)
 	}
 	resp, err := doWoCGetWithRetry(ctx, cli, base+"/tx/"+txID+"/beef", s.cfg.WoC.Key)
 	if err != nil || resp == nil {

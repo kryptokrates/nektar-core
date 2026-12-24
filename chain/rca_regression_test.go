@@ -20,11 +20,11 @@ import (
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
+	nwallet "github.com/kryptokrates/nektar-core/wallet"
 	"github.com/lightwebinc/bcommon/headers"
 	"github.com/lightwebinc/bcommon/nodeapi"
 
-	"github.com/kryptokrates/nektar-core/core"
-	nwallet "github.com/kryptokrates/nektar-core/wallet"
+	"github.com/kryptokrates/nektar-core/spendguard"
 )
 
 type mockCovenantClientWallet struct {
@@ -134,8 +134,8 @@ func buildTrivialCovenantFixture(t *testing.T, outSats uint64) (*transaction.Tra
 func TestRCA_S1_ClientModeCovenantSpendGuardAndUnknown(t *testing.T) {
 	ctx := context.Background()
 
-	newPort := func(maxDaily uint64, w *mockCovenantClientWallet) (*Port, *core.SpendGuard) {
-		sg := core.NewSpendGuard(core.SpendGuardOpts{
+	newPort := func(maxDaily uint64, w *mockCovenantClientWallet) (*Port, *spendguard.SpendGuard) {
+		sg := spendguard.NewSpendGuard(spendguard.SpendGuardOpts{
 			MaxFeeSatsPerTx: 5000,
 			MaxSpendSatsDay: maxDaily,
 			StatePath:       filepath.Join(t.TempDir(), "spend-guard.json"),

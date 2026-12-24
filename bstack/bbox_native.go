@@ -344,4 +344,3 @@ func MintNativeBboxReceipt(
 	}
 	return beef, carrierTx.TxID().String(), nil
 }
-

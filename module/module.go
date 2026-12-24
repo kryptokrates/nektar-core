@@ -19,7 +19,8 @@ import (
 
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/buildinfo"
-	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const (
@@ -176,7 +177,7 @@ func Mount(host bmodule.Host, c *Config, overlayTopics []string, journal Journal
 		payHeaders = hdrs
 	case c.HeadersURL != "":
 		hdrClient := headers.New(c.HeadersURL)
-		hdrClient.HTTP = core.SafeHTTPClientForNetwork(c.Network, 10*time.Second)
+		hdrClient.HTTP = sysutil.SafeHTTPClientForNetwork(c.Network, 10*time.Second)
 		payHeaders = hdrClient
 	}
 

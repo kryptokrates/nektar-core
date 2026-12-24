@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // FragmentClaimRow persists metadata (and plaintext ONLY for non-encrypted public fragments)
@@ -381,8 +383,8 @@ func (rt *RepoTx) rebindUntargetedEdgesAtomic(
 
 // SaveFragmentClaims persists per-claim index metadata inside an active RepoTx.
 // Enforces Zero-Plaintext-at-Rest: whenever encrypted is true (CLKA or Borg), text, literal,
-// and all structured assertion metadata are stored empty ('').
-func (rt *RepoTx) SaveFragmentClaims(shard string, seq int64, claims []core.AtomicClaim, encrypted bool, createdAt int64) error {
+// and all structured assertion metadata are stored empty (”).
+func (rt *RepoTx) SaveFragmentClaims(shard string, seq int64, claims []protocol.AtomicClaim, encrypted bool, createdAt int64) error {
 	if len(claims) == 0 {
 		return nil
 	}
@@ -395,7 +397,7 @@ func (rt *RepoTx) SaveFragmentClaims(shard string, seq int64, claims []core.Atom
 			txt = ""
 			lit = ""
 		} else if c.Assertion != nil {
-			na := core.NormalizeAssertion(*c.Assertion)
+			na := protocol.NormalizeAssertion(*c.Assertion)
 			assertHash = strings.ToLower(strings.TrimSpace(na.AssertionHash))
 			if raw, mErr := json.Marshal(na); mErr == nil {
 				assertJSON = string(raw)

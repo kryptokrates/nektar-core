@@ -17,9 +17,11 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/kryptokrates/nektar-core/core"
-	"github.com/kryptokrates/nektar-core/lattice"
 	policy "github.com/kryptokrates/nektar-core/guard"
+	"github.com/kryptokrates/nektar-core/lattice"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 const (
@@ -64,22 +66,22 @@ func getTraceZstdDecoder() (*zstd.Decoder, error) {
 // AppendTraceInput describes one execution transition (SessionStart, PromptPrefetch, PostToolUse,
 // PreCompact, GroundedAnswer, WrapExec) to commit into a Space's Dual-Class Merkle Automaton.
 type AppendTraceInput struct {
-	Space          string              `json:"space"`
-	SessionID      string              `json:"sessionId"`
-	Client         string              `json:"client"`
-	EventKind      core.TraceEventKind `json:"eventKind"`
-	ToolName       string              `json:"toolName,omitempty"`
-	InputBytes     []byte              `json:"inputBytes,omitempty"`
-	InputDigest    string              `json:"inputDigest,omitempty"`
-	OutputBytes    []byte              `json:"outputBytes,omitempty"`
-	OutputDigest   string              `json:"outputDigest,omitempty"`
-	PayloadBytes   []byte              `json:"payloadBytes,omitempty"`
-	DerivedFromIDs []string            `json:"derivedFromIds,omitempty"`
-	Summary        string              `json:"summary,omitempty"`
-	Level          int                 `json:"level,omitempty"`
-	HasSecret      bool                `json:"hasSecret,omitempty"`
-	Public         bool                `json:"public,omitempty"`
-	TimestampMS    int64               `json:"timestampMs,omitempty"`
+	Space          string                  `json:"space"`
+	SessionID      string                  `json:"sessionId"`
+	Client         string                  `json:"client"`
+	EventKind      protocol.TraceEventKind `json:"eventKind"`
+	ToolName       string                  `json:"toolName,omitempty"`
+	InputBytes     []byte                  `json:"inputBytes,omitempty"`
+	InputDigest    string                  `json:"inputDigest,omitempty"`
+	OutputBytes    []byte                  `json:"outputBytes,omitempty"`
+	OutputDigest   string                  `json:"outputDigest,omitempty"`
+	PayloadBytes   []byte                  `json:"payloadBytes,omitempty"`
+	DerivedFromIDs []string                `json:"derivedFromIds,omitempty"`
+	Summary        string                  `json:"summary,omitempty"`
+	Level          int                     `json:"level,omitempty"`
+	HasSecret      bool                    `json:"hasSecret,omitempty"`
+	Public         bool                    `json:"public,omitempty"`
+	TimestampMS    int64                   `json:"timestampMs,omitempty"`
 }
 
 // AppendTraceResult summarizes a persisted, CLKA-encrypted, 0x02-anchored ClassTrace transition.
@@ -100,13 +102,13 @@ type AppendTraceResult struct {
 
 // TraceView renders a decrypted ClassTrace transition plus optional decompressed payload for CLI/UI inspection.
 type TraceView struct {
-	Seq           int64                    `json:"seq"`
-	Leaf          string                   `json:"leaf"`
-	Level         int                      `json:"level"`
-	AnchorTxID    string                   `json:"anchorTxid,omitempty"`
-	Transition    core.CanonicalTransition `json:"transition"`
-	Payload       string                   `json:"payload,omitempty"`
-	PayloadPruned bool                     `json:"payloadPruned,omitempty"`
+	Seq           int64                        `json:"seq"`
+	Leaf          string                       `json:"leaf"`
+	Level         int                          `json:"level"`
+	AnchorTxID    string                       `json:"anchorTxid,omitempty"`
+	Transition    protocol.CanonicalTransition `json:"transition"`
+	Payload       string                       `json:"payload,omitempty"`
+	PayloadPruned bool                         `json:"payloadPruned,omitempty"`
 }
 
 func resolveDigestOrSHA256(explicitHex string, raw []byte) (string, error) {
@@ -160,7 +162,7 @@ func scrubTracePayloadBytes(raw []byte) (clean []byte, digest string, sawSecret 
 	return clean, hex.EncodeToString(pSum[:]), sawSecret
 }
 
-func (s *Service) sealTraceRecordBytes(ctx context.Context, rec *store.FragmentRecord, eventKind core.TraceEventKind, hdpBytes, canonCBOR []byte, useCLKA bool) error {
+func (s *Service) sealTraceRecordBytes(ctx context.Context, rec *store.FragmentRecord, eventKind protocol.TraceEventKind, hdpBytes, canonCBOR []byte, useCLKA bool) error {
 	if !useCLKA {
 		rec.Data = canonCBOR
 		sum := sha256.Sum256(canonCBOR)
@@ -205,7 +207,7 @@ func (s *Service) sealTraceRecordBytes(ctx context.Context, rec *store.FragmentR
 type tracePayloadBuildInput struct {
 	space         string
 	effLevel      int
-	eventKind     core.TraceEventKind
+	eventKind     protocol.TraceEventKind
 	payloadBytes  []byte
 	payloadDigest string
 	nowUnix       int64
@@ -290,7 +292,7 @@ func (s *Service) prepareNormalizedTraceParams(ctx context.Context, in *AppendTr
 	if p.clientID == "" {
 		p.clientID = "nektar"
 	}
-	if !core.ValidTraceEventKind(in.EventKind) {
+	if !protocol.ValidTraceEventKind(in.EventKind) {
 		return p, fmt.Errorf("memory: invalid trace eventKind %q", in.EventKind)
 	}
 	if len(in.PayloadBytes) > MaxTracePayloadRawBytes {
@@ -322,7 +324,7 @@ func (s *Service) prepareNormalizedTraceParams(ctx context.Context, in *AppendTr
 		p.tsMS = time.Now().UnixMilli()
 	}
 	p.nowUnix = max(p.tsMS/1000, 1)
-	if p.traceUUID, err = core.NewTraceUUIDv7(); err != nil {
+	if p.traceUUID, err = protocol.NewTraceUUIDv7(); err != nil {
 		return p, err
 	}
 	p.signerPub, p.signerEpoch = s.activeSignerIdentity(ctx)
@@ -340,7 +342,7 @@ func (s *Service) signAndBuildTraceRecord(
 	prevTraceHash string,
 	nextSessionSeq uint64,
 ) (store.FragmentRecord, *store.TracePayloadRow, string, error) {
-	ct := core.CanonicalTransition{
+	ct := protocol.CanonicalTransition{
 		Version:        1,
 		Class:          core.RecordClassTrace,
 		ID:             tp.traceUUID,
@@ -359,7 +361,7 @@ func (s *Service) signAndBuildTraceRecord(
 		TimestampMS:    tp.tsMS,
 		SignerPub:      tp.signerPub,
 	}
-	sigDigest, dErr := core.UnsignedCanonicalTransitionDigest(ct)
+	sigDigest, dErr := protocol.UnsignedCanonicalTransitionDigest(ct)
 	if dErr != nil {
 		return store.FragmentRecord{}, nil, "", dErr
 	}
@@ -369,7 +371,7 @@ func (s *Service) signAndBuildTraceRecord(
 	}
 	ct.SignatureHex = hex.EncodeToString(sigDER)
 
-	canonCBOR, transHashBytes, hErr := core.ComputeCanonicalTransitionHash(ct)
+	canonCBOR, transHashBytes, hErr := protocol.ComputeCanonicalTransitionHash(ct)
 	if hErr != nil {
 		return store.FragmentRecord{}, nil, "", hErr
 	}
@@ -407,7 +409,7 @@ func (s *Service) signAndBuildTraceRecord(
 	if err := s.sealTraceRecordBytes(ctx, &rec, in.EventKind, hdpBytes, canonCBOR, tp.useCLKA); err != nil {
 		return store.FragmentRecord{}, nil, "", err
 	}
-	rec.Leaf = core.ToHex(core.ComputeTraceLeafEnvelope(hdpBytes, core.ComputeEH(rec.Ciphertext), transHashBytes))
+	rec.Leaf = core.ToHex(protocol.ComputeTraceLeafEnvelope(hdpBytes, core.ComputeEH(rec.Ciphertext), transHashBytes))
 
 	pRow, pRowErr := s.buildTracePayloadRow(ctx, tracePayloadBuildInput{
 		space:         tp.space,
@@ -479,13 +481,13 @@ func (s *Service) AppendTrace(ctx context.Context, in AppendTraceInput) (*Append
 	}, nil
 }
 
-func decodeTraceForPack(raw []byte) (core.CanonicalTransition, error) {
-	ct, err := core.DecodeCanonicalTransitionCBOR(raw)
+func decodeTraceForPack(raw []byte) (protocol.CanonicalTransition, error) {
+	ct, err := protocol.DecodeCanonicalTransitionCBOR(raw)
 	if err != nil {
-		return core.CanonicalTransition{}, err
+		return protocol.CanonicalTransition{}, err
 	}
-	if err := core.VerifyCanonicalTransition(ct); err != nil {
-		return core.CanonicalTransition{}, err
+	if err := protocol.VerifyCanonicalTransition(ct); err != nil {
+		return protocol.CanonicalTransition{}, err
 	}
 	return ct, nil
 }
@@ -517,21 +519,21 @@ func (s *Service) unsealTraceRecord(ctx context.Context, r store.FragmentRecord,
 }
 
 // OpenTraceTransition decrypts (if CLKA-sealed) and verifies a stored ClassTrace FragmentRecord.
-func (s *Service) OpenTraceTransition(ctx context.Context, r store.FragmentRecord, principal policy.Principal) (core.CanonicalTransition, error) {
+func (s *Service) OpenTraceTransition(ctx context.Context, r store.FragmentRecord, principal policy.Principal) (protocol.CanonicalTransition, error) {
 	if core.NormalizeRecordClass(r.RecordClass) != core.RecordClassTrace {
-		return core.CanonicalTransition{}, fmt.Errorf("memory: %s#%d is not a trace fragment", r.Shard, r.Seq)
+		return protocol.CanonicalTransition{}, fmt.Errorf("memory: %s#%d is not a trace fragment", r.Shard, r.Seq)
 	}
 	if principal.ID == "" {
 		principal = ownerPrincipal()
 	}
 	if int(principal.Level) < r.Level {
-		return core.CanonicalTransition{}, fmt.Errorf("memory: principal clearance L%d cannot open L%d trace %s#%d", principal.Level, r.Level, r.Shard, r.Seq)
+		return protocol.CanonicalTransition{}, fmt.Errorf("memory: principal clearance L%d cannot open L%d trace %s#%d", principal.Level, r.Level, r.Shard, r.Seq)
 	}
 	raw := r.Data
 	if len(raw) == 0 && r.LatticeEpoch > 0 {
 		opened, err := s.unsealTraceRecord(ctx, r, principal)
 		if err != nil {
-			return core.CanonicalTransition{}, err
+			return protocol.CanonicalTransition{}, err
 		}
 		raw = opened
 	}

@@ -21,6 +21,9 @@ import (
 
 	"github.com/kryptokrates/nektar-core/chain"
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/protocol"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 func isInsufficientFundsForCarrier(err error) bool {
@@ -160,7 +163,7 @@ func (s *Service) requestSponsoredPostageOnce(
 		if chal == "" {
 			return nil, nil, 0, fmt.Errorf("sponsor %s returned %d without X-Nektar-PoW-Challenge", endpoint, probeResp.StatusCode)
 		}
-		sol, pErr := core.SolvePoW(chal)
+		sol, pErr := protocol.SolvePoW(chal)
 		if pErr != nil {
 			return nil, nil, 0, fmt.Errorf("solve sponsor PoW: %w", pErr)
 		}
@@ -176,7 +179,7 @@ func (s *Service) requestSponsoredPostageOnce(
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
 		if chal := extractChallenge(resp); chal != "" {
-			sol, pErr := core.SolvePoW(chal)
+			sol, pErr := protocol.SolvePoW(chal)
 			if pErr != nil {
 				return nil, nil, 0, fmt.Errorf("solve escalated sponsor PoW: %w", pErr)
 			}
@@ -256,7 +259,7 @@ func (s *Service) EnsureTestnetStarterFuel(ctx context.Context) (string, uint64,
 	}
 	cl := s.httpClient
 	if cl == nil {
-		cl = core.SafeHTTPClientForNetwork("testnet", 6*time.Second)
+		cl = sysutil.SafeHTTPClientForNetwork("testnet", 6*time.Second)
 	}
 	return RequestStarterFuelFromEndpoints(ctx, ch, cl, candidates)
 }
@@ -294,7 +297,7 @@ func RequestStarterFuelFromEndpoints(
 		return "", 0, errors.New("discovery: no testnet starter-fuel endpoints configured")
 	}
 	if httpClient == nil {
-		httpClient = core.SafeHTTPClientForNetwork(ch.Network(), 6*time.Second)
+		httpClient = sysutil.SafeHTTPClientForNetwork(ch.Network(), 6*time.Second)
 	}
 	reqBody, _ := json.Marshal(map[string]string{"address": addr})
 

@@ -14,6 +14,8 @@ import (
 	"github.com/lightwebinc/bcommon/guard"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 const (
@@ -71,7 +73,7 @@ func BuildRenewedSpaceArchive(priorZip []byte, rec ArchiveRenewalRecord) ([]byte
 		return nil, fmt.Errorf("archive renewal: unsupported format %q (v=%d)", rec.Format, rec.Version)
 	}
 	if strings.TrimSpace(rec.Reason) == "" {
-		rec.Reason = core.ReanchorEvidenceRenewal
+		rec.Reason = protocol.ReanchorEvidenceRenewal
 	}
 	priorSum := sha256.Sum256(priorZip)
 	wantHash := hex.EncodeToString(priorSum[:])

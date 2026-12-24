@@ -7,6 +7,8 @@ import (
 
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 func verifyCapsuleTraceCommitment(f store.FragmentRecord, hdpBytes []byte, rep *CapsuleVerifyReport) (string, bool) {
@@ -17,19 +19,19 @@ func verifyCapsuleTraceCommitment(f store.FragmentRecord, hdpBytes []byte, rep *
 		return "", false
 	}
 	if len(f.Data) > 0 {
-		if vErr := core.VerifyTraceRecordPayload(f.Data, f.Class, transBytes); vErr != nil {
+		if vErr := protocol.VerifyTraceRecordPayload(f.Data, f.Class, transBytes); vErr != nil {
 			rep.OK = false
 			rep.Reason = fmt.Sprintf("trace fragment seq=%d %v", f.Seq, vErr)
 			return "", false
 		}
 	} else if len(f.Ciphertext) > 0 && f.LatticeEpoch == 0 && f.BorgGroup == "" {
-		if vErr := core.VerifyTraceRecordPayload(f.Ciphertext, f.Class, transBytes); vErr != nil {
+		if vErr := protocol.VerifyTraceRecordPayload(f.Ciphertext, f.Class, transBytes); vErr != nil {
 			rep.OK = false
 			rep.Reason = fmt.Sprintf("trace fragment seq=%d %v", f.Seq, vErr)
 			return "", false
 		}
 	}
-	wantLeaf := core.ToHex(core.ComputeTraceLeafEnvelope(hdpBytes, core.ComputeEH(f.Ciphertext), transBytes))
+	wantLeaf := core.ToHex(protocol.ComputeTraceLeafEnvelope(hdpBytes, core.ComputeEH(f.Ciphertext), transBytes))
 	if !strings.EqualFold(f.Leaf, wantLeaf) {
 		rep.OK = false
 		rep.Reason = fmt.Sprintf("trace fragment seq=%d 0x02 leaf commitment mismatch", f.Seq)

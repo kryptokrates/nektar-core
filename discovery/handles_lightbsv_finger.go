@@ -24,6 +24,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 func (s *Service) lookupFingerOrCachedPeer(ctx context.Context, acctStr string) (PeerInfo, bool) {
@@ -153,7 +155,7 @@ func (s *Service) persistHandleRecoveryKitBestEffort(prod *bstack.BfingerProduce
 	}
 	p := filepath.Join(dir, "handle-recovery.json")
 	if os.WriteFile(p, raw, 0o600) == nil {
-		_ = core.HardenSecretFileACL(p)
+		_ = sysutil.HardenSecretFileACL(p)
 	}
 }
 

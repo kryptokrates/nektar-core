@@ -11,7 +11,7 @@ import (
 	lru "github.com/hashicorp/golang-lru/v2"
 	"golang.org/x/time/rate"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const (
@@ -60,13 +60,13 @@ func newEndpointRateLimiter(getenv func(string) string, envKey string, defRate, 
 			}
 		}
 		if tp := strings.TrimSpace(getenv("NEKTAR_TRUSTED_PROXIES")); tp != "" {
-			trusted = core.ParseTrustedProxies(tp)
+			trusted = sysutil.ParseTrustedProxies(tp)
 		} else if strings.TrimSpace(getenv("NEKTAR_TRUST_PROXY")) == "1" {
-			trusted = core.ParseTrustedProxies("127.0.0.0/8,::1/128")
+			trusted = sysutil.ParseTrustedProxies("127.0.0.0/8,::1/128")
 		}
 	}
 	if len(trusted) == 0 {
-		trusted = core.TrustedProxiesFromEnv()
+		trusted = sysutil.TrustedProxiesFromEnv()
 	}
 	burstInt := max(int(b), 1)
 	buckets, _ := lru.New[string, *rateBucketEntry](maxRateLimiterBuckets)
@@ -74,7 +74,7 @@ func newEndpointRateLimiter(getenv func(string) string, envKey string, defRate, 
 		rate:           rate.Limit(r),
 		burst:          burstInt,
 		trustedProxies: trusted,
-		salt:           core.ProcessHMACSalt(),
+		salt:           sysutil.ProcessHMACSalt(),
 		buckets:        buckets,
 	}
 }
@@ -83,10 +83,10 @@ func (l *submitRateLimiter) AllowRequest(r *http.Request) bool {
 	if l == nil || r == nil {
 		return true
 	}
-	if core.IsStrictDirectLoopback(r) {
+	if sysutil.IsStrictDirectLoopback(r) {
 		return true
 	}
-	key := core.ClientRateKey(r, l.trustedProxies, l.salt)
+	key := sysutil.ClientRateKey(r, l.trustedProxies, l.salt)
 	return l.allowKey(key, time.Now())
 }
 

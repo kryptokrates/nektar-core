@@ -2,8 +2,8 @@
 
 package wallet
 
-import "github.com/kryptokrates/nektar-core/core"
+import "github.com/kryptokrates/nektar-core/sysutil"
 
 func hardenFileACL(path string) error {
-	return core.HardenSecretFileACL(path)
+	return sysutil.HardenSecretFileACL(path)
 }

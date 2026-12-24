@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 // CapsuleExportOpts controls streaming .nkt Memory Capsule generation.
@@ -87,7 +89,7 @@ type deltaAnchorSlice struct {
 	baseAnchorN       int64
 	baseAnchorTxID    string
 	baseMmrRoot       []byte
-	anchorConsistency *core.MMRConsistencyProof
+	anchorConsistency *merkle.MMRConsistencyProof
 }
 
 func (s *Service) sliceCapsuleDeltaAnchors(sinceCommit string, allAnchors []store.BatchAnchor) deltaAnchorSlice {
@@ -126,7 +128,7 @@ func (s *Service) sliceCapsuleDeltaAnchors(sinceCommit string, allAnchors []stor
 	}
 	res.anchors = deltaAnchors
 	if len(deltaAnchors) > 0 {
-		if mmr, mErr := core.NewMMR(allRoots); mErr == nil {
+		if mmr, mErr := merkle.NewMMR(allRoots); mErr == nil {
 			if cp, pErr := mmr.ProveConsistency(uint64(baseAnc.N+1), uint64(deltaAnchors[0].N+1)); pErr == nil && cp != nil {
 				res.anchorConsistency = cp
 			}

@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	verifycore "github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/chain"
 	"github.com/kryptokrates/nektar-core/core"
@@ -23,7 +24,8 @@ import (
 	"github.com/kryptokrates/nektar-core/memrepo"
 	reasoning "github.com/kryptokrates/nektar-core/receipt"
 	"github.com/kryptokrates/nektar-core/store"
-	verifycore "github.com/kryptokrates/nektar-core/archive"
+
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 type cachedGoGitProjection struct {
@@ -135,50 +137,50 @@ type OntologyCommitResult struct {
 // LightBSV Borg/CHIRP storage, Git-compatible memrepo DAGs, 0x02 execution traces, and
 // proof-carrying nektarr1.* receipts.
 type Service struct {
-	mu                 sync.RWMutex
-	keyMu              sync.Mutex
-	hookWG             sync.WaitGroup
-	shardLocks         [64]sync.Mutex
-	anchorLocks        [64]sync.Mutex
-	writeCoalescer     [64]shardCoalesceSlot
-	publicChirpMu      sync.RWMutex
-	publicChirps       map[[32]byte]struct{}
-	projCacheMu        sync.RWMutex
-	projCache          map[string]*cachedGoGitProjection
-	mergedCapMu        sync.RWMutex
-	mergedCapsules     map[string]string
-	db                 *store.DB
-	port               *chain.Port
-	groups             *bstack.GroupRegistry
-	lattice            *lattice.Manager
-	objects            bstack.ObjectStore
-	policyText         string
-	policyCommit       *policy.PolicyCommitment
-	policyRef          *reasoning.FragmentRef
-	rules              []string
-	committedRules     []reasoning.CommittedRule
-	ontologyHead       string
-	verifyBaseURL      string
-	modelID            reasoning.ModelIdentity
-	bus                *eventbus.Bus
-	hooks              Hooks
-	onRemember         func(shard string)
-	onSupersede        func(ev SupersessionEvent)
-	anchorHoldMu       sync.RWMutex
-	anchorHoldFn       func(space string, seq int64) bool
+	mu                  sync.RWMutex
+	keyMu               sync.Mutex
+	hookWG              sync.WaitGroup
+	shardLocks          [64]sync.Mutex
+	anchorLocks         [64]sync.Mutex
+	writeCoalescer      [64]shardCoalesceSlot
+	publicChirpMu       sync.RWMutex
+	publicChirps        map[[32]byte]struct{}
+	projCacheMu         sync.RWMutex
+	projCache           map[string]*cachedGoGitProjection
+	mergedCapMu         sync.RWMutex
+	mergedCapsules      map[string]string
+	db                  *store.DB
+	port                *chain.Port
+	groups              *bstack.GroupRegistry
+	lattice             *lattice.Manager
+	objects             bstack.ObjectStore
+	policyText          string
+	policyCommit        *policy.PolicyCommitment
+	policyRef           *reasoning.FragmentRef
+	rules               []string
+	committedRules      []reasoning.CommittedRule
+	ontologyHead        string
+	verifyBaseURL       string
+	modelID             reasoning.ModelIdentity
+	bus                 *eventbus.Bus
+	hooks               Hooks
+	onRemember          func(shard string)
+	onSupersede         func(ev SupersessionEvent)
+	anchorHoldMu        sync.RWMutex
+	anchorHoldFn        func(space string, seq int64) bool
 	sponsorMu           sync.RWMutex
 	sponsorNotarizeURLs []string
 	sponsorHTTP         *http.Client
-	revMu              sync.RWMutex
-	revocationSMT      *core.SparseMerkleTree
-	auditMu            sync.RWMutex
-	auditStreamName    string
-	auditStream        *bstack.BlogsStreamProducer
-	auditPublish       func(ctx context.Context, topic string, beef []byte) error
-	spvBatchCacheMu    sync.RWMutex
-	spvBatchCache      map[string]*cachedVerifiedRecallBatch
-	spvBatchSF         singleflight.Group
-	unattendedMode     bool
+	revMu               sync.RWMutex
+	revocationSMT       *merkle.SparseMerkleTree
+	auditMu             sync.RWMutex
+	auditStreamName     string
+	auditStream         *bstack.BlogsStreamProducer
+	auditPublish        func(ctx context.Context, topic string, beef []byte) error
+	spvBatchCacheMu     sync.RWMutex
+	spvBatchCache       map[string]*cachedVerifiedRecallBatch
+	spvBatchSF          singleflight.Group
+	unattendedMode      bool
 }
 
 func loadPublicChirpAllowlist(db *store.DB) map[[32]byte]struct{} {

@@ -10,10 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kryptokrates/nektar-core/contracts"
-	"github.com/kryptokrates/nektar-core/core"
-	"github.com/kryptokrates/nektar-core/store"
 	verifycore "github.com/kryptokrates/nektar-core/archive"
+	"github.com/kryptokrates/nektar-core/contracts"
+	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 type revocationMetaEntry struct {
@@ -39,8 +40,8 @@ type revocationFragmentPayload struct {
 // to its canonical 32-byte 256-bit Sparse Merkle Tree key `SHA256("nektar:smt:key:v1:" || lower(id))` (§19).
 func RevocationKeyDigest(keyID string) [32]byte { return verifycore.RevocationKeyDigest(keyID) }
 
-func replayRevocationChain(db *store.DB, stopAtRoot string) (*core.SparseMerkleTree, map[string]revocationMetaEntry, bool) {
-	smt := core.NewSparseMerkleTree()
+func replayRevocationChain(db *store.DB, stopAtRoot string) (*merkle.SparseMerkleTree, map[string]revocationMetaEntry, bool) {
+	smt := merkle.NewSparseMerkleTree()
 	meta := make(map[string]revocationMetaEntry)
 	if db == nil {
 		return smt, meta, false
@@ -79,7 +80,7 @@ func replayRevocationChain(db *store.DB, stopAtRoot string) (*core.SparseMerkleT
 	return smt, meta, pin == ""
 }
 
-func hydrateRevocationSMT(db *store.DB) *core.SparseMerkleTree {
+func hydrateRevocationSMT(db *store.DB) *merkle.SparseMerkleTree {
 	smt, _, _ := replayRevocationChain(db, "")
 	return smt
 }
@@ -87,12 +88,12 @@ func hydrateRevocationSMT(db *store.DB) *core.SparseMerkleTree {
 // RevocationSMTRoot returns the current 64-hex root of the node's 256-bit key-revocation Sparse Merkle Tree (§19).
 func (s *Service) RevocationSMTRoot() string {
 	if s == nil {
-		return core.DefaultEmptySMTRootHex()
+		return merkle.DefaultEmptySMTRootHex()
 	}
 	s.revMu.RLock()
 	defer s.revMu.RUnlock()
 	if s.revocationSMT == nil {
-		return core.DefaultEmptySMTRootHex()
+		return merkle.DefaultEmptySMTRootHex()
 	}
 	return s.revocationSMT.RootHex()
 }
@@ -115,12 +116,12 @@ func (s *Service) IsKeyRevoked(keyID string) bool {
 
 // ProveKeyRevocation returns a 256-bit Sparse Merkle inclusion (`Included == true`) or non-inclusion
 // (`Included == false`) proof for keyID together with the corresponding SMT root hex (§19).
-func (s *Service) ProveKeyRevocation(keyID string) (*core.SMTProof, string) {
+func (s *Service) ProveKeyRevocation(keyID string) (*merkle.SMTProof, string) {
 	kd := RevocationKeyDigest(keyID)
 	s.revMu.RLock()
 	defer s.revMu.RUnlock()
 	if s.revocationSMT == nil {
-		empty := core.NewSparseMerkleTree()
+		empty := merkle.NewSparseMerkleTree()
 		return empty.Prove(kd), empty.RootHex()
 	}
 	return s.revocationSMT.Prove(kd), s.revocationSMT.RootHex()
@@ -170,7 +171,7 @@ func (s *Service) revokeKeyAt(ctx context.Context, keyID, reason string, now, ro
 
 	s.revMu.Lock()
 	if s.revocationSMT == nil {
-		s.revocationSMT = core.NewSparseMerkleTree()
+		s.revocationSMT = merkle.NewSparseMerkleTree()
 	}
 	s.revocationSMT.Update(kd, val)
 	newRoot = s.revocationSMT.RootHex()
@@ -244,7 +245,7 @@ func (s *Service) IsKeyValidAtUnderRoot(keyID string, signedAtUnix int64, pinned
 	}
 	pin := strings.ToLower(strings.TrimSpace(pinnedSMTRoot))
 	if pin != "" && s.db != nil {
-		if strings.EqualFold(pin, core.DefaultEmptySMTRootHex()) {
+		if strings.EqualFold(pin, merkle.DefaultEmptySMTRootHex()) {
 			return s.isIncomingKeyWithinHorizon(clean, signedAtUnix)
 		}
 		snapSMT, snapMeta, okSnap := replayRevocationChain(s.db, pin)

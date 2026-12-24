@@ -7,9 +7,11 @@ import (
 	"github.com/lightwebinc/bcommon/cbor"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
-func encodeRoyaltySplitsCBOR(splits []core.PayeeShare) []cbor.Value {
+func encodeRoyaltySplitsCBOR(splits []protocol.PayeeShare) []cbor.Value {
 	out := make([]cbor.Value, len(splits))
 	for i, sp := range splits {
 		out[i] = cbor.Map{
@@ -21,12 +23,12 @@ func encodeRoyaltySplitsCBOR(splits []core.PayeeShare) []cbor.Value {
 	return out
 }
 
-func decodeRoyaltySplitsCBOR(raw cbor.Value) ([]core.PayeeShare, error) {
+func decodeRoyaltySplitsCBOR(raw cbor.Value) ([]protocol.PayeeShare, error) {
 	arr, okArr := raw.([]cbor.Value)
 	if !okArr {
 		return nil, fmt.Errorf("bstack: offer royaltySplits expected array, got %T", raw)
 	}
-	out := make([]core.PayeeShare, len(arr))
+	out := make([]protocol.PayeeShare, len(arr))
 	for i, item := range arr {
 		sm, _, sErr := core.SplitCBORMap(item, map[uint64]struct{}{1: {}, 2: {}, 3: {}})
 		if sErr != nil {
@@ -38,7 +40,7 @@ func decodeRoyaltySplitsCBOR(raw cbor.Value) ([]core.PayeeShare, error) {
 		if pErr != nil || bErr != nil || rErr != nil {
 			return nil, fmt.Errorf("bstack: offer royaltySplits[%d] invalid fields", i)
 		}
-		out[i] = core.PayeeShare{RecipientPubHex: pub, Bps: uint32(bps), Role: role} // #nosec G115 -- bps bounded <= 10000
+		out[i] = protocol.PayeeShare{RecipientPubHex: pub, Bps: uint32(bps), Role: role} // #nosec G115 -- bps bounded <= 10000
 	}
 	return out, nil
 }

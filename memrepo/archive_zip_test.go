@@ -11,10 +11,10 @@ import (
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
+	verifycore "github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/store"
-	verifycore "github.com/kryptokrates/nektar-core/archive"
 )
 
 func mutateZIPEntry(t *testing.T, zipBytes []byte, mutateFn func(name string, data []byte) ([]byte, bool), injectName string, injectData []byte) []byte {

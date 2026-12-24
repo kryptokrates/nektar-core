@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // TracePayloadRow stores a Zstd-compressed (and by default CLKA-encrypted) side-payload
@@ -94,7 +96,7 @@ func parseDerivedFromRef(defaultShard, raw string) (parentShard string, parentSe
 	if s == "" {
 		return "", 0, "", false
 	}
-	if err := core.ValidateUUIDv7(strings.ToLower(s)); err == nil {
+	if err := protocol.ValidateUUIDv7(strings.ToLower(s)); err == nil {
 		return "", 0, strings.ToLower(s), true
 	}
 	if idx := strings.LastIndexByte(s, '#'); idx >= 0 {

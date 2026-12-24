@@ -269,7 +269,7 @@ func TestReceiptSigningTokensDerivationsAndDelegations(t *testing.T) {
 			Decision:  "approve:4000",
 			Signature: hex.EncodeToString(delSig.Serialize()),
 		}},
-		Payment: &PaymentSummary{TxID: strings.Repeat("f", 64), AmountSats: 100, PayTo: "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", InvoiceID: "inv-1"},
+		Payment:   &PaymentSummary{TxID: strings.Repeat("f", 64), AmountSats: 100, PayTo: "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", InvoiceID: "inv-1"},
 		IssuerPub: issuerPub,
 	}
 

@@ -13,6 +13,8 @@ import (
 	reasoning "github.com/kryptokrates/nektar-core/receipt"
 	"github.com/kryptokrates/nektar-core/store"
 	"strings"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // GroundedAnswerInput requests a grounded, receipt-backed answer from claims citing memory fragments.
@@ -94,7 +96,7 @@ func verifyStoredFragmentLeaf(r store.FragmentRecord) bool {
 		if len(transBytes) != 32 {
 			return false
 		}
-		want := core.ToHex(core.ComputeTraceLeafEnvelope(hdpBytes, core.SHA256(r.Ciphertext), transBytes))
+		want := core.ToHex(protocol.ComputeTraceLeafEnvelope(hdpBytes, core.SHA256(r.Ciphertext), transBytes))
 		return strings.EqualFold(want, r.Leaf)
 	}
 	var deltaBytes []byte
@@ -205,7 +207,7 @@ func (s *Service) signAndCommitReceipt(
 		return "", "", "", fmt.Errorf("memory: load receipt signing key: %w", pErr)
 	}
 	if s.port != nil {
-		if n := core.NormalizeNetwork(s.port.Network()); n == "main" || n == "testnet" {
+		if n := protocol.NormalizeNetwork(s.port.Network()); n == "main" || n == "testnet" {
 			rcp.Network = n
 		}
 	}

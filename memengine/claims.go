@@ -8,33 +8,35 @@ import (
 	"sort"
 	"strings"
 
+	verifycore "github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/core"
 	policy "github.com/kryptokrates/nektar-core/guard"
 	reasoning "github.com/kryptokrates/nektar-core/receipt"
 	"github.com/kryptokrates/nektar-core/store"
-	verifycore "github.com/kryptokrates/nektar-core/archive"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // ClaimSpec supplies an explicit atomic claim (and optional per-claim AORG premises or typed assertion) to Remember.
 type ClaimSpec struct {
-	Text      string                   `json:"text"`
-	Literal   string                   `json:"literal,omitempty"`
-	Premises  []core.RefinementEdge    `json:"premises,omitempty"`
-	Assertion *core.CanonicalAssertion `json:"assertion,omitempty"`
+	Text      string                       `json:"text"`
+	Literal   string                       `json:"literal,omitempty"`
+	Premises  []core.RefinementEdge        `json:"premises,omitempty"`
+	Assertion *protocol.CanonicalAssertion `json:"assertion,omitempty"`
 }
 
 // RecalledClaim represents one atomic assertion inside a RecalledFragment with its live AORG validity status.
 type RecalledClaim struct {
-	Index        int                      `json:"index"`
-	Text         string                   `json:"text"`
-	Literal      string                   `json:"literal,omitempty"`
-	ClaimHash    string                   `json:"claimHash"`
-	Assertion    *core.CanonicalAssertion `json:"assertion,omitempty"`
-	StartOffset  int                      `json:"startOffset"`
-	EndOffset    int                      `json:"endOffset"`
-	Active       bool                     `json:"active"`
-	SupersededBy string                   `json:"supersededBy,omitempty"`
-	Contradicted string                   `json:"contradicted,omitempty"`
+	Index        int                          `json:"index"`
+	Text         string                       `json:"text"`
+	Literal      string                       `json:"literal,omitempty"`
+	ClaimHash    string                       `json:"claimHash"`
+	Assertion    *protocol.CanonicalAssertion `json:"assertion,omitempty"`
+	StartOffset  int                          `json:"startOffset"`
+	EndOffset    int                          `json:"endOffset"`
+	Active       bool                         `json:"active"`
+	SupersededBy string                       `json:"supersededBy,omitempty"`
+	Contradicted string                       `json:"contradicted,omitempty"`
 }
 
 // DisclosedClaimOpening accompanies a SelectiveDisclosureProof for an MPE "claim/<04d>" field,
@@ -45,23 +47,23 @@ type DisclosedClaimOpening = verifycore.DisclosedClaimOpening
 // carrying the typed CanonicalAssertion and (for CLKA/Borg-encrypted fragments) its per-claim PRF blinding token B_k.
 type DisclosedAssertionOpening = verifycore.DisclosedAssertionOpening
 
-func populateCompiledAssertions(claims []core.AtomicClaim) []core.AtomicClaim {
+func populateCompiledAssertions(claims []protocol.AtomicClaim) []protocol.AtomicClaim {
 	for i := range claims {
 		if claims[i].Assertion != nil {
-			norm := core.NormalizeAssertion(*claims[i].Assertion)
+			norm := protocol.NormalizeAssertion(*claims[i].Assertion)
 			norm.Index = claims[i].Index
-			norm.AssertionHash = core.ComputeAssertionHash(norm)
+			norm.AssertionHash = protocol.ComputeAssertionHash(norm)
 			claims[i].Assertion = &norm
 		}
 	}
 	return claims
 }
 
-func attachShardSeqEvidenceRefs(shard string, seq int64, claims []core.AtomicClaim) []core.AtomicClaim {
+func attachShardSeqEvidenceRefs(shard string, seq int64, claims []protocol.AtomicClaim) []protocol.AtomicClaim {
 	if len(claims) == 0 || strings.TrimSpace(shard) == "" || seq <= 0 {
 		return claims
 	}
-	out := make([]core.AtomicClaim, len(claims))
+	out := make([]protocol.AtomicClaim, len(claims))
 	copy(out, claims)
 	for i := range out {
 		if out[i].Assertion == nil {
@@ -128,7 +130,7 @@ func (v FragmentValidity) HasPartialClaimInvalidation() bool {
 	return len(v.ClaimSupersededBy) > 0 || len(v.ClaimContradictedBy) > 0
 }
 
-func resolveStoredClaimRowText(row store.FragmentClaimRow, plain []byte, segmented []core.AtomicClaim) string {
+func resolveStoredClaimRowText(row store.FragmentClaimRow, plain []byte, segmented []protocol.AtomicClaim) string {
 	if row.Text != "" || len(plain) == 0 {
 		return row.Text
 	}
@@ -144,7 +146,7 @@ func resolveStoredClaimRowText(row store.FragmentClaimRow, plain []byte, segment
 // reconstructFragmentAtomicClaims rebuilds the canonical ordered AtomicClaims for r from persisted
 // fragment_claims rows (re-slicing decrypted plain bytes for CLKA/Borg fragments where SQLite stores zero plaintext)
 // or falls back to deterministic SegmentAtomicClaims on legacy fragments.
-func (s *Service) reconstructFragmentAtomicClaims(r store.FragmentRecord, plain []byte) []core.AtomicClaim {
+func (s *Service) reconstructFragmentAtomicClaims(r store.FragmentRecord, plain []byte) []protocol.AtomicClaim {
 	if IsSystemShard(r.Shard) {
 		return nil
 	}
@@ -152,15 +154,15 @@ func (s *Service) reconstructFragmentAtomicClaims(r store.FragmentRecord, plain 
 	if s != nil && s.db != nil {
 		rows, err := s.db.ListFragmentClaims(r.Shard, r.Seq)
 		if err == nil && len(rows) > 0 {
-			segmented := core.SegmentAtomicClaims(plainStr)
-			out := make([]core.AtomicClaim, 0, len(rows))
+			segmented := protocol.SegmentAtomicClaims(plainStr)
+			out := make([]protocol.AtomicClaim, 0, len(rows))
 			for _, row := range rows {
 				txt := resolveStoredClaimRowText(row, plain, segmented)
-				var assertion *core.CanonicalAssertion
+				var assertion *protocol.CanonicalAssertion
 				if strings.TrimSpace(row.AssertionJSON) != "" {
-					var parsed core.CanonicalAssertion
+					var parsed protocol.CanonicalAssertion
 					if uErr := json.Unmarshal([]byte(row.AssertionJSON), &parsed); uErr == nil {
-						norm := core.NormalizeAssertion(parsed)
+						norm := protocol.NormalizeAssertion(parsed)
 						assertion = &norm
 					}
 				}
@@ -169,7 +171,7 @@ func (s *Service) reconstructFragmentAtomicClaims(r store.FragmentRecord, plain 
 					cp.EvidenceRef = fmt.Sprintf("%s#%d#%d", r.Shard, r.Seq, row.ClaimIdx)
 					assertion = &cp
 				}
-				out = append(out, core.AtomicClaim{
+				out = append(out, protocol.AtomicClaim{
 					Index:       row.ClaimIdx,
 					Text:        txt,
 					StartOffset: row.StartOffset,
@@ -185,7 +187,7 @@ func (s *Service) reconstructFragmentAtomicClaims(r store.FragmentRecord, plain 
 	if strings.TrimSpace(plainStr) == "" {
 		return nil
 	}
-	return attachShardSeqEvidenceRefs(r.Shard, r.Seq, populateCompiledAssertions(core.SegmentAtomicClaims(plainStr)))
+	return attachShardSeqEvidenceRefs(r.Shard, r.Seq, populateCompiledAssertions(protocol.SegmentAtomicClaims(plainStr)))
 }
 
 func (s *Service) knownClaimCount(shard string, seq int64, outgoing []core.RefinementEdge) int {
@@ -194,7 +196,7 @@ func (s *Service) knownClaimCount(shard string, seq int64, outgoing []core.Refin
 			return len(rows)
 		}
 		if rec, err := s.db.GetFragment(shard, seq); err == nil && !rec.Forgotten && len(rec.Data) > 0 {
-			if seg := core.SegmentAtomicClaims(string(rec.Data)); len(seg) > 0 {
+			if seg := protocol.SegmentAtomicClaims(string(rec.Data)); len(seg) > 0 {
 				return len(seg)
 			}
 		}
@@ -525,7 +527,7 @@ func projectActiveRecalledText(rawText string, claims []RecalledClaim, val Fragm
 }
 
 func buildHistoricalRecalledClaims(text string) []RecalledClaim {
-	atomic := populateCompiledAssertions(core.SegmentAtomicClaims(text))
+	atomic := populateCompiledAssertions(protocol.SegmentAtomicClaims(text))
 	if len(atomic) == 0 {
 		return nil
 	}
@@ -547,14 +549,14 @@ func buildHistoricalRecalledClaims(text string) []RecalledClaim {
 
 // InspectDashboardFragmentClaims resolves AORG vertex kind, committed provenance edges, and live
 // per-claim validity annotations for dashboard feed / inspector views (passing empty plain when encrypted/redacted).
-func (s *Service) InspectDashboardFragmentClaims(r store.FragmentRecord, plain string) (core.AORGKind, []RecalledClaim, []core.RefinementEdge, string) {
+func (s *Service) InspectDashboardFragmentClaims(r store.FragmentRecord, plain string) (protocol.AORGKind, []RecalledClaim, []core.RefinementEdge, string) {
 	var refines []core.RefinementEdge
 	if len(r.Provenance) > 0 {
 		if prov, pErr := core.ParseProvenance(r.Provenance); pErr == nil {
 			refines = prov.Refines
 		}
 	}
-	kind := core.ClassifyAORGKind(refines)
+	kind := protocol.ClassifyAORGKind(refines)
 	if strings.TrimSpace(plain) == "" || IsSystemShard(r.Shard) {
 		return kind, nil, refines, plain
 	}
@@ -646,7 +648,7 @@ func (s *Service) ProveFragmentClaimsAuthorized(ctx context.Context, shard strin
 	}
 	fields := make([]string, len(normIdx))
 	for i, idx := range normIdx {
-		fields[i] = core.MPEClaimKey(idx)
+		fields[i] = protocol.MPEClaimKey(idx)
 	}
 	return s.ProveFragmentFieldsAuthorized(ctx, shard, seq, fields, principal)
 }
@@ -661,8 +663,8 @@ func (s *Service) ProveFragmentClaimsAndAssertionsAuthorized(ctx context.Context
 	fields := make([]string, len(normIdx))
 	optAssertFields := make([]string, len(normIdx))
 	for i, idx := range normIdx {
-		fields[i] = core.MPEClaimKey(idx)
-		optAssertFields[i] = core.MPEAssertionKey(idx)
+		fields[i] = protocol.MPEClaimKey(idx)
+		optAssertFields[i] = protocol.MPEAssertionKey(idx)
 	}
 	return s.proveFragmentFieldsWithOptionalAuthorized(ctx, shard, seq, fields, optAssertFields, principal)
 }

@@ -13,7 +13,7 @@ import (
 
 	"github.com/lightwebinc/bstore/backend"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // NativeBackendStore adapts Lightweb's stock content-addressed `bstore/backend.Native`
@@ -88,7 +88,7 @@ func (s *NativeBackendStore) PutObject(hash [32]byte, data []byte) error {
 	if s.native.Has(hash) {
 		return nil
 	}
-	if err := core.CheckDiskCircuitBreaker(s.dir, 256<<20, 0.02); err != nil {
+	if err := sysutil.CheckDiskCircuitBreaker(s.dir, 256<<20, 0.02); err != nil {
 		return err
 	}
 	s.mu.Lock()

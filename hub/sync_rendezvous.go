@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	syncRendezvousTTL           = 2 * time.Minute
-	syncRendezvousMaxCardBytes  = 4 << 10 // 4 KiB max encrypted ICE signaling card
-	syncRendezvousMaxPerGroup   = 16
-	syncRendezvousMaxGroups     = 8192
+	syncRendezvousTTL          = 2 * time.Minute
+	syncRendezvousMaxCardBytes = 4 << 10 // 4 KiB max encrypted ICE signaling card
+	syncRendezvousMaxPerGroup  = 16
+	syncRendezvousMaxGroups    = 8192
 )
 
 // SyncRendezvousCard is one ephemeral, RAM-only, E2E-encrypted ICE signaling knock stored

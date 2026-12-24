@@ -23,11 +23,11 @@ const (
 	DefaultTURNMinPort = uint16(49152)
 	DefaultTURNMaxPort = uint16(49652)
 
-	defaultTURNRealm       = "nektar.run"
-	defaultTURNMaxAllocs   = 256
-	defaultTURNCredTTL     = time.Hour
-	minTURNCredTTL         = time.Minute
-	maxTURNCredTTL         = 4 * time.Hour
+	defaultTURNRealm     = "nektar.run"
+	defaultTURNMaxAllocs = 256
+	defaultTURNCredTTL   = time.Hour
+	minTURNCredTTL       = time.Minute
+	maxTURNCredTTL       = 4 * time.Hour
 )
 
 var (

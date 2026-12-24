@@ -6,6 +6,8 @@ import (
 	"github.com/kryptokrates/nektar-core/core"
 	"strconv"
 	"strings"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 func compileDecideBlock(lineNum int, blk *core.CanonicalProvenanceBlock, kv map[string]string, unit *CompiledUnit) error {
@@ -23,7 +25,7 @@ func compileDecideBlock(lineNum int, blk *core.CanonicalProvenanceBlock, kv map[
 	if len(what) > 7 && strings.EqualFold(what[:7], "retire ") {
 		return nil
 	}
-	unit.Assertions = append(unit.Assertions, core.CanonicalAssertion{
+	unit.Assertions = append(unit.Assertions, protocol.CanonicalAssertion{
 		Subject:    subj,
 		Predicate:  "decided",
 		Object:     what,
@@ -39,7 +41,7 @@ func compileLessonBlock(blk *core.CanonicalProvenanceBlock, kv map[string]string
 		return nil
 	}
 	summary := strings.TrimSpace(firstNonEmpty(bodyProse, kv["summary"], kv["type"], "recorded"))
-	unit.Assertions = append(unit.Assertions, core.CanonicalAssertion{
+	unit.Assertions = append(unit.Assertions, protocol.CanonicalAssertion{
 		Subject:    cleanEntityName(lid),
 		Predicate:  "learned_lesson",
 		Object:     summary,
@@ -298,7 +300,7 @@ func compileExcludeBlock(lineNum int, blk *core.CanonicalProvenanceBlock, kv map
 	}
 	if left := strings.TrimSpace(kv["left"]); left != "" && !strings.EqualFold(left, "none") {
 		if strings.EqualFold(strings.TrimSpace(kv["conf"]), "confirmed") || core.IsOwnerProvenanceSource(kv["by"]) {
-			unit.Assertions = append(unit.Assertions, core.CanonicalAssertion{
+			unit.Assertions = append(unit.Assertions, protocol.CanonicalAssertion{
 				Subject:    entity,
 				Predicate:  "excluded_winner",
 				Object:     left,

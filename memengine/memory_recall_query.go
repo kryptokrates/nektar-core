@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 // logAccessEvent records access-audit telemetry in memory / LightBSV `blogs`, and persists a signed
@@ -258,7 +260,7 @@ func (s *Service) buildVerifiedRecallBatch(bk recallBatchKey, wantRootHex string
 		}
 		leavesBytes = append(leavesBytes, lb)
 	}
-	tree, err := core.BuildTree(leavesBytes)
+	tree, err := merkle.BuildTree(leavesBytes)
 	if err != nil || !strings.EqualFold(core.ToHex(tree.Root), wantRootHex) {
 		return nil
 	}
@@ -620,7 +622,7 @@ func (s *Service) proveWithMemo(ctx context.Context, shard string, seq int64, pr
 		}
 		leaves[i] = lb
 	}
-	mp, err := core.ComputeMerkleProof(leaves, rec.LeafIndex)
+	mp, err := merkle.ComputeMerkleProof(leaves, rec.LeafIndex)
 	if err != nil {
 		return nil, nil, memo, err
 	}

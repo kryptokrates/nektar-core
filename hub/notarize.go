@@ -23,13 +23,16 @@ import (
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
 	nwallet "github.com/kryptokrates/nektar-core/wallet"
+
+	"github.com/kryptokrates/nektar-core/merkle"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 const (
-	defaultNotarizeBatchWindow         = 20 * time.Second
-	maxNotarizeBatchLeaves             = 512
-	maxNotarizeProofCache              = 4096
-	minSponsoredNotarizeSpendableSats  = 280
+	defaultNotarizeBatchWindow        = 20 * time.Second
+	maxNotarizeBatchLeaves            = 512
+	maxNotarizeProofCache             = 4096
+	minSponsoredNotarizeSpendableSats = 280
 )
 
 var errNotarizerInsufficientFunds = errors.New("wallet: insufficient spendable funds")
@@ -179,14 +182,14 @@ func validateNotarizeRootRequest(body []byte) (NotarizeRootRequest, []byte, erro
 	if req.SpaceBatchSize == 0 || req.SpaceBatchSize > contracts.MaxMerkleBatchSize {
 		return req, nil, errors.New("spaceBatchSize out of bounds")
 	}
-	digest, err := core.SponsoredSpaceBatchDigest(req.SpaceMerkleRoot, req.SpaceBatchSize)
+	digest, err := protocol.SponsoredSpaceBatchDigest(req.SpaceMerkleRoot, req.SpaceBatchSize)
 	if err != nil {
 		return req, nil, err
 	}
 	if err := core.FastVerifyStrictHex(req.SubmitterPub, req.SpaceBatchSig, digest); err != nil {
 		return req, nil, fmt.Errorf("spaceBatchSig verification failed: %w", err)
 	}
-	hubLeafBytes, err := core.ComputeHubNotarizeLeaf(req.SpaceMerkleRoot, req.SubmitterPub)
+	hubLeafBytes, err := protocol.ComputeHubNotarizeLeaf(req.SpaceMerkleRoot, req.SubmitterPub)
 	if err != nil {
 		return req, nil, err
 	}
@@ -375,7 +378,7 @@ func anchorHubNotarizeBatch(
 	for i, it := range items {
 		leaves[i] = it.hubLeafBytes
 	}
-	tree, err := core.BuildTree(leaves)
+	tree, err := merkle.BuildTree(leaves)
 	if err != nil {
 		return nil, nil, nil, "", nil, err
 	}
@@ -392,7 +395,7 @@ func anchorHubNotarizeBatch(
 	nVal := uint64(0)
 	prevRp := core.Zero32Bytes()
 	prevStateQ := core.Zero32Bytes()
-	mmr, _ := core.NewMMR(nil)
+	mmr, _ := merkle.NewMMR(nil)
 	method := "genesis"
 	useAppend := prevTx != nil && prevSt != nil && prevSt.Shard == shardID && port.CanSignCovenantPKH(ctx, prevSt.OwnerPKH)
 	if useAppend {
@@ -550,7 +553,7 @@ func buildHubNotarizeResponses(
 ) ([]NotarizeRootResponse, error) {
 	out := make([]NotarizeRootResponse, len(items))
 	for i, it := range items {
-		mp, pErr := core.ComputeMerkleProof(leaves, i)
+		mp, pErr := merkle.ComputeMerkleProof(leaves, i)
 		if pErr != nil {
 			return nil, pErr
 		}

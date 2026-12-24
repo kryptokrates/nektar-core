@@ -84,13 +84,13 @@ type MeshConfig struct {
 	ListenAddr        string        // UDP listen addr for direct QUIC (default ":0")
 	AllowFallbackPort bool          // if ListenAddr is busy, fall back cleanly to ephemeral ":0"
 	LANMulticast      string        // LAN multicast addr (default DefaultLANMulticastAddr)
-	LANUnicastDsts   []string      // optional direct UDP peers for deterministic tests
-	DisableLAN       bool          // disable LAN multicast beacons
-	DisablePortMap   bool          // disable UPnP/NAT-PMP port mapping (e.g. in tests)
-	DisableRoamWatch bool          // disable background network-roam/sleep-wake monitor
-	RoamCheckPeriod  time.Duration // interval for interface/clock-jump check (default 5s)
-	AllowLoopback    bool          // allow loopback ICE candidates (for tests)
-	STUNURLs         []string      // explicit STUN/TURN URLs (in addition to Hub hosts:3478)
+	LANUnicastDsts    []string      // optional direct UDP peers for deterministic tests
+	DisableLAN        bool          // disable LAN multicast beacons
+	DisablePortMap    bool          // disable UPnP/NAT-PMP port mapping (e.g. in tests)
+	DisableRoamWatch  bool          // disable background network-roam/sleep-wake monitor
+	RoamCheckPeriod   time.Duration // interval for interface/clock-jump check (default 5s)
+	AllowLoopback     bool          // allow loopback ICE candidates (for tests)
+	STUNURLs          []string      // explicit STUN/TURN URLs (in addition to Hub hosts:3478)
 }
 
 // MeshStatus snapshots live direct P2P GASP metrics for CLI, Console, and `/nektar sync`.
@@ -118,21 +118,21 @@ type Mesh struct {
 	serverTLS *tls.Config
 	clientTLS *tls.Config
 
-	udpConn   net.PacketConn
-	quicTr    *quic.Transport
-	quicLn    *quic.Listener
-	quicPort  int
-	portMap   *PortMapper
-	lanDisc   *LANDiscovery
+	udpConn  net.PacketConn
+	quicTr   *quic.Transport
+	quicLn   *quic.Listener
+	quicPort int
+	portMap  *PortMapper
+	lanDisc  *LANDiscovery
 
-	mu           sync.RWMutex
-	sessions     map[string]*peerSession // peerSessionKey(deviceID, pubHex) -> active direct QUIC GASP session
-	dialAttempt  map[string]time.Time
-	iceWaiters   map[string]chan ICECard // sessionID -> answer card waiter
-	iceHandled   map[string]time.Time    // offer sessionID -> handled time
-	lastAuthErr  string
-	turnCacheMu  sync.Mutex
-	turnCache    []TURNServerSpec
+	mu          sync.RWMutex
+	sessions    map[string]*peerSession // peerSessionKey(deviceID, pubHex) -> active direct QUIC GASP session
+	dialAttempt map[string]time.Time
+	iceWaiters  map[string]chan ICECard // sessionID -> answer card waiter
+	iceHandled  map[string]time.Time    // offer sessionID -> handled time
+	lastAuthErr string
+	turnCacheMu sync.Mutex
+	turnCache   []TURNServerSpec
 
 	directBytesSent     atomic.Uint64
 	directBytesRecv     atomic.Uint64

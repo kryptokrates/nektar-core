@@ -16,6 +16,8 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 const recoverySharePrefix = "nktshare1"
@@ -71,7 +73,7 @@ func SplitRecoverySeed(secret []byte, threshold, total int, network string) ([]s
 	if threshold < 2 || total < threshold || total > 16 {
 		return nil, fmt.Errorf("wallet: invalid threshold %d of %d (require 2 <= threshold <= total <= 16)", threshold, total)
 	}
-	spec := core.SpecForNetwork(network)
+	spec := protocol.SpecForNetwork(network)
 	netTag := spec.Short // "main" | "test" | "reg"
 
 	shareBytes := make([][]byte, total)
@@ -112,7 +114,7 @@ func CombineRecoverySeed(shares []string, expectedNetwork string) ([]byte, error
 	}
 	wantNet := ""
 	if strings.TrimSpace(expectedNetwork) != "" {
-		wantNet = core.SpecForNetwork(expectedNetwork).Short
+		wantNet = protocol.SpecForNetwork(expectedNetwork).Short
 	}
 
 	type parsedShare struct {
@@ -136,12 +138,12 @@ func CombineRecoverySeed(shares []string, expectedNetwork string) ([]byte, error
 		}
 		netTag := parts[1]
 		if wantNet != "" && wantNet != "mem" && netTag != "mem" && netTag != wantNet {
-			return nil, fmt.Errorf("%w: recovery share network %q does not match target network %q", core.ErrCrossNetworkWIF, netTag, wantNet)
+			return nil, fmt.Errorf("%w: recovery share network %q does not match target network %q", protocol.ErrCrossNetworkWIF, netTag, wantNet)
 		}
 		if shareNet == "" {
 			shareNet = netTag
 		} else if shareNet != netTag {
-			return nil, fmt.Errorf("%w: mixed networks (%q vs %q) in recovery shares", core.ErrCrossNetworkWIF, shareNet, netTag)
+			return nil, fmt.Errorf("%w: mixed networks (%q vs %q) in recovery shares", protocol.ErrCrossNetworkWIF, shareNet, netTag)
 		}
 		xInt, xErr := strconv.Atoi(parts[2])
 		tInt, tErr := strconv.Atoi(parts[3])
@@ -259,7 +261,7 @@ func RestoreIdentityFromShares(walletDir, network string, shares []string, overw
 			return "", fmt.Errorf("wallet: %s already contains a different identity (%s); pass --overwrite to replace", idPath, exPub)
 		}
 	}
-	mainnet := core.NormalizeNetwork(network) == "main"
+	mainnet := protocol.NormalizeNetwork(network) == "main"
 	doc := identityFile{WIF: EncodeWIFForNetwork(priv, mainnet)}
 	rawJSON, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {

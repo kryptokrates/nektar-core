@@ -18,6 +18,8 @@ import (
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 func verifyPlaintextBlobContent(b BlobObject, opts CapsuleVerifyOpts, rep *CapsuleVerifyReport) bool {
@@ -340,7 +342,7 @@ func (cur *anchorChainCursor) verifyLink(
 ) string {
 	if idx == 0 && cur.isIncremental && cur.prevAnchorTx == nil {
 		// Standalone incremental checkpoint: verify MMR append-only consistency from BaseMmrRoot -> st.MmrRoot.
-		if err := core.VerifyMMRConsistency(cap.BaseMmrRoot, st.MmrRoot, cap.AnchorConsistency); err != nil {
+		if err := merkle.VerifyMMRConsistency(cap.BaseMmrRoot, st.MmrRoot, cap.AnchorConsistency); err != nil {
 			return fmt.Sprintf("anchor n=%d MMR consistency proof invalid: %v", a.N, err)
 		}
 		return ""
@@ -475,7 +477,7 @@ func verifyCapsuleAnchors(
 					rep.Reason = fmt.Sprintf("incremental sponsored capsule at anchor n=%d missing MMR consistency proof", a.N)
 					return nil //nolint:nilerr // verification failure is communicated via rep.OK=false
 				}
-				if cErr := core.VerifyMMRConsistency(cap.BaseMmrRoot, mmrBytes, cap.AnchorConsistency); cErr != nil {
+				if cErr := merkle.VerifyMMRConsistency(cap.BaseMmrRoot, mmrBytes, cap.AnchorConsistency); cErr != nil {
 					rep.OK = false
 					rep.Reason = fmt.Sprintf("anchor n=%d sponsored MMR consistency proof invalid: %v", a.N, cErr)
 					return nil
@@ -623,7 +625,7 @@ func verifyBatchFullLeaves(n int64, anc store.BatchAnchor, batchMap map[int]stri
 		ordered[idx] = lb
 		verifiedLeaves[lHex] = true
 	}
-	rebuiltRoot, err := core.MerkleRoot(ordered)
+	rebuiltRoot, err := merkle.MerkleRoot(ordered)
 	if err != nil || !strings.EqualFold(hex.EncodeToString(rebuiltRoot), anc.RootHex) {
 		rep.OK = false
 		rep.Reason = fmt.Sprintf("batch n=%d fragment leaves Merkle root mismatches anchor R", n)

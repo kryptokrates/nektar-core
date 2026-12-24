@@ -8,8 +8,9 @@ import (
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/chain"
 	"github.com/kryptokrates/nektar-core/contracts"
-	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/store"
+
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 func newTestMemoryForChain(t *testing.T) *Service {
@@ -95,7 +96,7 @@ func TestPerFragmentHashChainAndTamperDetection(t *testing.T) {
 	// Tampering with a disclosed metadata field MUST fail offline verification!
 	badFP := *fp
 	badProof := *fp.Proof
-	badProof.Fields = append([]core.DisclosedField(nil), fp.Proof.Fields...)
+	badProof.Fields = append([]merkle.DisclosedField(nil), fp.Proof.Fields...)
 	badProof.Fields[0].Value = []byte("forged-class")
 	badFP.Proof = &badProof
 	if vr := contracts.VerifyAnchoredMPEProof(ctx, badFP.HDP, badFP.CiphertextHash, badFP.ContentSHA256, badFP.FieldsRoot, badFP.CommitHash, badFP.TransitionHash, badFP.Proof, *badFP.ProofBundle, svc.port.Tracker(), contracts.LeafGovernanceMeta{RecordClass: badFP.RecordClass, Level: badFP.Level, Public: badFP.Public, Tainted: badFP.Tainted, Distilled: badFP.Distilled, DeltaPatchHash: badFP.DeltaPatchHash}); vr.OK {

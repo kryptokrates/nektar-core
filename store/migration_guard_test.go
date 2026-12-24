@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sqliteutil"
 )
 
 func TestSQLiteDowngradeGuardAndPreUpgradeSnapshot(t *testing.T) {
@@ -61,7 +61,7 @@ func TestSQLiteDowngradeGuardAndPreUpgradeSnapshot(t *testing.T) {
 	}
 	_ = rawDB2.Close()
 
-	if _, err := Open(dbPath); !errors.Is(err, core.ErrDatabaseNewerThanBinary) {
+	if _, err := Open(dbPath); !errors.Is(err, sqliteutil.ErrDatabaseNewerThanBinary) {
 		t.Fatalf("expected ErrDatabaseNewerThanBinary on newer schema, got %v", err)
 	}
 
@@ -74,7 +74,7 @@ func TestSQLiteDowngradeGuardAndPreUpgradeSnapshot(t *testing.T) {
 	defer rdb.Close()
 	_, _ = rdb.Exec(`CREATE TABLE items (k TEXT PRIMARY KEY); INSERT INTO items VALUES ('keep'); PRAGMA user_version = 1;`)
 	boom := errors.New("injected migration failure")
-	err = core.RunAtomicMigrationTx(context.Background(), rdb, "rollback.sqlite", 2, func(tx *sql.Tx) error {
+	err = sqliteutil.RunAtomicMigrationTx(context.Background(), rdb, "rollback.sqlite", 2, func(tx *sql.Tx) error {
 		_, _ = tx.Exec(`DELETE FROM items`)
 		return boom
 	})

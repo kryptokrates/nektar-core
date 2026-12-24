@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 func verifyArchiveTraceLeaf(f ArchiveFragmentProof, data, hdpBytes []byte, rep *ArchiveVerifyReport) (string, bool) {
@@ -15,12 +17,12 @@ func verifyArchiveTraceLeaf(f ArchiveFragmentProof, data, hdpBytes []byte, rep *
 		return "", false
 	}
 	if len(data) > 0 {
-		if err := core.VerifyTraceRecordPayload(data, f.Class, transBytes); err != nil {
+		if err := protocol.VerifyTraceRecordPayload(data, f.Class, transBytes); err != nil {
 			failArchive(rep, fmt.Sprintf("trace seq=%d %v", f.Seq, err))
 			return "", false
 		}
 	}
-	wantLeaf := core.ToHex(core.ComputeTraceLeafEnvelope(hdpBytes, core.ComputeEH(f.Ciphertext), transBytes))
+	wantLeaf := core.ToHex(protocol.ComputeTraceLeafEnvelope(hdpBytes, core.ComputeEH(f.Ciphertext), transBytes))
 	if !strings.EqualFold(f.Leaf, wantLeaf) {
 		failArchive(rep, fmt.Sprintf("trace seq=%d 0x02 leaf commitment mismatch", f.Seq))
 		return "", false

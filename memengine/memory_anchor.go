@@ -17,10 +17,13 @@ import (
 	"github.com/kryptokrates/nektar-core/chain"
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
-	"github.com/kryptokrates/nektar-core/memrepo"
 	policy "github.com/kryptokrates/nektar-core/guard"
+	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/store"
 	nwallet "github.com/kryptokrates/nektar-core/wallet"
+
+	"github.com/kryptokrates/nektar-core/merkle"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 func decodeHex32(s string) []byte {
@@ -357,7 +360,7 @@ func computeAnchorChainStep(anchors []store.BatchAnchor, root []byte, leafCount 
 	prevRp := core.Zero32Bytes()
 	prevStateQ := core.Zero32Bytes()
 	var nextN int64
-	mmr, _ := core.NewMMR(nil)
+	mmr, _ := merkle.NewMMR(nil)
 	for _, a := range anchors {
 		if rb := decodeHex32(a.RootHex); rb != nil {
 			_, _ = mmr.Append(rb)
@@ -397,7 +400,7 @@ func decodeUnanchoredLeaves(unanchored []store.FragmentRecord) ([][]byte, []int6
 		leaves[i] = lb
 		seqs[i] = f.Seq
 	}
-	root, err := core.MerkleRoot(leaves)
+	root, err := merkle.MerkleRoot(leaves)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -436,7 +439,7 @@ func (s *Service) ensureAdjudicationCheckpointFragmentLocked(ctx context.Context
 	if err != nil || !hasAdj {
 		return err
 	}
-	var tr core.AdjudicationTransition
+	var tr protocol.AdjudicationTransition
 	if err := json.Unmarshal(unanchoredAdj.BodyJSON, &tr); err != nil {
 		return err
 	}
@@ -463,7 +466,7 @@ func (s *Service) ensureAdjudicationCheckpointFragmentLocked(ctx context.Context
 	prov.Signature = sig
 	hdp := core.ComputeHDPV2(unanchoredAdj.BodyJSON, prov)
 	contentSHA := core.SHA256(unanchoredAdj.BodyJSON)
-	leaf := core.ComputeTraceLeafEnvelope(hdp, contentSHA, postQBytes)
+	leaf := protocol.ComputeTraceLeafEnvelope(hdp, contentSHA, postQBytes)
 	return s.db.RunRepoTx(func(rt *store.RepoTx) error {
 		_, _, aErr := rt.AppendFragment(store.FragmentRecord{
 			Shard:          shard,
@@ -776,7 +779,7 @@ func (s *Service) ProveCompactAuthorized(ctx context.Context, shard string, seq 
 		}
 		leaves[i] = lb
 	}
-	mp, err := core.ComputeMerkleProof(leaves, rec.LeafIndex)
+	mp, err := merkle.ComputeMerkleProof(leaves, rec.LeafIndex)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -791,7 +794,7 @@ func (s *Service) ProveCompactAuthorized(ctx context.Context, shard string, seq 
 	if len(anchors) == 0 {
 		return nil, nil, fmt.Errorf("memory: no anchors for shard %q", shard)
 	}
-	mmr, _ := core.NewMMR(nil)
+	mmr, _ := merkle.NewMMR(nil)
 	var target *store.BatchAnchor
 	for i := range anchors {
 		rb, rErr := hex.DecodeString(anchors[i].RootHex)
@@ -854,7 +857,7 @@ func (s *Service) ProveCompactAuthorized(ctx context.Context, shard string, seq 
 
 // ConsistencyProof constructs an O(log N) MMR consistency proof proving that shard's history at
 // anchor batch fromN (inclusive, 1-based prefix count = fromN+1) is an unmodified prefix of toN.
-func (s *Service) ConsistencyProof(shard string, fromN, toN int64) (*core.MMRConsistencyProof, error) {
+func (s *Service) ConsistencyProof(shard string, fromN, toN int64) (*merkle.MMRConsistencyProof, error) {
 	if err := ValidateShardName(shard, true); err != nil {
 		return nil, err
 	}
@@ -871,7 +874,7 @@ func (s *Service) ConsistencyProof(shard string, fromN, toN int64) (*core.MMRCon
 	if fromN < 0 || fromN > toN || int(toN) >= len(anchors) {
 		return nil, fmt.Errorf("memory: invalid consistency range [%d..%d] (anchor count %d)", fromN, toN, len(anchors))
 	}
-	mmr, _ := core.NewMMR(nil)
+	mmr, _ := merkle.NewMMR(nil)
 	for i := int64(0); i <= toN; i++ {
 		rb, rErr := hex.DecodeString(anchors[i].RootHex)
 		if rErr != nil || len(rb) != 32 {
@@ -886,7 +889,7 @@ func (s *Service) ConsistencyProof(shard string, fromN, toN int64) (*core.MMRCon
 
 // ConsistencyProofRFC9162 constructs a domain-separated RFC 9162 (CT v2.0) append-only log consistency proof
 // over shard's anchored batch roots from fromN (inclusive) to toN (inclusive).
-func (s *Service) ConsistencyProofRFC9162(shard string, fromN, toN int64) (*core.RFC9162ConsistencyBundle, error) {
+func (s *Service) ConsistencyProofRFC9162(shard string, fromN, toN int64) (*merkle.RFC9162ConsistencyBundle, error) {
 	if err := ValidateShardName(shard, true); err != nil {
 		return nil, err
 	}
@@ -911,7 +914,7 @@ func (s *Service) ConsistencyProofRFC9162(shard string, fromN, toN int64) (*core
 		}
 		entries[i] = rb
 	}
-	tr, err := core.BuildRFC9162Tree(entries)
+	tr, err := merkle.BuildRFC9162Tree(entries)
 	if err != nil {
 		return nil, err
 	}
@@ -919,7 +922,7 @@ func (s *Service) ConsistencyProofRFC9162(shard string, fromN, toN int64) (*core
 }
 
 // ShardRFC9162Checkpoint signs an RFC 9162 / Merklon-style transparency-log checkpoint over shard's anchored batch roots.
-func (s *Service) ShardRFC9162Checkpoint(ctx context.Context, shard string) (*core.RFC9162Checkpoint, error) {
+func (s *Service) ShardRFC9162Checkpoint(ctx context.Context, shard string) (*merkle.RFC9162Checkpoint, error) {
 	if err := ValidateShardName(shard, true); err != nil {
 		return nil, err
 	}
@@ -938,7 +941,7 @@ func (s *Service) ShardRFC9162Checkpoint(ctx context.Context, shard string) (*co
 		}
 		entries[i] = rb
 	}
-	tr, err := core.BuildRFC9162Tree(entries)
+	tr, err := merkle.BuildRFC9162Tree(entries)
 	if err != nil {
 		return nil, err
 	}
@@ -952,7 +955,7 @@ func (s *Service) ShardRFC9162Checkpoint(ctx context.Context, shard string) (*co
 	}
 	last := anchors[len(anchors)-1]
 	logID := fmt.Sprintf("nektar:%s:%s", s.port.Network(), shardID)
-	return core.SignRFC9162Checkpoint(core.RFC9162Checkpoint{
+	return merkle.SignRFC9162Checkpoint(merkle.RFC9162Checkpoint{
 		LogID:       logID,
 		HashAlg:     tr.HashAlg(),
 		TreeSize:    tr.Size(),

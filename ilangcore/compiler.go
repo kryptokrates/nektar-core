@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // CompilerVersion pins the deterministic iLang-to-Mangle lowering specification so offline auditors
@@ -47,18 +49,18 @@ func (o CompileOptions) provenanceSpace() string {
 // Prohibition outputs (GroundAtomsL0, LawBookRulesL0, PolicyDAGRules) are strictly segregated
 // so callers commit them at L0 (Prohibition Monotonicity).
 type CompiledUnit struct {
-	CompilerVersion   string                    `json:"compilerVersion"`
-	SourceSHA256      string                    `json:"sourceSha256"`
-	CompiledMGSHA256  string                    `json:"compiledMgSha256"`
-	Assertions        []core.CanonicalAssertion `json:"assertions,omitempty"`
-	GroundAtomsL0     []string                  `json:"groundAtomsL0,omitempty"`
-	GroundAtomsTiered []string                  `json:"groundAtomsTiered,omitempty"`
-	LawBookRulesL0    []string                  `json:"lawBookRulesL0,omitempty"`
-	LawBookRulesTier  []string                  `json:"lawBookRulesTier,omitempty"`
-	PolicyDAGRules    []string                  `json:"policyDagRules,omitempty"`
-	JudgeBlocks       []JudgeBlockFixed         `json:"judgeBlocks,omitempty"`
-	Warnings          []string                  `json:"warnings,omitempty"`
-	BlockCount        int                       `json:"blockCount"`
+	CompilerVersion   string                        `json:"compilerVersion"`
+	SourceSHA256      string                        `json:"sourceSha256"`
+	CompiledMGSHA256  string                        `json:"compiledMgSha256"`
+	Assertions        []protocol.CanonicalAssertion `json:"assertions,omitempty"`
+	GroundAtomsL0     []string                      `json:"groundAtomsL0,omitempty"`
+	GroundAtomsTiered []string                      `json:"groundAtomsTiered,omitempty"`
+	LawBookRulesL0    []string                      `json:"lawBookRulesL0,omitempty"`
+	LawBookRulesTier  []string                      `json:"lawBookRulesTier,omitempty"`
+	PolicyDAGRules    []string                      `json:"policyDagRules,omitempty"`
+	JudgeBlocks       []JudgeBlockFixed             `json:"judgeBlocks,omitempty"`
+	Warnings          []string                      `json:"warnings,omitempty"`
+	BlockCount        int                           `json:"blockCount"`
 }
 
 // AllGroundAtoms returns the deduplicated, sorted union of L0 atoms, tiered atoms, and materialized assertion atoms.
@@ -249,7 +251,7 @@ func CompileILangUnit(src string, opts CompileOptions) (*CompiledUnit, error) {
 	unit.PolicyDAGRules = dedupStringsPreserveOrder(unit.PolicyDAGRules)
 	for idx := range unit.Assertions {
 		unit.Assertions[idx].Index = idx
-		unit.Assertions[idx] = core.NormalizeAssertion(unit.Assertions[idx])
+		unit.Assertions[idx] = protocol.NormalizeAssertion(unit.Assertions[idx])
 	}
 	mgDigest := sha256.Sum256([]byte(unit.CanonicalMangleBytecode()))
 	unit.CompiledMGSHA256 = hex.EncodeToString(mgDigest[:])
@@ -445,15 +447,15 @@ func compileFactBlock(lineNum int, blk *core.CanonicalProvenanceBlock, kv map[st
 		pol = "negative"
 	}
 
-	var quals []core.AssertionQualifier
+	var quals []protocol.AssertionQualifier
 	if by := strings.TrimSpace(kv["by"]); by != "" {
-		quals = append(quals, core.AssertionQualifier{Key: "by", Value: by})
+		quals = append(quals, protocol.AssertionQualifier{Key: "by", Value: by})
 	}
 	if conf := strings.TrimSpace(kv["conf"]); conf != "" {
-		quals = append(quals, core.AssertionQualifier{Key: "conf", Value: conf})
+		quals = append(quals, protocol.AssertionQualifier{Key: "conf", Value: conf})
 	}
 
-	ca := core.CanonicalAssertion{
+	ca := protocol.CanonicalAssertion{
 		Subject:    subj,
 		Predicate:  pred,
 		Object:     obj,
@@ -506,7 +508,7 @@ func compileStateBlock(lineNum int, blk *core.CanonicalProvenanceBlock, kv map[s
 			continue
 		}
 		pred := sanitizeMangleIdent(kl, "state_attr")
-		unit.Assertions = append(unit.Assertions, core.CanonicalAssertion{
+		unit.Assertions = append(unit.Assertions, protocol.CanonicalAssertion{
 			Subject:    subj,
 			Predicate:  pred,
 			Object:     val,

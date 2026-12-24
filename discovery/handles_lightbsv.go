@@ -18,6 +18,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const (
@@ -111,7 +113,7 @@ func (s *Service) loadKnownKeysLocked() []knownkeys.Record {
 func (s *Service) saveKnownKeysLocked(recs []knownkeys.Record) error {
 	if diskPath := s.knownKeysDiskPath(); diskPath != "" {
 		if knownkeys.Save(diskPath, "# nektar known_keys v1", recs) == nil {
-			_ = core.HardenSecretFileACL(diskPath)
+			_ = sysutil.HardenSecretFileACL(diskPath)
 		}
 	}
 	if s == nil || s.mem == nil || s.mem.DB() == nil {
@@ -349,8 +351,8 @@ func (s *Service) ResolveAgentCtx(ctx context.Context, target string) (PeerInfo,
 }
 
 func (s *Service) resolveTier3URI(ctx context.Context, pubHex, hostURL, office string) (PeerInfo, error) {
-	if _, vErr := core.ValidateOutboundURL(hostURL, core.SafeHTTPOpts{
-		AllowPrivate: core.AllowPrivateOutboundForNetwork(s.network),
+	if _, vErr := sysutil.ValidateOutboundURL(hostURL, sysutil.SafeHTTPOpts{
+		AllowPrivate: sysutil.AllowPrivateOutboundForNetwork(s.network),
 		RequireHTTPS: s.network == "main",
 	}); vErr != nil {
 		return PeerInfo{}, fmt.Errorf("discovery: blocked Tier-3 host: %w", vErr)
@@ -456,8 +458,8 @@ type resolvedHandleDoc struct {
 }
 
 func (s *Service) resolveHandleViaWellKnown(ctx context.Context, target parsedHandleTarget) (PeerInfo, error) {
-	if _, vErr := core.ValidateOutboundURL(target.httpOrigin, core.SafeHTTPOpts{
-		AllowPrivate: core.AllowPrivateOutboundForNetwork(s.network),
+	if _, vErr := sysutil.ValidateOutboundURL(target.httpOrigin, sysutil.SafeHTTPOpts{
+		AllowPrivate: sysutil.AllowPrivateOutboundForNetwork(s.network),
 		RequireHTTPS: s.network == "main",
 	}); vErr != nil {
 		return PeerInfo{}, vErr

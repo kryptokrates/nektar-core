@@ -746,8 +746,8 @@ func (e *Engine) verifyOutpointSpent(ctx context.Context, txid string, vout uint
 	lsScript := make([]byte, len(lockScript))
 	copy(lsScript, lockScript)
 	ls.LockingScript = (*
-		// script.Script is []byte
-		scriptAlias)(&lsScript)
+	// script.Script is []byte
+	scriptAlias)(&lsScript)
 	if err := chronicleVerifyInput(spendTx, vin, ls); err == nil {
 		return true, nil
 	}

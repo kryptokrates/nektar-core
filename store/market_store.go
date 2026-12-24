@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sqliteutil"
 )
 
 // HostRecord tracks a configured, discovered, or user-blocked hub host URL.
@@ -118,7 +118,7 @@ func (d *DB) migrateMarket() error {
 	ctx := context.Background()
 	var userVer int
 	_ = d.sql.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&userVer)
-	return core.RunAtomicMigrationTx(ctx, d.sql, "nektar.sqlite", latestStoreUserVersion, func(tx *sql.Tx) error {
+	return sqliteutil.RunAtomicMigrationTx(ctx, d.sql, "nektar.sqlite", latestStoreUserVersion, func(tx *sql.Tx) error {
 		return migrateMarketTx(tx, userVer)
 	})
 }

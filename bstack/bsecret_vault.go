@@ -29,6 +29,8 @@ import (
 	"github.com/lightwebinc/borg/borgrec"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // Frozen LightBSV bsecret v1 protocol constants (lightwebinc/bsecret docs/frozen.md).
@@ -793,7 +795,7 @@ func ResolveBsecretURI(
 	}
 	hc := httpClient
 	if hc == nil {
-		hc = core.SafeHTTPClientForNetwork("local", 3*time.Second)
+		hc = sysutil.SafeHTTPClientForNetwork("local", 3*time.Second)
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()

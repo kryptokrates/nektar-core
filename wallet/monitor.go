@@ -11,7 +11,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const monitorProofConcurrency = 8
@@ -26,7 +26,7 @@ type Monitor struct {
 	lastObservedTip uint32
 	lastProofTip    map[string]uint32 // txid -> highest chain tip where tx was verified still unmined
 	lastPending     []PendingDeposit
-	backoff         *core.KeyBackoff[string]
+	backoff         *sysutil.KeyBackoff[string]
 }
 
 // PendingExternal returns incoming external deposits seen on-chain at FundAddress()
@@ -54,9 +54,9 @@ func newMonitor(e *Engine) *Monitor {
 	}
 	return &Monitor{
 		engine:       e,
-		httpCli:      core.SafeHTTPClientForNetwork(netName, 15*time.Second),
+		httpCli:      sysutil.SafeHTTPClientForNetwork(netName, 15*time.Second),
 		lastProofTip: make(map[string]uint32, 64),
-		backoff:      core.NewKeyBackoff[string](16384, 30*time.Second, 30*time.Minute),
+		backoff:      sysutil.NewKeyBackoff[string](16384, 30*time.Second, 30*time.Minute),
 	}
 }
 

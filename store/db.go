@@ -16,42 +16,45 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/sqliteutil"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // FragmentRecord is one persisted append-only row in a memory repo / shard.
 type FragmentRecord struct {
-	Shard          string `json:"shard"`
-	Seq            int64  `json:"seq"`
-	HDP            string `json:"hdp"`
-	Leaf           string `json:"leaf"`
-	PrevLeaf       string `json:"prevLeaf,omitempty"`
-	ChainHash      string `json:"chainHash,omitempty"`
-	Data           []byte `json:"data,omitempty"`
-	Ciphertext     []byte `json:"ciphertext,omitempty"`
-	KeyedMeta      []byte `json:"keyedMeta,omitempty"` // BRC-369 Borg or CLKA sealed envelope metadata
-	Provenance     []byte `json:"provenance"`
-	Level          int    `json:"level"`
-	Class          string `json:"class"`
-	BorgGroup      string `json:"borgGroup,omitempty"`
-	BorgEpoch      int64  `json:"borgEpoch,omitempty"`
-	LatticeEpoch   uint64 `json:"latticeEpoch,omitempty"`
-	Public         bool   `json:"public,omitempty"`
-	BatchN         int64  `json:"batchN"`
-	LeafIndex      int    `json:"leafIndex"`
-	AnchorTxID     string `json:"anchorTxid,omitempty"`
-	Supersedes     int64  `json:"supersedes,omitempty"`
-	Forgotten      bool   `json:"forgotten,omitempty"`
-	Tainted        bool   `json:"tainted,omitempty"`
-	CreatedAt      int64  `json:"createdAt"`
-	Path           string `json:"path,omitempty"`
-	MediaType      string `json:"mediaType,omitempty"`
-	ChirpURL       string `json:"chirpUrl,omitempty"`
-	ContentSHA256  string `json:"contentSha256,omitempty"`
-	MPERoot        string `json:"mpeRoot,omitempty"`
-	CommitHash     string `json:"commitHash,omitempty"`
-	TransitionHash string `json:"transitionHash,omitempty"`
-	BlobHash       string `json:"blobHash,omitempty"`
-	Distilled      bool   `json:"distilled,omitempty"`
+	Shard          string   `json:"shard"`
+	Seq            int64    `json:"seq"`
+	HDP            string   `json:"hdp"`
+	Leaf           string   `json:"leaf"`
+	PrevLeaf       string   `json:"prevLeaf,omitempty"`
+	ChainHash      string   `json:"chainHash,omitempty"`
+	Data           []byte   `json:"data,omitempty"`
+	Ciphertext     []byte   `json:"ciphertext,omitempty"`
+	KeyedMeta      []byte   `json:"keyedMeta,omitempty"` // BRC-369 Borg or CLKA sealed envelope metadata
+	Provenance     []byte   `json:"provenance"`
+	Level          int      `json:"level"`
+	Class          string   `json:"class"`
+	BorgGroup      string   `json:"borgGroup,omitempty"`
+	BorgEpoch      int64    `json:"borgEpoch,omitempty"`
+	LatticeEpoch   uint64   `json:"latticeEpoch,omitempty"`
+	Public         bool     `json:"public,omitempty"`
+	BatchN         int64    `json:"batchN"`
+	LeafIndex      int      `json:"leafIndex"`
+	AnchorTxID     string   `json:"anchorTxid,omitempty"`
+	Supersedes     int64    `json:"supersedes,omitempty"`
+	Forgotten      bool     `json:"forgotten,omitempty"`
+	Tainted        bool     `json:"tainted,omitempty"`
+	CreatedAt      int64    `json:"createdAt"`
+	Path           string   `json:"path,omitempty"`
+	MediaType      string   `json:"mediaType,omitempty"`
+	ChirpURL       string   `json:"chirpUrl,omitempty"`
+	ContentSHA256  string   `json:"contentSha256,omitempty"`
+	MPERoot        string   `json:"mpeRoot,omitempty"`
+	CommitHash     string   `json:"commitHash,omitempty"`
+	TransitionHash string   `json:"transitionHash,omitempty"`
+	BlobHash       string   `json:"blobHash,omitempty"`
+	Distilled      bool     `json:"distilled,omitempty"`
 	OntologyID     string   `json:"ontologyId,omitempty"`
 	TriplesJSON    []byte   `json:"triplesJson,omitempty"`
 	RecordClass    string   `json:"recordClass,omitempty"`    // "fragment" (default; legacy "note") | "trace" (0x02)
@@ -210,9 +213,9 @@ func Open(path string) (*DB, error) {
 	// Purge retired legacy tables on upgraded SQLite DBs.
 	_, _ = db.ExecContext(context.Background(), `DROP TABLE IF EXISTS credit_tab_deductions; DROP TABLE IF EXISTS credit_tab_spends; DROP TABLE IF EXISTS credit_tabs; DROP TABLE IF EXISTS zk_proofs; DROP TABLE IF EXISTS zk_nullifiers; DROP TABLE IF EXISTS zk_credentials; DROP TABLE IF EXISTS fragment_nmu_meta; DROP TABLE IF EXISTS reputation_attestations; DROP TABLE IF EXISTS reputation_6d; DROP TABLE IF EXISTS recall_misses; DROP TABLE IF EXISTS watched_repos; DROP TABLE IF EXISTS code_symbol_pins;`)
 	if path != ":memory:" {
-		_ = core.HardenSecretFileACL(path)
-		_ = core.HardenSecretFileACL(path + "-wal")
-		_ = core.HardenSecretFileACL(path + "-shm")
+		_ = sysutil.HardenSecretFileACL(path)
+		_ = sysutil.HardenSecretFileACL(path + "-wal")
+		_ = sysutil.HardenSecretFileACL(path + "-shm")
 		roDSN := fmt.Sprintf(
 			"file:%s?mode=ro&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)&_pragma=cache_size(%d)&_pragma=mmap_size(%d)",
 			filepath.ToSlash(path),
@@ -398,14 +401,14 @@ const latestStoreUserVersion = 24
 
 func (d *DB) migrate() error {
 	ctx := context.Background()
-	userVer, _, err := core.GuardAndSnapshotSQLite(ctx, d.sql, d.path, "nektar.sqlite", latestStoreUserVersion)
+	userVer, _, err := sqliteutil.GuardAndSnapshotSQLite(ctx, d.sql, d.path, "nektar.sqlite", latestStoreUserVersion)
 	if err != nil {
 		return err
 	}
 	if userVer == latestStoreUserVersion {
 		return nil
 	}
-	return core.RunAtomicMigrationTx(ctx, d.sql, "nektar.sqlite", latestStoreUserVersion, func(tx *sql.Tx) error {
+	return sqliteutil.RunAtomicMigrationTx(ctx, d.sql, "nektar.sqlite", latestStoreUserVersion, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, coreDBSchema); err != nil {
 			return err
 		}

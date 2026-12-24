@@ -12,7 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/protocol"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // ErrChecksumCardMismatch signals that an archive's bytes on disk do not match its companion .sha256 Checksum Card.
@@ -44,7 +45,7 @@ func WriteChecksumCard(archivePath, sha256Hex string) error {
 	if err := os.WriteFile(cleanCard, []byte(line), 0o600); err != nil { //nolint:gosec // operator-chosen local backup checksum card path
 		return fmt.Errorf("backup: write checksum card: %w", err)
 	}
-	_ = core.HardenSecretFileACL(cleanCard)
+	_ = sysutil.HardenSecretFileACL(cleanCard)
 	return nil
 }
 
@@ -94,7 +95,7 @@ func VerifyChecksumCardIfPresent(archivePath string) (bool, string, error) {
 
 // NextRevisionedBackupPath returns a non-colliding `nektar-<net>-backup-YYYYMMDD-HHMMSS-revNNN.nktbak` path inside dir.
 func NextRevisionedBackupPath(dir, network string, now time.Time) string {
-	netLabel := core.NormalizeNetworkDefault(network)
+	netLabel := protocol.NormalizeNetworkDefault(network)
 	stamp := now.UTC().Format("20060102-150405")
 	for rev := 1; rev <= 999; rev++ {
 		cand := filepath.Join(dir, fmt.Sprintf("nektar-%s-backup-%s-rev%03d.nktbak", netLabel, stamp, rev))

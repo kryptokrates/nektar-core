@@ -22,9 +22,10 @@ import (
 	"github.com/lightwebinc/bcommon/verify"
 
 	"github.com/kryptokrates/nektar-core/bstack"
-	"github.com/kryptokrates/nektar-core/core"
 	memory "github.com/kryptokrates/nektar-core/memengine"
 	"github.com/kryptokrates/nektar-core/memrepo"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 type hostFetchResult struct {
@@ -742,8 +743,8 @@ func (s *Service) filterValidChirpBases(candidateBases []string) []string {
 		if base == "" || seen[base] {
 			continue
 		}
-		allowPriv := core.AllowPrivateOutboundForNetwork(s.network)
-		if _, err := core.ValidateOutboundURL(base, core.SafeHTTPOpts{
+		allowPriv := sysutil.AllowPrivateOutboundForNetwork(s.network)
+		if _, err := sysutil.ValidateOutboundURL(base, sysutil.SafeHTTPOpts{
 			AllowPrivate: allowPriv,
 			RequireHTTPS: s.network == "main" && !allowPriv,
 		}); err != nil {

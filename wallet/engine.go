@@ -27,6 +27,8 @@ import (
 	"github.com/lightwebinc/bcommon/mint"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // chronicleVerifyInput executes the post-Chronicle Bitcoin Script VM on tx input vin against prevOut.
@@ -105,7 +107,7 @@ type Engine struct {
 	keyMu        sync.RWMutex
 	pool         spendablePool
 	closeMu      sync.Mutex
-	brc29Backoff *core.KeyBackoff[int64]
+	brc29Backoff *sysutil.KeyBackoff[int64]
 	bgCancel     context.CancelFunc
 	bgWG         sync.WaitGroup
 	closed       bool

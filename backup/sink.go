@@ -19,7 +19,8 @@ import (
 	"github.com/lightwebinc/bcommon/chirp"
 
 	"github.com/kryptokrates/nektar-core/bstack"
-	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // ObjectInfo describes one stored encrypted backup archive in a Sink.
@@ -272,7 +273,7 @@ func NewBstoreSink(cfg BstoreSinkConfig, network string) (*BstoreSink, error) {
 	}
 	hc := cfg.HTTPClient
 	if hc == nil {
-		hc = core.SafeHTTPClientForNetwork(network, 60*time.Second)
+		hc = sysutil.SafeHTTPClientForNetwork(network, 60*time.Second)
 	}
 	nowFn := cfg.Now
 	if nowFn == nil {

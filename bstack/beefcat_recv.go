@@ -13,6 +13,8 @@ import (
 	"github.com/lightwebinc/beefcat/wire"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // BeefcatStreamMagic exposes LightBSV's frozen `BEEFCAT\x01` carrier stream header (`beefcat/wire`).
@@ -43,7 +45,7 @@ func ReceiveBeefcatStream(
 	if r == nil || w == nil {
 		return nil, errors.New("beefcat: reader and writer are required")
 	}
-	normNet := core.NormalizeNetwork(network)
+	normNet := protocol.NormalizeNetwork(network)
 	if tracker == nil {
 		return nil, fmt.Errorf("beefcat: SPV ChainTracker is required on network %q", normNet)
 	}

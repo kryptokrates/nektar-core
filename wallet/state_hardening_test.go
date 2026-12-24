@@ -555,8 +555,8 @@ func TestCheckForProofsResetsUnprovenDepthAndPrunesMinedAncestry(t *testing.T) {
 			OutputIndex: payBob.OutputIndex,
 			Protocol:    sdkwallet.InternalizeProtocolWalletPayment,
 			PaymentRemittance: &sdkwallet.Payment{
-				DerivationPrefix: pref,
-				DerivationSuffix: suf,
+				DerivationPrefix:  pref,
+				DerivationSuffix:  suf,
 				SenderIdentityKey: senderPub,
 			},
 		}},
@@ -573,10 +573,10 @@ func TestCheckForProofsResetsUnprovenDepthAndPrunesMinedAncestry(t *testing.T) {
 }
 
 // TestAutoChangeSplittingAnd16WayParallelBurst verifies P0-1 from the cross-cloud chaos plan:
-// 1. A single-UTXO wallet auto-splits generous change into parallel UTXOs on normal spends.
-// 2. 16 concurrent goroutines calling Send simultaneously all succeed without ErrInsufficient
-//    thanks to channel-based pool wakeups + WarmFuel honoring caller fuelSats.
-// 3. SendMany funds multiple BRC-29 recipients in ONE atomic transaction.
+//  1. A single-UTXO wallet auto-splits generous change into parallel UTXOs on normal spends.
+//  2. 16 concurrent goroutines calling Send simultaneously all succeed without ErrInsufficient
+//     thanks to channel-based pool wakeups + WarmFuel honoring caller fuelSats.
+//  3. SendMany funds multiple BRC-29 recipients in ONE atomic transaction.
 func TestAutoChangeSplittingAnd16WayParallelBurst(t *testing.T) {
 	ctx := context.Background()
 	tc := testchain.New(1)

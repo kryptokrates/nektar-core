@@ -17,6 +17,9 @@ import (
 	"github.com/lightwebinc/shard-common/pow"
 
 	"github.com/kryptokrates/nektar-core/core"
+
+	"github.com/kryptokrates/nektar-core/merkle"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 // VerifyFragment performs full offline SPV verification of a ProofBundle using only block headers.
@@ -76,13 +79,13 @@ func verifyFragmentLeafOnly(bundle ProofBundle, state *AnchorState) VerifyResult
 	if bundle.Size == 0 || bundle.Size > MaxMerkleBatchSize {
 		return VerifyResult{OK: false, Reason: "BadBundle", Detail: "batch size out of bounds"}
 	}
-	if len(bundle.Path) > core.MaxMerkleProofDepth {
+	if len(bundle.Path) > merkle.MaxMerkleProofDepth {
 		return VerifyResult{OK: false, Reason: "BadBundle", Detail: "merkle proof depth exceeds cap"}
 	}
 	if bundle.LeafIndex < 0 || uint64(bundle.LeafIndex) >= bundle.Size {
 		return VerifyResult{OK: false, Reason: "BadBundle", Detail: "leafIndex outside batch size"}
 	}
-	if len(bundle.Path) != core.HeightForLeafCount(int(bundle.Size)) {
+	if len(bundle.Path) != merkle.HeightForLeafCount(int(bundle.Size)) {
 		return VerifyResult{OK: false, Reason: "BadBundle", Detail: "path height does not match committed batch size"}
 	}
 	leaf, err := hex.DecodeString(bundle.Leaf)
@@ -97,7 +100,7 @@ func verifyFragmentLeafOnly(bundle ProofBundle, state *AnchorState) VerifyResult
 		}
 		sibs[i] = b
 	}
-	recomputedR, err := core.ReconstructRootChecked(leaf, &core.MerkleProof{Index: bundle.LeafIndex, Siblings: sibs})
+	recomputedR, err := merkle.ReconstructRootChecked(leaf, &merkle.MerkleProof{Index: bundle.LeafIndex, Siblings: sibs})
 	if err != nil {
 		return VerifyResult{OK: false, Reason: "BadBundle", Detail: err.Error()}
 	}
@@ -141,13 +144,13 @@ func reconstructBundleRoot(leafHex string, leafIndex int, batchSize uint64, path
 	if batchSize == 0 || batchSize > MaxMerkleBatchSize {
 		return nil, &VerifyResult{OK: false, Reason: "BadBundle", Detail: "batch size out of bounds"}
 	}
-	if len(pathHex) > core.MaxMerkleProofDepth {
+	if len(pathHex) > merkle.MaxMerkleProofDepth {
 		return nil, &VerifyResult{OK: false, Reason: "BadBundle", Detail: "merkle proof depth exceeds cap"}
 	}
 	if leafIndex < 0 || uint64(leafIndex) >= batchSize {
 		return nil, &VerifyResult{OK: false, Reason: "BadBundle", Detail: "leafIndex outside batch size"}
 	}
-	if len(pathHex) != core.HeightForLeafCount(int(batchSize)) {
+	if len(pathHex) != merkle.HeightForLeafCount(int(batchSize)) {
 		return nil, &VerifyResult{OK: false, Reason: "BadBundle", Detail: "path height does not match committed batch size"}
 	}
 	leaf, err := hex.DecodeString(leafHex)
@@ -162,7 +165,7 @@ func reconstructBundleRoot(leafHex string, leafIndex int, batchSize uint64, path
 		}
 		sibs[i] = b
 	}
-	recomputedR, err := core.ReconstructRootChecked(leaf, &core.MerkleProof{Index: leafIndex, Siblings: sibs})
+	recomputedR, err := merkle.ReconstructRootChecked(leaf, &merkle.MerkleProof{Index: leafIndex, Siblings: sibs})
 	if err != nil {
 		return nil, &VerifyResult{OK: false, Reason: "BadBundle", Detail: err.Error()}
 	}
@@ -244,7 +247,7 @@ func verifyChainTailStateQStep(i int, link AnchorLink, requireMeta bool, prevSta
 
 func hasLegacyUpgradeAfter(tail []AnchorLink, idx int) bool {
 	for j := idx + 1; j < len(tail); j++ {
-		if tail[j].ReanchorReason == core.ReanchorLegacyScriptUpgrade {
+		if tail[j].ReanchorReason == protocol.ReanchorLegacyScriptUpgrade {
 			return true
 		}
 	}
@@ -296,7 +299,7 @@ func verifyChainTail(bundle ProofBundle, anchorTx *transaction.Transaction, pars
 	}
 	prevRp := core.Zero32Bytes()
 	prevStateQ := core.Zero32Bytes()
-	mmr, _ := core.NewMMR(nil)
+	mmr, _ := merkle.NewMMR(nil)
 	var prevLinkTx *transaction.Transaction
 	var prevWasSponsored, prevWasLegacy bool
 	for i, link := range bundle.ChainTail {
@@ -358,7 +361,7 @@ func verifyChainTail(bundle ProofBundle, anchorTx *transaction.Transaction, pars
 			}
 			if i > 0 {
 				switch {
-				case prevLinkTx != nil && link.ReanchorReason == core.ReanchorCustodyHandoff:
+				case prevLinkTx != nil && link.ReanchorReason == protocol.ReanchorCustodyHandoff:
 					if hErr := verifyCustodyHandoffBoundary(prevLinkTx, curLinkTx); hErr != nil {
 						return &VerifyResult{OK: false, Reason: "UTXOLineageBroken", Detail: fmt.Sprintf("anchor n=%d %v", i, hErr)}
 					}
@@ -366,9 +369,9 @@ func verifyChainTail(bundle ProofBundle, anchorTx *transaction.Transaction, pars
 					if lErr := VerifyAnchorUTXOLineageWithBEEF(prevLinkTx, curLinkTx, curLinkBeef); lErr != nil {
 						return &VerifyResult{OK: false, Reason: "UTXOLineageBroken", Detail: fmt.Sprintf("anchor n=%d failed UTXO spend lineage: %v", i, lErr)}
 					}
-				case prevWasSponsored && (link.ReanchorReason == "" || link.ReanchorReason == core.ReanchorSponsoredUpgrade):
+				case prevWasSponsored && (link.ReanchorReason == "" || link.ReanchorReason == protocol.ReanchorSponsoredUpgrade):
 					// Valid transition from 0-sat Sponsored Hub batch to first direct v4 NektarAnchor UTXO.
-				case prevWasLegacy && link.ReanchorReason == core.ReanchorLegacyScriptUpgrade:
+				case prevWasLegacy && link.ReanchorReason == protocol.ReanchorLegacyScriptUpgrade:
 					// Valid transition from pre-v4 non-spendable historical anchor to fresh v4 NektarAnchor UTXO.
 				default:
 					return &VerifyResult{OK: false, Reason: "UTXOLineageBroken", Detail: fmt.Sprintf("missing predecessor anchor transaction at n=%d to verify UTXO spend lineage", i-1)}
@@ -412,7 +415,7 @@ func verifyAnchorSettlement(ctx context.Context, anchorTx *transaction.Transacti
 		}
 		return VerifyResult{OK: true, AnchorState: "broadcast"}
 	}
-	if len(anchorTx.MerklePath.Path) > core.MaxMerkleProofDepth {
+	if len(anchorTx.MerklePath.Path) > merkle.MaxMerkleProofDepth {
 		return VerifyResult{OK: false, Reason: "BEEFInvalid", Detail: "BUMP merkle path depth exceeds cap"}
 	}
 	root, err := anchorTx.MerklePath.ComputeRoot(anchorTx.TxID())
@@ -590,12 +593,12 @@ func VerifyAnchoredMPEProof(
 	mpeRootHex string,
 	commitHashHex string,
 	transitionHashHex string,
-	proof *core.SelectiveDisclosureProof,
+	proof *merkle.SelectiveDisclosureProof,
 	bundle ProofBundle,
 	tracker chaintracker.ChainTracker,
 	meta LeafGovernanceMeta,
 ) VerifyResult {
-	if err := core.VerifySelectiveDisclosure(mpeRootHex, proof); err != nil {
+	if err := merkle.VerifySelectiveDisclosure(mpeRootHex, proof); err != nil {
 		return VerifyResult{OK: false, Reason: "MPEInvalid", Detail: err.Error()}
 	}
 	hdp, err := hex.DecodeString(strings.TrimSpace(hdpHex))
@@ -697,7 +700,7 @@ func VerifyFragmentCompact(ctx context.Context, bundle CompactProofBundle, track
 	if bundle.MMRProof == nil || bundle.MMRProof.LeafIndex != bundle.BatchN || bundle.MMRProof.LeafCount != headState.N+1 {
 		return VerifyResult{OK: false, Reason: "MMRInvalid", Detail: "MMR proof index/count does not match headAnchor N+1"}
 	}
-	if err := core.VerifyMMRInclusion(recomputedR, bundle.MMRProof, headState.MmrRoot); err != nil {
+	if err := merkle.VerifyMMRInclusion(recomputedR, bundle.MMRProof, headState.MmrRoot); err != nil {
 		return VerifyResult{OK: false, Reason: "MMRInvalid", Detail: err.Error()}
 	}
 	return verifyAnchorSettlement(ctx, headTx, parsedBeef, tracker, true, minDepth)

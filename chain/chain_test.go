@@ -13,6 +13,8 @@ import (
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
 	nwallet "github.com/kryptokrates/nektar-core/wallet"
+
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 func TestMemoryPortBroadcastAnchorAndSPVVerify(t *testing.T) {
@@ -34,9 +36,9 @@ func TestMemoryPortBroadcastAnchorAndSPVVerify(t *testing.T) {
 		Data:       []byte("first anchored Go fact"),
 		Provenance: core.Provenance{Source: "go-test", Time: 1730000000, ModelID: "test"},
 	})
-	root, _ := core.MerkleRoot([][]byte{leaf})
+	root, _ := merkle.MerkleRoot([][]byte{leaf})
 	rp := core.ChainRp(core.Zero32Bytes(), root, 1)
-	mmr0, _ := core.NewMMR([][]byte{root})
+	mmr0, _ := merkle.NewMMR([][]byte{root})
 	meta0 := core.ComputeBatchMetaHash(core.Zero32Bytes(), core.Zero32Bytes(), core.Zero32Bytes())
 	q0 := core.ChainStateQ(core.Zero32Bytes(), root, meta0, mmr0.Root())
 	state := contracts.AnchorState{

@@ -25,15 +25,15 @@ import (
 
 type noopMetrics struct{}
 
-func (noopMetrics) Preset(string, map[string]string)        {}
-func (noopMetrics) Inc(string, map[string]string, float64)  {}
+func (noopMetrics) Preset(string, map[string]string)           {}
+func (noopMetrics) Inc(string, map[string]string, float64)     {}
 func (noopMetrics) Observe(string, map[string]string, float64) {}
-func (noopMetrics) Gauge(string, func() float64)            {}
+func (noopMetrics) Gauge(string, func() float64)               {}
 
 type testHost struct{}
 
-func (testHost) Metrics() bmodule.Metrics                 { return noopMetrics{} }
-func (testHost) Log(string, map[string]any)               {}
+func (testHost) Metrics() bmodule.Metrics                                          { return noopMetrics{} }
+func (testHost) Log(string, map[string]any)                                        {}
 func (testHost) OutputBytes(context.Context, transaction.Outpoint) ([]byte, error) { return nil, nil }
 
 type mockTracker struct{}
@@ -54,13 +54,13 @@ func TestNektarModuleMountCarrierAdmitAndPricedClassGate(t *testing.T) {
 	hall := bstack.NewMarketHall("research")
 
 	env := map[string]string{
-		"NEKTAR_NETWORK":    "testnet",
-		"NEKTAR_LANES":      "a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p",
-		"NEKTAR_HALLS":      hall,
-		"NEKTAR_STATE_DIR":  stateDir,
-		"NEKTAR_LISTEN":     "127.0.0.1:19420",
-		"NEKTAR_PRICES":     "history=25,export=50",
-		"NEKTAR_PAYEE_KEY":  payeeHex,
+		"NEKTAR_NETWORK":     "testnet",
+		"NEKTAR_LANES":       "a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p",
+		"NEKTAR_HALLS":       hall,
+		"NEKTAR_STATE_DIR":   stateDir,
+		"NEKTAR_LISTEN":      "127.0.0.1:19420",
+		"NEKTAR_PRICES":      "history=25,export=50",
+		"NEKTAR_PAYEE_KEY":   payeeHex,
 		"NEKTAR_HEADERS_URL": "http://127.0.0.1:19999",
 	}
 	cfg, err := ParseConfig(func(k string) string { return env[k] })

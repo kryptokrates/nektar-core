@@ -60,13 +60,13 @@ type HandleRegisterRequest struct {
 
 // ClaimHandleOptions configures `Service.ClaimHandleCtx`.
 type ClaimHandleOptions struct {
-	Domain        string   // default "nektar.run"
-	RegisterURL   string   // optional explicit origin override (defaults to https://<domain>)
-	Messagebox    string   // defaults to node's configured bbox office
-	PublicURL     string   // optional public URL published in bfinger
-	SellDomains   []string // optional sell domains published in bfinger
-	SkipRegister  bool     // publish bfinger + persist locally without calling remote HTTP register
-	MaxFeeSats    uint64   // optional max BRC-105 anti-squat registration fee cap (default 500 sats)
+	Domain       string   // default "nektar.run"
+	RegisterURL  string   // optional explicit origin override (defaults to https://<domain>)
+	Messagebox   string   // defaults to node's configured bbox office
+	PublicURL    string   // optional public URL published in bfinger
+	SellDomains  []string // optional sell domains published in bfinger
+	SkipRegister bool     // publish bfinger + persist locally without calling remote HTTP register
+	MaxFeeSats   uint64   // optional max BRC-105 anti-squat registration fee cap (default 500 sats)
 }
 
 // ClaimHandleResult summarizes a completed `nektar handle claim` operation.

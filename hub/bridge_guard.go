@@ -9,7 +9,7 @@ import (
 	"github.com/lightwebinc/shard-common/objfmt"
 	"github.com/lightwebinc/teranode-bridge/registry"
 
-	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 const (
@@ -62,5 +62,5 @@ func (b *bridgeGuard) MarkIfUnseen(rawBEEF []byte, topic string, dir registry.Di
 // isLoopbackRemote reports whether an HTTP request originated directly from a local loopback socket
 // WITHOUT passing through a reverse proxy (Caddy/Nginx/Cloudflare) or browser cross-site context.
 func isLoopbackRemote(r *http.Request) bool {
-	return core.IsStrictDirectLoopback(r)
+	return sysutil.IsStrictDirectLoopback(r)
 }
