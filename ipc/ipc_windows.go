@@ -112,10 +112,12 @@ type pipeListener struct {
 	policy PeerPolicy
 	closed atomic.Bool
 	mu     sync.Mutex
+	firstH windows.Handle
 	curH   windows.Handle
 }
 
 // Listen creates a protected, local-only Windows Named Pipe listener enforcing SDDL + client SID verification.
+// The initial pipe instance is created synchronously so Dial succeeds immediately once Listen returns.
 func Listen(endpoint string, policy PeerPolicy) (net.Listener, error) {
 	if !strings.HasPrefix(strings.ToLower(endpoint), `\\.\pipe\`) {
 		return nil, fmt.Errorf("ipc: invalid Windows named pipe endpoint %q", endpoint)
@@ -129,12 +131,18 @@ func Listen(endpoint string, policy PeerPolicy) (net.Listener, error) {
 		Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})), // #nosec G103 -- Win32 struct size
 		SecurityDescriptor: sd,
 	}
-	return &pipeListener{
+	l := &pipeListener{
 		name:   endpoint,
 		sddl:   sddl,
 		sa:     sa,
 		policy: policy,
-	}, nil
+	}
+	h, err := l.createInstance(true)
+	if err != nil {
+		return nil, fmt.Errorf("ipc: create initial named pipe %q: %w", endpoint, err)
+	}
+	l.firstH = h
+	return l, nil
 }
 
 func (l *pipeListener) createInstance(first bool) (windows.Handle, error) {
@@ -155,23 +163,20 @@ func (l *pipeListener) createInstance(first bool) (windows.Handle, error) {
 }
 
 func (l *pipeListener) Accept() (net.Conn, error) {
-	first := true
 	for {
 		if l.closed.Load() {
 			return nil, net.ErrClosed
 		}
-		h, err := l.createInstance(first)
-		first = false
-		if err != nil {
-			if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		l.mu.Lock()
+		h := l.firstH
+		l.firstH = 0
+		l.mu.Unlock()
+		if h == 0 || h == windows.InvalidHandle {
+			var err error
+			h, err = l.createInstance(false)
+			if err != nil {
 				return nil, err
 			}
-			// Retry non-first instance if an earlier handle is still tearing down.
-			h2, e2 := l.createInstance(false)
-			if e2 != nil {
-				return nil, err
-			}
-			h = h2
 		}
 		l.mu.Lock()
 		if l.closed.Load() {
@@ -217,8 +222,13 @@ func (l *pipeListener) Close() error {
 		return nil
 	}
 	l.mu.Lock()
+	fh := l.firstH
+	l.firstH = 0
 	h := l.curH
 	l.mu.Unlock()
+	if fh != 0 && fh != windows.InvalidHandle {
+		_ = windows.CloseHandle(fh)
+	}
 	if h != 0 && h != windows.InvalidHandle {
 		_ = windows.CancelIoEx(h, nil)
 	}

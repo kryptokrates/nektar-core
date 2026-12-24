@@ -37,20 +37,20 @@ check_max_branches() {
 }
 
 # Pure straight-line RCB projective point arithmetic & cmov: only Go stack-growth check allowed (1 each).
-check_max_branches "$TMPDIR_CT/core.test" 'core\.cmovProjPoint\(' 1
-check_max_branches "$TMPDIR_CT/core.test" 'core\.rcbAdd\(' 1
-check_max_branches "$TMPDIR_CT/core.test" 'core\.rcbDouble\(' 1
-check_max_branches "$TMPDIR_CT/core.test" 'core\.projToJacobian\(' 1
-check_max_branches "$TMPDIR_CT/core.test" 'core\.jacobianToProj\(' 2
+check_max_branches "$TMPDIR_CT/core.test" 'core\.cmovProjPoint$' 1
+check_max_branches "$TMPDIR_CT/core.test" 'core\.rcbAdd$' 1
+check_max_branches "$TMPDIR_CT/core.test" 'core\.rcbDouble$' 1
+check_max_branches "$TMPDIR_CT/core.test" 'core\.projToJacobian$' 1
+check_max_branches "$TMPDIR_CT/core.test" 'core\.jacobianToProj$' 2
 
 # Fixed-window constant-time scalar mult: stack check + nil checks + fixed public loop counters only.
-check_max_branches "$TMPDIR_CT/core.test" 'core\.ScalarMultConstTime\(' 9
-check_max_branches "$TMPDIR_CT/core.test" 'core\.ScalarBaseMultConstTime\(' 6
+check_max_branches "$TMPDIR_CT/core.test" 'core\.ScalarMultConstTime$' 9
+check_max_branches "$TMPDIR_CT/core.test" 'core\.ScalarBaseMultConstTime$' 6
 
 # dsecp FieldVal core arithmetic: stack-growth checks only.
 check_max_branches "$TMPDIR_CT/core.test" 'FieldVal\)\.(Mul|SquareVal|Normalize|Add|Negate)$' 5
 
 # Branchless straight-line GF(256) Fermat inverse (0^254 == 0; fixed 8-bit loop inside gf256Mul).
-check_max_branches "$TMPDIR_CT/wallet.test" 'wallet\.gf256Inv\(' 16
+check_max_branches "$TMPDIR_CT/wallet.test" 'wallet\.gf256Inv$' 16
 
 echo "OK: all constant-time assembly branch budgets passed."

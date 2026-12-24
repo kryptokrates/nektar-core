@@ -25,7 +25,7 @@ jobs:
         run: |
           go test -run=^$ -fuzz=FuzzParseProvenance -fuzztime=15s ./core
           go test -run=^$ -fuzz=FuzzScalarMultConstTime -fuzztime=15s ./core
-          go test -run=^$ -fuzz=FuzzMerkleProofForgery -fuzztime=15s ./core
+          go test -run=^$ -fuzz=FuzzMerkleProofForgery -fuzztime=15s ./merkle
           go test -run=^$ -fuzz=FuzzCBORSeqReaderAndSplitMap -fuzztime=15s ./core
           go test -run=^$ -fuzz=FuzzDecodeTransitionCBOR -fuzztime=15s ./core
           go test -run=^$ -fuzz=FuzzGGMCoverBounds -fuzztime=15s ./lattice
