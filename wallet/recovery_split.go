@@ -36,21 +36,21 @@ func gf256Mul(a, b byte) byte {
 }
 
 func gf256Inv(a byte) byte {
-	if a == 0 {
-		return 0
-	}
-	// a^(254) in GF(2^8) by Fermat's Little Theorem.
-	res := byte(1)
-	base := a
-	exp := 254
-	for exp > 0 {
-		if exp&1 != 0 {
-			res = gf256Mul(res, base)
-		}
-		base = gf256Mul(base, base)
-		exp >>= 1
-	}
-	return res
+	// Branchless straight-line a^(254) in GF(2^8) by Fermat's Little Theorem (0^254 == 0).
+	// 254 = 2 + 4 + 8 + 16 + 32 + 64 + 128.
+	a2 := gf256Mul(a, a)
+	a4 := gf256Mul(a2, a2)
+	a8 := gf256Mul(a4, a4)
+	a16 := gf256Mul(a8, a8)
+	a32 := gf256Mul(a16, a16)
+	a64 := gf256Mul(a32, a32)
+	a128 := gf256Mul(a64, a64)
+	res := gf256Mul(a2, a4)
+	res = gf256Mul(res, a8)
+	res = gf256Mul(res, a16)
+	res = gf256Mul(res, a32)
+	res = gf256Mul(res, a64)
+	return gf256Mul(res, a128)
 }
 
 func evalGF256Poly(coeffs []byte, x byte) byte {

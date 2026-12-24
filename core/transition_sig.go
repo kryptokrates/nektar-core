@@ -94,3 +94,13 @@ func VerifyTransitionSignature(tr TransitionRecord, expectedPubHex string) error
 	}
 	return FastVerifyStrictHex(pub, tr.SignatureHex, dig)
 }
+
+// LeafFormatFingerprint returns a deterministic non-branching digest identifying the active
+// ComputeLeaf preimage layout so diagnostics can distinguish pre-cutover unanchored DBs from tamper.
+func LeafFormatFingerprint() string {
+	return ToHex(SHA256(Concat(
+		[]byte("nektar:leaf-format:"),
+		TagLeaf,
+		[]byte("hdp|eh|mpe|content|commit|transition|recordClass|level|public|tainted|distilled|deltaPatchHash"),
+	)))
+}

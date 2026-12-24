@@ -48,6 +48,8 @@ jobs:
         run: |
           go vet ./...
           go test -v -run TestArch .
+      - name: constant-time assembly branch gate
+        run: bash scripts/check_ct_asm.sh
       - name: unit & integration tests (race detector)
         run: go test -race -short -p 2 ./...
       - name: govulncheck

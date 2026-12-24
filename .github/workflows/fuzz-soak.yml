@@ -9,10 +9,10 @@ permissions:
   contents: read
 
 jobs:
-  fuzz-core:
-    name: Native Go Fuzzers (core, receipt, archive, guard, ilangcore, bstack, contracts)
+  fuzz-core-1:
+    name: Native Go Fuzzers (core, lattice, memrepo)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -21,14 +21,47 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Run native Go fuzzers (10s each)
+      - name: Run native Go fuzzers (15s each)
         run: |
-          go test -run=^$ -fuzz=FuzzParseReceiptToken -fuzztime=10s ./receipt
-          go test -run=^$ -fuzz=FuzzDecodeTripleCBOR -fuzztime=10s ./receipt
-          go test -run=^$ -fuzz=FuzzParseNTripleLine -fuzztime=10s ./receipt
-          go test -run=^$ -fuzz=FuzzVerifySpaceArchive -fuzztime=10s ./archive
-          go test -run=^$ -fuzz=FuzzCompileILangUnit -fuzztime=10s ./ilangcore
-          go test -run=^$ -fuzz=FuzzParseDecimalToBPS -fuzztime=10s ./ilangcore
-          go test -run=^$ -fuzz=FuzzScrubSecretsAndPII -fuzztime=10s ./guard
-          go test -run=^$ -fuzz=FuzzDecodeNkt1Payload -fuzztime=10s ./bstack
-          go test -run=^$ -fuzz=FuzzDecodeNektarAnchor -fuzztime=10s ./contracts
+          go test -run=^$ -fuzz=FuzzParseProvenance -fuzztime=15s ./core
+          go test -run=^$ -fuzz=FuzzScalarMultConstTime -fuzztime=15s ./core
+          go test -run=^$ -fuzz=FuzzMerkleProofForgery -fuzztime=15s ./core
+          go test -run=^$ -fuzz=FuzzCBORSeqReaderAndSplitMap -fuzztime=15s ./core
+          go test -run=^$ -fuzz=FuzzDecodeTransitionCBOR -fuzztime=15s ./core
+          go test -run=^$ -fuzz=FuzzGGMCoverBounds -fuzztime=15s ./lattice
+          go test -run=^$ -fuzz=FuzzVerifyCapsuleStream -fuzztime=15s ./memrepo
+          go test -run=^$ -fuzz=FuzzDeltaPatchBijection -fuzztime=15s ./memrepo
+          go test -run=^$ -fuzz=FuzzDecodeDAGObjectsCBOR -fuzztime=15s ./memrepo
+          go test -run=^$ -fuzz=FuzzReadEncryptedCapsuleStream -fuzztime=15s ./memrepo
+      - name: Advisory dudect constant-time timing check
+        run: |
+          go test -tags=ct_timing -count=1 -v -run TestDudect ./core ./wallet
+
+  fuzz-core-2:
+    name: Native Go Fuzzers (receipt, archive, guard, ilangcore, bstack, contracts)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5.4.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run native Go fuzzers (15s each)
+        run: |
+          go test -run=^$ -fuzz=FuzzParseReceiptToken -fuzztime=15s ./receipt
+          go test -run=^$ -fuzz=FuzzDecodeTripleCBOR -fuzztime=15s ./receipt
+          go test -run=^$ -fuzz=FuzzParseNTripleLine -fuzztime=15s ./receipt
+          go test -run=^$ -fuzz=FuzzVerifySpaceArchive -fuzztime=15s ./archive
+          go test -run=^$ -fuzz=FuzzCompileILangUnit -fuzztime=15s ./ilangcore
+          go test -run=^$ -fuzz=FuzzParseDecimalToBPS -fuzztime=15s ./ilangcore
+          go test -run=^$ -fuzz=FuzzScrubSecretsAndPII -fuzztime=15s ./guard
+          go test -run=^$ -fuzz=FuzzScrub -fuzztime=15s ./guard
+          go test -run=^$ -fuzz=FuzzVerifyMarketCarrierBEEF -fuzztime=15s ./bstack
+          go test -run=^$ -fuzz=FuzzCheckBRC87TopicAndHall -fuzztime=15s ./bstack
+          go test -run=^$ -fuzz=FuzzOpenNativeBboxContent -fuzztime=15s ./bstack
+          go test -run=^$ -fuzz=FuzzDecodeNkt1Payload -fuzztime=15s ./bstack
+          go test -run=^$ -fuzz=FuzzVerifyFragment -fuzztime=15s ./contracts
+          go test -run=^$ -fuzz=FuzzDecodeNektarAnchor -fuzztime=15s ./contracts

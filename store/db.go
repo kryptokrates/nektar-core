@@ -203,6 +203,10 @@ func Open(path string) (*DB, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := d.ensureLeafFormatMarker(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	// Purge retired legacy tables on upgraded SQLite DBs.
 	_, _ = db.ExecContext(context.Background(), `DROP TABLE IF EXISTS credit_tab_deductions; DROP TABLE IF EXISTS credit_tab_spends; DROP TABLE IF EXISTS credit_tabs; DROP TABLE IF EXISTS zk_proofs; DROP TABLE IF EXISTS zk_nullifiers; DROP TABLE IF EXISTS zk_credentials; DROP TABLE IF EXISTS fragment_nmu_meta; DROP TABLE IF EXISTS reputation_attestations; DROP TABLE IF EXISTS reputation_6d; DROP TABLE IF EXISTS recall_misses; DROP TABLE IF EXISTS watched_repos; DROP TABLE IF EXISTS code_symbol_pins;`)
 	if path != ":memory:" {
@@ -596,6 +600,30 @@ func (d *DB) DeleteKV(key string) error {
 	defer d.mu.Unlock()
 	_, err := d.sql.ExecContext(context.Background(), `DELETE FROM kv WHERE key = ?`, key)
 	return err
+}
+
+// LeafFormatFingerprintKVKey stores the ComputeLeaf preimage layout fingerprint recorded on an empty DB.
+const LeafFormatFingerprintKVKey = "leaf_format_fingerprint"
+
+func (d *DB) ensureLeafFormatMarker() error {
+	ctx := context.Background()
+	var existing string
+	err := d.sql.QueryRowContext(ctx, `SELECT CAST(value AS TEXT) FROM kv WHERE key = ? LIMIT 1`, LeafFormatFingerprintKVKey).Scan(&existing)
+	if err == nil && existing != "" {
+		return nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("store: read leaf format marker: %w", err)
+	}
+	var fragCount int
+	if err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM fragments`).Scan(&fragCount); err != nil {
+		return fmt.Errorf("store: count fragments for leaf marker: %w", err)
+	}
+	if fragCount > 0 {
+		// Pre-existing populated DB without a matching marker: never stamp the new fingerprint falsely.
+		return nil
+	}
+	return d.SetKV(LeafFormatFingerprintKVKey, core.LeafFormatFingerprint())
 }
 
 // HasKV reports whether key exists in the kv table.
