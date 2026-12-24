@@ -19,20 +19,19 @@ func SafeAtomicBEEF(tx *transaction.Transaction) ([]byte, error) {
 }
 
 // AdoptReceived credits any outputs in a counterparty's verified AtomicBEEF payment tx that pay
-// this wallet's FundScript() into wallet.sqlite. Fails closed in client mode where BRC-29 remittance is required.
+// this wallet's FundScript() into wallet.sqlite.
 func (p *Port) AdoptReceived(ctx context.Context, tx *transaction.Transaction) (uint64, error) {
 	if tx == nil {
 		return 0, nil
 	}
-	if p.engine != nil {
-		return p.engine.AdoptReceivedTx(ctx, tx)
+	if p == nil || p.engine == nil {
+		return 0, errors.New("chain: built-in wallet engine unavailable")
 	}
-	return 0, errors.New("chain: static P2PKH AdoptReceived is unsupported in client wallet mode; use BRC-29 payment remittance")
+	return p.engine.AdoptReceivedTx(ctx, tx)
 }
 
 // InternalizeBRC29 runs full local consensus SPV verification (go-sdk/spv.Verify against this Port's
-// witnessed ChainTracker) BEFORE internalizing an incoming AtomicBEEF payment with BRC-29 remittance
-// in BOTH embedded and client (BSV Desktop / BRC-100 wire) modes.
+// witnessed ChainTracker) BEFORE internalizing an incoming AtomicBEEF payment with BRC-29 remittance.
 //
 //nolint:revive // exported signature preserved for cross-package callers
 func (p *Port) InternalizeBRC29(ctx context.Context, beef []byte, outputIndex uint32, prefixB64, suffixB64, senderPubHex, description string, labels []string) (uint64, error) {

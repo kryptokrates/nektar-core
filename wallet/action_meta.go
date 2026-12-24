@@ -7,7 +7,7 @@ import (
 )
 
 // ActionPrefix is the uniform prefix applied to every Nektar BRC-100 transaction description
-// so users in BSV Desktop's Activity feed can immediately tell which transactions come from
+// so users can immediately tell which transactions come from Nektar.
 // Nektar and what each one did.
 const ActionPrefix = "Nektar · "
 
@@ -15,7 +15,7 @@ const (
 	maxActionDescRunes = 128
 	maxActionLabelLen  = 64
 
-	// Canonical BRC-100 / bcommon/docs/registry.md asset-class baskets inside BSV Desktop / bwallet.
+	// Canonical BRC-100 asset-class baskets inside the built-in wallet.
 	// Per BRC-100 naming rules, basket names allow ONLY lowercase letters, numbers, and single spaces (no hyphens).
 	// These hold Nektar's stateful covenant & carrier UTXOs (never splitting fungible satoshis).
 	BasketAnchors   = "nektar anchors"
@@ -241,7 +241,7 @@ func ActionFundAgentWalletOutput(sats uint64) ActionMeta {
 
 func ActionSweepAgentWallet() ActionMeta {
 	return ActionMeta{
-		Description: FormatActionDescription("Sweep agent wallet", "to BSV Desktop"),
+		Description: FormatActionDescription("Sweep agent wallet", "to destination"),
 		Labels:      NormalizeActionLabels("sweep", "brc29"),
 	}
 }

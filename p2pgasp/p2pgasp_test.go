@@ -875,8 +875,8 @@ func TestMeshSameIdentityAndThreePeerRoamSleepWakeSoak(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// Device A and Device C intentionally share ONE BSV Desktop identity key (same seed, different DeviceIDs!),
-	// while Device B uses its own separate BSV Desktop identity key!
+	// Device A and Device C intentionally share ONE identity key (same seed, different DeviceIDs!),
+	// while Device B uses its own separate identity key!
 	wAC, pubAC := newTestWallet(t)
 	wB, pubB := newTestWallet(t)
 

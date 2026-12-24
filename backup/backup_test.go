@@ -242,9 +242,6 @@ func TestPassphraseBackupWrongPassphraseAndCrossNetworkRejected(t *testing.T) {
 	if err := protocol.VerifyOrInitDataDirSentinel(dataDir, "main"); err != nil {
 		t.Fatalf("init sentinel: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dataDir, "wallet-mode"), []byte("embedded\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	db, err := store.Open(filepath.Join(dataDir, "nektar.sqlite"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
@@ -272,13 +269,13 @@ func TestPassphraseBackupWrongPassphraseAndCrossNetworkRejected(t *testing.T) {
 		t.Fatalf("expected ErrCrossNetworkBackup on testnet target, got %v", err)
 	}
 
-	// 3. Correct passphrase + matching network restores cleanly including wallet-mode.
+	// 3. Correct passphrase + matching network restores cleanly including NETWORK sentinel.
 	restoreDir := t.TempDir()
 	if _, err := RestoreArchiveFileWithPassphrase(ctx, arcPath, restoreDir, "main", goodPass); err != nil {
 		t.Fatalf("RestoreArchiveFileWithPassphrase valid: %v", err)
 	}
-	gotMode, err := os.ReadFile(filepath.Join(restoreDir, "wallet-mode"))
-	if err != nil || strings.TrimSpace(string(gotMode)) != "embedded" {
-		t.Fatalf("expected restored wallet-mode=embedded, got %q err=%v", string(gotMode), err)
+	gotNet, err := os.ReadFile(filepath.Join(restoreDir, "NETWORK"))
+	if err != nil || strings.TrimSpace(string(gotNet)) != "main" {
+		t.Fatalf("expected restored NETWORK=main, got %q err=%v", string(gotNet), err)
 	}
 }

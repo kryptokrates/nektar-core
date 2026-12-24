@@ -142,14 +142,6 @@ func (p *Port) buildFueledCovenantSpend(ctx context.Context, req CovenantSpendRe
 
 	var resID string
 	var estFee uint64
-	if p.engine == nil {
-		// Client mode broadcasts directly inside SignAction: atomically reserve SpendGuard budget BEFORE CreateAction,
-		// sizing fee reservation for the full Rúnar covenant unlocking script (ARCH-F1 / STATE-8).
-		resID, estFee, err = p.reserveClientSpend(ctx, prep.outTotal, len(prep.wOuts), int(prep.unlockLen), false)
-		if err != nil {
-			return nil, err
-		}
-	}
 	cancelRes := func() {
 		if resID != "" && p.guard != nil {
 			p.guard.CancelReservation(resID)
@@ -157,7 +149,7 @@ func (p *Port) buildFueledCovenantSpend(ctx context.Context, req CovenantSpendRe
 		}
 	}
 
-	noSend := p.engine != nil
+	noSend := true
 	created, err := p.createCovenantAction(ctx, req, prep, seq, noSend)
 	if err != nil {
 		cancelRes()
@@ -195,21 +187,8 @@ func (p *Port) buildFueledCovenantSpend(ctx context.Context, req CovenantSpendRe
 		}, Originator)
 		return sErr
 	}
-	if p.engine == nil {
-		err = p.trackClientWalletApproval(prep.desc, prep.outTotal, signCall)
-	} else {
-		err = signCall()
-	}
+	err = signCall()
 	if err != nil {
-		if p.engine == nil && nwallet.IsWalletUserDeclinedError(err) {
-			cancelRes()
-			abortAction()
-			return nil, fmt.Errorf("chain: covenant SignAction: %w: %w", nwallet.ErrWalletUserDeclined, err)
-		}
-		if p.engine == nil && nwallet.IsUncertainBroadcastError(err) {
-			// Remote wallet may already have broadcast: keep SpendGuard reservation intact and never AbortAction.
-			return nil, fmt.Errorf("chain: covenant SignAction: %w: %w", nwallet.ErrBroadcastUnknown, err)
-		}
 		cancelRes()
 		abortAction()
 		return nil, fmt.Errorf("chain: covenant SignAction: %w", err)
@@ -319,15 +298,8 @@ func (p *Port) createCovenantAction(ctx context.Context, req CovenantSpendReques
 		}, Originator)
 		return cErr
 	}
-	if p.engine == nil {
-		err = p.trackClientWalletApproval(prep.desc, prep.outTotal, createCall)
-	} else {
-		err = createCall()
-	}
+	err = createCall()
 	if err != nil {
-		if p.engine == nil && nwallet.IsWalletUserDeclinedError(err) {
-			return nil, fmt.Errorf("chain: covenant CreateAction: %w: %w", nwallet.ErrWalletUserDeclined, err)
-		}
 		return nil, fmt.Errorf("chain: covenant CreateAction: %w", err)
 	}
 	if created == nil || created.SignableTransaction == nil {
@@ -405,38 +377,7 @@ func joinIfRemErr(primary, remErr error) error {
 }
 
 func (p *Port) finalizeClientCovenantSpend(a covenantFinalizeArgs) (*CovenantSpendResult, error) {
-	remErr := p.rememberClientTxBytes(a.txid, a.beef, a.finalTx)
-	// Unconditionally commit client broadcast spend BEFORE returning any parse error so spentToday never under-counts.
-	feeSats, cErr := p.commitClientSpend(a.resID, a.txid, a.outTotal, a.estFee, a.finalTx, false)
-	if cErr != nil {
-		return nil, joinIfRemErr(cErr, remErr)
-	}
-	if a.parseErr != nil {
-		return nil, joinIfRemErr(fmt.Errorf("chain: parse signed covenant AtomicBEEF: %w", a.parseErr), remErr)
-	}
-	if a.finalTx == nil {
-		return nil, joinIfRemErr(fmt.Errorf("chain: SignAction did not return parseable tx for %s", a.txid), remErr)
-	}
-	beef := a.beef
-	if len(beef) == 0 {
-		var err error
-		beef, err = SafeAtomicBEEF(a.finalTx)
-		if err != nil {
-			return nil, joinIfRemErr(err, remErr)
-		}
-	}
-	if remErr != nil {
-		return nil, remErr
-	}
-	return &CovenantSpendResult{
-		Tx:               a.finalTx,
-		BEEF:             beef,
-		FeeSats:          feeSats,
-		SpendSats:        a.outTotal + feeSats,
-		ChangePKH:        a.changePKH,
-		ChangeSats:       a.changeSats,
-		AlreadyBroadcast: a.alreadyBroadcast,
-	}, nil
+	return nil, fmt.Errorf("chain: built-in wallet engine required for covenant spend (%s)", a.txid)
 }
 
 func (p *Port) abortNoSendOrJoin(ctx context.Context, txid string, primary error) error {

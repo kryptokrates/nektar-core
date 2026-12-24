@@ -178,9 +178,6 @@ func (m *Monitor) runMaintenanceLoop(ctx context.Context) {
 			if _, err := m.AbortAbandoned(ctx); err != nil && ctx.Err() == nil {
 				m.engine.logf("wallet monitor: AbortAbandoned warning: %v", err)
 			}
-			if _, err := ReconcilePendingBRC29(ctx, m.engine, ""); err != nil && ctx.Err() == nil {
-				m.engine.logf("wallet monitor: ReconcilePendingBRC29 warning: %v", err)
-			}
 			if m.engine.sqlDB != nil {
 				_, _ = m.engine.sqlDB.ExecContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`)
 			}
@@ -246,10 +243,6 @@ func (m *Monitor) SyncAll(ctx context.Context) (SyncReport, error) {
 	if n, err := m.unFail(ctx, true); err == nil {
 		rep.ProvedTxs += n
 	} else if firstErr == nil {
-		firstErr = err
-	}
-
-	if _, err := ReconcilePendingBRC29(ctx, m.engine, ""); err != nil && firstErr == nil {
 		firstErr = err
 	}
 

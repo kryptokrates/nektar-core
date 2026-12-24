@@ -429,7 +429,6 @@ func RestoreArchiveFileWithPassphrase(ctx context.Context, archivePath, targetDa
 	port, err := chain.Open(ctx, chain.Config{
 		Network:     protocol.NormalizeNetworkDefault(targetNet),
 		DataDir:     keyDir,
-		WalletMode:  "embedded",
 		TestTracker: chain.NewSharedMemoryChain(),
 	})
 	if err != nil {
@@ -456,7 +455,7 @@ func RestoreArchiveFileWithPassphrase(ctx context.Context, archivePath, targetDa
 }
 
 // RestoreArchive verifies an encrypted .nktbak archive end-to-end and atomically restores its SQLite
-// databases, spend-guard state, CHIRP/bstore objects, and client-txs into targetDataDir.
+// databases, spend-guard state, and CHIRP/bstore objects into targetDataDir.
 func RestoreArchive(ctx context.Context, wallet sdkwallet.Interface, archiveBytes []byte, targetDataDir string) (*Manifest, error) {
 	return RestoreArchiveReaderForNetwork(ctx, wallet, bytes.NewReader(archiveBytes), targetDataDir, "")
 }
@@ -513,8 +512,6 @@ func RestoreArchiveReaderForNetwork(ctx context.Context, wallet sdkwallet.Interf
 		"nektar.sqlite",
 		"wallet/wallet.sqlite",
 		"NETWORK",
-		"wallet-mode",
-		"wallet-mode.json",
 		"headers-pow-cache.bin",
 		"topics.json",
 		"hub_host/topics.json",
@@ -526,7 +523,6 @@ func RestoreArchiveReaderForNetwork(ctx context.Context, wallet sdkwallet.Interf
 	for rel := range extracted {
 		if (strings.HasPrefix(rel, "bstore/") ||
 			strings.HasPrefix(rel, "chirp/") ||
-			strings.HasPrefix(rel, "client-txs/") ||
 			strings.HasPrefix(rel, "hub_host/overlay/pebble/") ||
 			strings.HasPrefix(rel, "hub_host/overlay/blobs/") ||
 			strings.HasPrefix(rel, "hub_host/state/") ||

@@ -23,7 +23,7 @@ import (
 const (
 	// SyncChunkSize is the uniform raw chunk size (160 KiB) used for every shard delta across
 	// both Direct P2P QUIC and Hub Mailboxes. Base64-encoded (~218.5 KiB) plus <500 B envelope
-	// metadata fits strictly inside a 256 KiB encrypted sync frame and keeps BSV Desktop BRC-104
+	// metadata fits strictly inside a 256 KiB encrypted sync frame and keeps BRC-104
 	// signing fast for every payload size from 500 B to 64 MiB.
 	SyncChunkSize = 160 << 10
 

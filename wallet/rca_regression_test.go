@@ -2,7 +2,6 @@ package wallet
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"net"
 	"os"
@@ -167,38 +166,6 @@ func TestRCA_S3_ExplicitSignActionBroadcastUnknown(t *testing.T) {
 		t.Fatalf("expected 0 spendable outputs on submission_unknown tx, got %d", spendableOnUnknown)
 	}
 	failUnknown.Store(false)
-}
-
-// TestRCA_S8_ReconcilePendingBRC29SurfacesErrors proves ReconcilePendingBRC29 does not silently
-// return (0, nil) when a pending BRC-29 row with a known TxID cannot produce a valid AtomicBEEF.
-func TestRCA_S8_ReconcilePendingBRC29SurfacesErrors(t *testing.T) {
-	ctx := context.Background()
-	tc := testchain.New(1)
-	var tcMu sync.Mutex
-
-	eng := newTestEngine(t, tc, &tcMu, t.TempDir(), nil)
-	defer eng.Close()
-
-	pid, err := eng.SavePendingBRC29(ctx, PendingBRC29Record{
-		Direction:        "fund",
-		WireURL:          "http://127.0.0.1:3321",
-		CounterpartyPub:  eng.IdentityPubHex(),
-		DerivationPrefix: base64.StdEncoding.EncodeToString([]byte("0123456789abcdef")),
-		DerivationSuffix: base64.StdEncoding.EncodeToString([]byte("fedcba9876543210")),
-		Satoshis:         2500,
-	})
-	if err != nil {
-		t.Fatalf("SavePendingBRC29: %v", err)
-	}
-	missingTxID := strings.Repeat("aa", 32)
-	if err := eng.UpdatePendingBRC29Tx(ctx, pid, missingTxID, 0, nil, 2500); err != nil {
-		t.Fatalf("UpdatePendingBRC29Tx: %v", err)
-	}
-
-	n, err := ReconcilePendingBRC29(ctx, eng, "http://127.0.0.1:3321")
-	if err == nil {
-		t.Fatalf("expected non-nil error when pending BRC-29 tx %s has unavailable AtomicBEEF, got n=%d err=nil", missingTxID, n)
-	}
 }
 
 // TestRatchet_WalletSingleGuardedBroadcastChokepoint enforces RCA-S3 & RFC-006 structurally:

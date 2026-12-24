@@ -193,16 +193,12 @@ func (m *CarrierTreeManager) fundCarrierTree(ctx context.Context, fundLock *scri
 }
 
 func (m *CarrierTreeManager) walletInterface() (sdkwallet.Interface, string, error) {
-	if m.signer != nil && (m.port == nil || m.port.WalletMode() != "client") {
+	if m.signer != nil {
 		pw, err := m.signer.ProtoWallet()
 		return pw, m.signer.PubHex(), err
 	}
 	if m.port != nil && m.port.WalletInterface() != nil {
 		return m.port.WalletInterface(), m.port.IdentityPubHex(), nil
-	}
-	if m.signer != nil {
-		pw, err := m.signer.ProtoWallet()
-		return pw, m.signer.PubHex(), err
 	}
 	return nil, "", errors.New("discovery: carrier tree requires BRC-100 wallet or signing key")
 }

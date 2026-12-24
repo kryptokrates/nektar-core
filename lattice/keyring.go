@@ -636,7 +636,7 @@ func OpenWithKeyRing(env *SealedEnvelope, kr *KeyRing, manifests map[string]*Man
 		core.Zero32Array(&domKey)
 		if openErr != nil {
 			// When a shard contains historical envelopes sealed under a different 2-party
-			// counterparty/wallet custody key (e.g. embedded wallet before migrating to BSV Desktop),
+			// counterparty/wallet custody key (e.g. a prior wallet identity before key rotation),
 			// treat non-matching CounterpartyPub envelopes as outside this grant's cryptographic
 			// scope. Same-counterparty (or unspecified-counterparty) failures ALWAYS fail closed.
 			grCP := strings.TrimSpace(gr.CounterpartyPub)

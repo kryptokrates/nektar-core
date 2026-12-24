@@ -39,7 +39,7 @@ func (p *Port) VerifyPaymentBEEF(ctx context.Context, beefBytes []byte, opts Pay
 	return VerifyCounterpartyPaymentBEEF(ctx, beefBytes, tracker, opts)
 }
 
-// Height returns the witnessed chain tip height (never delegating trust to a remote client wallet).
+// Height returns the witnessed chain tip height from local SPV/header witnesses.
 func (p *Port) Height(ctx context.Context) (uint32, error) {
 	if p.testChain != nil {
 		p.tcMu.Lock()
@@ -344,7 +344,7 @@ func (p *Port) txWithContext(ctx context.Context, txid string) *transaction.Tran
 			return tx
 		}
 	}
-	return p.loadClientTx(txid)
+	return nil
 }
 
 // SignDigest signs a 32-byte digest under Nektar's BRC-43 identity key using wallet.Interface.
@@ -483,7 +483,7 @@ func (p *Port) DecryptAtRest(ctx context.Context, keyID string, ciphertext []byt
 
 // DeriveLatticeRoot derives a deterministic 32-byte Cryptographic Lattice Key Assignment (CLKA)
 // root seed for (shard, epoch) strictly inside BRC-100 wallet custody via CreateHMAC so raw
-// private keys never leave internal/wallet (embedded) or BSV Desktop (client).
+// private keys never leave internal/wallet.
 func (p *Port) DeriveLatticeRoot(ctx context.Context, shard string, epoch uint64) ([32]byte, error) {
 	return p.DeriveLatticeRootWithCounterparty(ctx, shard, epoch, "")
 }

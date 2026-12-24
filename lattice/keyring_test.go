@@ -156,9 +156,9 @@ func TestOpenWithKeyRingMixedCustodySkipsForeignAndFailsClosedOnSameCustodyTampe
 	}
 
 	embeddedCP := "03a593c5a6030544dad8102ae13ad1747a5cb106e2cac922155f9b421f3fd96be9"
-	desktopCP := "0352a68a78ac8bd6fe5a3579358ec23d8bfe6c09fa2d09376f3b0a9567507b61c6"
+	newCP := "0352a68a78ac8bd6fe5a3579358ec23d8bfe6c09fa2d09376f3b0a9567507b61c6"
 	embeddedMgr := mkMgr("old-embedded-wallet", embeddedCP)
-	desktopMgr := mkMgr("new-bsv-desktop-wallet", desktopCP)
+	newMgr := mkMgr("new-embedded-wallet", newCP)
 
 	var cidOld, cidNew [32]byte
 	copy(cidOld[:], core.DSHA256([]byte("old-fact")))
@@ -174,7 +174,7 @@ func TestOpenWithKeyRingMixedCustodySkipsForeignAndFailsClosedOnSameCustodyTampe
 	if err != nil {
 		t.Fatalf("embedded SealFragmentGGM: %v", err)
 	}
-	newEnv, _, err := desktopMgr.SealFragmentGGM(ctx, GGMSealInput{
+	newEnv, _, err := newMgr.SealFragmentGGM(ctx, GGMSealInput{
 		Shard:     "default",
 		Level:     0,
 		Domain:    "general",
@@ -198,7 +198,7 @@ func TestOpenWithKeyRingMixedCustodySkipsForeignAndFailsClosedOnSameCustodyTampe
 		return hex.EncodeToString(sig.Serialize()), issuerPubHex, nil
 	}
 
-	desktopKR, err := desktopMgr.IssueKeyRing(ctx, KeyRingRequest{
+	newKR, err := newMgr.IssueKeyRing(ctx, KeyRingRequest{
 		PrincipalPubHex: issuerPubHex,
 		IssuedAt:        1700000000,
 		Grants: []KeyRingGrantRequest{{
@@ -212,17 +212,17 @@ func TestOpenWithKeyRingMixedCustodySkipsForeignAndFailsClosedOnSameCustodyTampe
 	if err != nil {
 		t.Fatalf("desktop IssueKeyRing: %v", err)
 	}
-	if len(desktopKR.Grants) != 1 || desktopKR.Grants[0].CounterpartyPub != desktopCP {
-		t.Fatalf("expected grant CounterpartyPub=%s, got %+v", desktopCP, desktopKR.Grants)
+	if len(newKR.Grants) != 1 || newKR.Grants[0].CounterpartyPub != newCP {
+		t.Fatalf("expected grant CounterpartyPub=%s, got %+v", newCP, newKR.Grants)
 	}
 
-	// 1. Foreign-custody envelope (embedded wallet) MUST be cleanly skipped as out-of-scope (ok=false, err=nil).
-	if plain, ok, err := OpenWithKeyRing(oldEnv, desktopKR, nil); err != nil || ok || len(plain) != 0 {
+	// 1. Foreign-custody envelope (prior wallet) MUST be cleanly skipped as out-of-scope (ok=false, err=nil).
+	if plain, ok, err := OpenWithKeyRing(oldEnv, newKR, nil); err != nil || ok || len(plain) != 0 {
 		t.Fatalf("expected foreign-custody envelope to be skipped cleanly, got ok=%v err=%v plain=%q", ok, err, string(plain))
 	}
 
-	// 2. Current-custody envelope (BSV Desktop) MUST decrypt cleanly.
-	plain, ok, err := OpenWithKeyRing(newEnv, desktopKR, nil)
+	// 2. Current-custody envelope MUST decrypt cleanly.
+	plain, ok, err := OpenWithKeyRing(newEnv, newKR, nil)
 	if err != nil || !ok || !bytes.Contains(plain, []byte("forbid_tool")) {
 		t.Fatalf("expected current-custody envelope to decrypt, got ok=%v err=%v plain=%q", ok, err, string(plain))
 	}
@@ -235,7 +235,7 @@ func TestOpenWithKeyRingMixedCustodySkipsForeignAndFailsClosedOnSameCustodyTampe
 	}
 	ctBytes[0] ^= 0xff
 	tampered.Ciphertext = hex.EncodeToString(ctBytes)
-	if _, ok, err := OpenWithKeyRing(&tampered, desktopKR, nil); err == nil || ok {
+	if _, ok, err := OpenWithKeyRing(&tampered, newKR, nil); err == nil || ok {
 		t.Fatalf("SECURITY FAILURE: same-custody tampered envelope did not fail closed! ok=%v err=%v", ok, err)
 	}
 
@@ -247,7 +247,7 @@ func TestOpenWithKeyRingMixedCustodySkipsForeignAndFailsClosedOnSameCustodyTampe
 	}
 	wBytes[0] ^= 0x01
 	tamperedWrap.NodeWrap = hex.EncodeToString(wBytes)
-	if _, ok, err := OpenWithKeyRing(&tamperedWrap, desktopKR, nil); err == nil || ok {
+	if _, ok, err := OpenWithKeyRing(&tamperedWrap, newKR, nil); err == nil || ok {
 		t.Fatalf("SECURITY FAILURE: same-custody tampered wrap did not fail closed! ok=%v err=%v", ok, err)
 	}
 }

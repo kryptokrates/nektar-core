@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -20,7 +19,6 @@ import (
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/lightwebinc/bcommon/bwallet"
 	"github.com/lightwebinc/bcommon/testchain"
-	"github.com/lightwebinc/bcommon/wirewallet"
 )
 
 // newTestEngine opens a fresh pure-Go wallet Engine seeded with mature coinbases on a thread-safe testchain.
@@ -432,42 +430,61 @@ func TestWalletConcurrentLoad(t *testing.T) {
 		succeeded.Load(), workers, elapsed.Round(time.Millisecond), tps, allFees, float64(allFees)/float64(succeeded.Load()))
 }
 
-func TestMultiInputConsolidateSweepAndDesktopBridge(t *testing.T) {
+func TestMultiInputConsolidateAndSweep(t *testing.T) {
 	ctx := context.Background()
 	tc := testchain.New(1)
 	var tcMu sync.Mutex
 
-	// Simulate BSV Desktop wallet exposed over standard BRC-100 binary wire (wirewallet.Serve)!
-	desktop := newTestEngine(t, tc, &tcMu, t.TempDir(), nil)
-	defer desktop.Close()
-	seedTestEngine(t, tc, &tcMu, desktop, 2)
+	// Second embedded wallet acts as both BRC-29 funder and sweep destination.
+	peer := newTestEngine(t, tc, &tcMu, t.TempDir(), nil)
+	defer peer.Close()
+	seedTestEngine(t, tc, &tcMu, peer, 2)
 
-	desktopSrv := httptest.NewServer(wirewallet.Serve(desktop))
-	defer desktopSrv.Close()
-
-	// Brand-new empty Nektar embedded wallet configured with 500-sat fuel denomination!
+	// Brand-new empty Nektar embedded wallet configured with 500-sat fuel denomination.
 	nekProf := StandardFuelProfile()
 	nekProf.FuelSats = 500
 	nektar := newTestEngine(t, tc, &tcMu, t.TempDir(), &nekProf)
 	defer nektar.Close()
 
-	// 1. 1-click BRC-29 funding from BSV Desktop into Nektar!
-	fundRes, err := FundFromWireWallet(ctx, desktopSrv.URL, 25_000, nektar)
-	if err != nil || !fundRes.Internalized {
-		t.Fatalf("FundFromWireWallet: %+v, err=%v", fundRes, err)
+	fundBRC29 := func(sats uint64) {
+		t.Helper()
+		sendRes, err := peer.Send(ctx, SendArgs{
+			ToIdentityKey: nektar.IdentityPubHex(),
+			Satoshis:      sats,
+			Description:   "brc29 fund",
+		})
+		if err != nil {
+			t.Fatalf("peer.Send(%d): %v", sats, err)
+		}
+		if _, err := nektar.InternalizeAction(ctx, sdkwallet.InternalizeActionArgs{
+			Tx: sendRes.BEEF,
+			Outputs: []sdkwallet.InternalizeOutput{{
+				OutputIndex: sendRes.OutputIndex,
+				Protocol:    sdkwallet.InternalizeProtocolWalletPayment,
+				PaymentRemittance: &sdkwallet.Payment{
+					DerivationPrefix:  mustB64Decode(t, sendRes.DerivationPrefix),
+					DerivationSuffix:  mustB64Decode(t, sendRes.DerivationSuffix),
+					SenderIdentityKey: mustParsePubKey(t, sendRes.SenderIdentityKey),
+				},
+			}},
+			Description: "internalize brc29 fund",
+		}, "nektar-test"); err != nil {
+			t.Fatalf("nektar.InternalizeAction(%d): %v", sats, err)
+		}
 	}
+
+	// 1. BRC-29 funding from peer embedded wallet into Nektar.
+	fundBRC29(25_000)
 	bal, _ := nektar.Balance(ctx)
 	if bal.SpendableSats != 25_000 {
-		t.Fatalf("nektar balance after desktop fund = %d, want 25000", bal.SpendableSats)
+		t.Fatalf("nektar balance after fund = %d, want 25000", bal.SpendableSats)
 	}
 
 	// 2. Fragment Nektar into 20 small fuel UTXOs of 500 sats + 1 BRC-29 deposit of 3000 sats (mixed key kinds!).
 	if _, err := nektar.FuelKeeper().WarmFuel(ctx, 20, 500); err != nil {
 		t.Fatalf("WarmFuel(20 x 500): %v", err)
 	}
-	if _, err := FundFromWireWallet(ctx, desktopSrv.URL, 3_000, nektar); err != nil {
-		t.Fatalf("second desktop fund: %v", err)
-	}
+	fundBRC29(3_000)
 
 	// 3. Multi-input send requiring combining several UTXOs!
 	extAddr, _ := randomTestAddress(t)
@@ -488,19 +505,34 @@ func TestMultiInputConsolidateSweepAndDesktopBridge(t *testing.T) {
 		t.Fatalf("expected >=2 UTXOs consolidated, got %+v", consRes)
 	}
 
-	// 5. Add one more BRC-29 output so Sweep proves it signs MIXED fund + brc29 inputs in one sweep tx back to BSV Desktop!
-	if _, err := FundFromWireWallet(ctx, desktopSrv.URL, 2_500, nektar); err != nil {
-		t.Fatalf("third desktop fund: %v", err)
-	}
-	desktopBalBefore, _ := desktop.Balance(ctx)
+	// 5. Add one more BRC-29 output so Sweep proves it signs MIXED fund + brc29 inputs in one sweep tx back to peer!
+	fundBRC29(2_500)
+	peerBalBefore, _ := peer.Balance(ctx)
 	nektarBalBefore, _ := nektar.Balance(ctx)
 
-	sweepRes, err := SweepToWireWallet(ctx, desktopSrv.URL, nektar, true)
+	sweepRes, err := nektar.Sweep(ctx, SweepArgs{ToIdentityKey: peer.IdentityPubHex()})
 	if err != nil {
-		t.Fatalf("SweepToWireWallet: %v", err)
+		t.Fatalf("Sweep: %v", err)
 	}
-	if sweepRes.Internalized != len(sweepRes.TxIDs) || sweepRes.SweptSats == 0 {
-		t.Fatalf("unexpected SweepToWireWallet result: %+v", sweepRes)
+	if len(sweepRes.TxIDs) == 0 || sweepRes.SweptSats == 0 {
+		t.Fatalf("unexpected Sweep result: %+v", sweepRes)
+	}
+	for i, rem := range sweepRes.Remittances {
+		if _, err := peer.InternalizeAction(ctx, sdkwallet.InternalizeActionArgs{
+			Tx: sweepRes.BEEFs[i],
+			Outputs: []sdkwallet.InternalizeOutput{{
+				OutputIndex: rem.OutputIndex,
+				Protocol:    sdkwallet.InternalizeProtocolWalletPayment,
+				PaymentRemittance: &sdkwallet.Payment{
+					DerivationPrefix:  mustB64Decode(t, rem.DerivationPrefix),
+					DerivationSuffix:  mustB64Decode(t, rem.DerivationSuffix),
+					SenderIdentityKey: mustParsePubKey(t, rem.SenderIdentityKey),
+				},
+			}},
+			Description: "internalize brc29 sweep",
+		}, "nektar-test"); err != nil {
+			t.Fatalf("peer.InternalizeAction(sweep %d): %v", i, err)
+		}
 	}
 	if sweepRes.SweptSats+sweepRes.TotalFeeSats != nektarBalBefore.SpendableSats {
 		t.Fatalf("sweep accounting mismatch: swept(%d) + fee(%d) != before(%d)",
@@ -511,10 +543,28 @@ func TestMultiInputConsolidateSweepAndDesktopBridge(t *testing.T) {
 	if nektarBalAfter.SpendableSats != 0 || nektarBalAfter.SpendableCount != 0 {
 		t.Fatalf("expected 0 spendable sats after full sweep, got %+v", nektarBalAfter)
 	}
-	desktopBalAfter, _ := desktop.Balance(ctx)
-	if desktopBalAfter.SpendableSats != desktopBalBefore.SpendableSats+sweepRes.SweptSats {
-		t.Fatalf("desktop balance after sweep = %d, want %d", desktopBalAfter.SpendableSats, desktopBalBefore.SpendableSats+sweepRes.SweptSats)
+	peerBalAfter, _ := peer.Balance(ctx)
+	if peerBalAfter.SpendableSats != peerBalBefore.SpendableSats+sweepRes.SweptSats {
+		t.Fatalf("peer balance after sweep = %d, want %d", peerBalAfter.SpendableSats, peerBalBefore.SpendableSats+sweepRes.SweptSats)
 	}
+}
+
+func mustB64Decode(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		t.Fatalf("base64 decode %q: %v", s, err)
+	}
+	return b
+}
+
+func mustParsePubKey(t *testing.T, hexStr string) *ec.PublicKey {
+	t.Helper()
+	pk, err := ec.PublicKeyFromString(hexStr)
+	if err != nil {
+		t.Fatalf("parse pubkey %q: %v", hexStr, err)
+	}
+	return pk
 }
 
 func TestCrashRecoveryAbortAbandoned(t *testing.T) {

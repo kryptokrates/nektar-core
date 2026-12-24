@@ -27,7 +27,7 @@ func (p *Port) BuildFundedTx(ctx context.Context, outputs []*transaction.Transac
 }
 
 // BuildFundedTxWithMeta builds and signs a funded transaction with a human-readable BRC-100
-// description and structured labels (shown in BSV Desktop's Activity feed in client mode).
+// description and structured labels.
 //
 //nolint:revive // exported signature preserved for cross-package callers
 func (p *Port) BuildFundedTxWithMeta(ctx context.Context, outputs []*transaction.TransactionOutput, desc string, labels []string) (*transaction.Transaction, []byte, uint64, uint64, error) {
@@ -42,19 +42,10 @@ func (p *Port) BuildFundedTxWithBasket(ctx context.Context, outputs []*transacti
 	if len(outputs) == 0 {
 		return nil, nil, 0, 0, errors.New("chain: BuildFundedTx requires at least one output")
 	}
-	normDesc, normLabels := decorateActionWithContext(ctx, desc, labels)
-
-	// Client mode: delegate cleanly to remote BRC-100 wallet.CreateAction.
-	if p.engine == nil {
-		res, err := p.clientCreateActionWithSpec(ctx, outputs, normDesc, normLabels, spec, nwallet.IsOverrideGuard(ctx))
-		if err != nil {
-			return nil, nil, 0, 0, err
-		}
-		if res.Tx == nil || len(res.BEEF) == 0 {
-			return nil, nil, 0, 0, fmt.Errorf("chain: client wallet did not return parseable AtomicBEEF for %s", res.TxID)
-		}
-		return res.Tx, res.BEEF, res.FeeSats, res.Satoshis + res.FeeSats, nil
+	if p == nil || p.engine == nil {
+		return nil, nil, 0, 0, errors.New("chain: built-in wallet engine unavailable")
 	}
+	normDesc, normLabels := decorateActionWithContext(ctx, desc, labels)
 
 	// Embedded mode: build & sign atomically as NoSend via Engine.CreateAction so inputs stay reserved
 	// until Broadcast() runs SpendGuard and submits to chain!
@@ -127,22 +118,11 @@ func (p *Port) BuildFundedTxWithBasket(ctx context.Context, outputs []*transacti
 // BuildBRC29Tx constructs a signed (NoSend in embedded mode) BRC-29 payment transaction and returns
 // its remittance metadata BEFORE broadcasting so durable workflows can persist txid + BEEF + nonces
 // atomically prior to Broadcast (eliminating double-pay and stranded remittance on crash/retry).
-// In client mode, where the remote wallet signs and broadcasts atomically, it executes Send directly
-// and sets alreadyBroadcast=true.
 //
 //nolint:revive // exported signature preserved for cross-package callers
 func (p *Port) BuildBRC29Tx(ctx context.Context, toIdentityKey string, sats uint64, desc string) (tx *transaction.Transaction, fee, spend uint64, res *nwallet.SendResult, alreadyBroadcast bool, err error) {
-	if p.engine == nil {
-		sr, sErr := p.Send(ctx, nwallet.SendArgs{
-			ToIdentityKey: toIdentityKey,
-			Satoshis:      sats,
-			Description:   desc,
-			Labels:        []string{"market", "purchase"},
-		})
-		if sErr != nil {
-			return nil, 0, 0, nil, false, sErr
-		}
-		return sr.Tx, sr.FeeSats, sr.Satoshis + sr.FeeSats, sr, true, nil
+	if p == nil || p.engine == nil || p.signer == nil {
+		return nil, 0, 0, nil, false, errors.New("chain: built-in wallet engine unavailable")
 	}
 	preB64, sufB64, rErr := randomBRC29Nonce()
 	if rErr != nil {
@@ -251,11 +231,6 @@ func (p *Port) Broadcast(ctx context.Context, tx *transaction.Transaction, feeSa
 		return "", errors.New("chain: nil transaction")
 	}
 	txid := tx.TxID().String()
-
-	// Client mode: BuildFundedTx already broadcast via remote BRC-100 CreateAction (and ran SpendGuard).
-	if p.engine == nil && p.hasClientTx(txid) {
-		return txid, nil
-	}
 
 	// Consult durable wallet.sqlite status (sole source of truth; no RAM shadow) so restarts/retries
 	// or mid-flight context cancellation between BuildFundedTx and Broadcast NEVER bypass SendNoSendTx

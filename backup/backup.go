@@ -71,7 +71,6 @@ type EnvelopeHeader struct {
 	Version              int    `json:"version"`
 	Network              string `json:"network"`
 	IdentityPub          string `json:"identityPub"`
-	WalletMode           string `json:"walletMode"`
 	SchemaVersion        int    `json:"schemaVersion"`
 	CreatedAt            int64  `json:"createdAt"`
 	KDF                  string `json:"kdf"`
@@ -95,7 +94,6 @@ type Manifest struct {
 	Version       int                     `json:"version"`
 	Network       string                  `json:"network"`
 	IdentityPub   string                  `json:"identityPub"`
-	WalletMode    string                  `json:"walletMode"`
 	SchemaVersion int                     `json:"schemaVersion"`
 	CreatedAt     int64                   `json:"createdAt"`
 	Files         map[string]FileChecksum `json:"files"`
@@ -125,7 +123,6 @@ type Status struct {
 	LastSHA256         string `json:"lastSha256,omitempty"`
 	LastError          string `json:"lastError,omitempty"`
 	TotalBackups       int64  `json:"totalBackups"`
-	WalletMode         string `json:"walletMode,omitempty"`
 	IdentityBackupHint string `json:"identityBackupHint,omitempty"`
 }
 
@@ -191,21 +188,14 @@ func NewManager(cfg Config) *Manager {
 	if cfg.StartupDelay == 0 {
 		cfg.StartupDelay = 2 * time.Minute
 	}
-	walletMode := ""
-	if cfg.Port != nil {
-		walletMode = cfg.Port.WalletMode()
-	}
 	st := Status{
-		Configured:  cfg.Sink != nil,
-		IntervalSec: int64(cfg.Interval.Seconds()),
-		Keep:        cfg.Keep,
-		WalletMode:  walletMode,
+		Configured:         cfg.Sink != nil,
+		IntervalSec:        int64(cfg.Interval.Seconds()),
+		Keep:               cfg.Keep,
+		IdentityBackupHint: "Keep a separate offline backup of wallet/identity.json — archives are BRC-42 encrypted to your wallet root identity and intentionally exclude raw private keys.",
 	}
 	if cfg.Sink != nil {
 		st.Target = cfg.Sink.Name()
-	}
-	if walletMode == "embedded" {
-		st.IdentityBackupHint = "Keep a separate offline backup of wallet/identity.json — archives are BRC-42 encrypted to your wallet root identity and intentionally exclude raw private keys."
 	}
 	if cfg.DB != nil {
 		var saved Status

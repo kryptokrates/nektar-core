@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,68 +18,9 @@ import (
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
-	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
-	nwallet "github.com/kryptokrates/nektar-core/wallet"
 	"github.com/lightwebinc/bcommon/headers"
 	"github.com/lightwebinc/bcommon/nodeapi"
-
-	"github.com/kryptokrates/nektar-core/spendguard"
 )
-
-type mockCovenantClientWallet struct {
-	sdkwallet.Interface
-	mu          sync.Mutex
-	createCalls int
-	signCalls   int
-	abortCalls  int
-	signErr     error
-	signableTx  *transaction.Transaction
-	signedTx    *transaction.Transaction
-}
-
-func (m *mockCovenantClientWallet) CreateAction(_ context.Context, _ sdkwallet.CreateActionArgs, _ string) (*sdkwallet.CreateActionResult, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.createCalls++
-	beef, err := m.signableTx.AtomicBEEF(true)
-	if err != nil {
-		return nil, err
-	}
-	return &sdkwallet.CreateActionResult{
-		SignableTransaction: &sdkwallet.SignableTransaction{
-			Tx:        beef,
-			Reference: []byte("ref-cov-1"),
-		},
-	}, nil
-}
-
-func (m *mockCovenantClientWallet) SignAction(_ context.Context, _ sdkwallet.SignActionArgs, _ string) (*sdkwallet.SignActionResult, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.signCalls++
-	if m.signErr != nil {
-		return nil, m.signErr
-	}
-	tx := m.signedTx
-	if tx == nil {
-		tx = m.signableTx
-	}
-	beef, err := tx.AtomicBEEF(true)
-	if err != nil {
-		return nil, err
-	}
-	return &sdkwallet.SignActionResult{
-		Txid: *tx.TxID(),
-		Tx:   beef,
-	}, nil
-}
-
-func (m *mockCovenantClientWallet) AbortAction(_ context.Context, _ sdkwallet.AbortActionArgs, _ string) (*sdkwallet.AbortActionResult, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.abortCalls++
-	return &sdkwallet.AbortActionResult{Aborted: true}, nil
-}
 
 func buildTrivialCovenantFixture(t *testing.T, outSats uint64) (*transaction.Transaction, *transaction.Transaction, *script.Script) {
 	t.Helper()
@@ -123,131 +63,6 @@ func buildTrivialCovenantFixture(t *testing.T, outSats uint64) (*transaction.Tra
 		LockingScript: &lockDropTrue,
 	})
 	return parent, spend, &opTrue
-}
-
-// TestRCA_S1_ClientModeCovenantSpendGuardAndUnknown verifies Mode B (client mode) in BuildCovenantSpendTx:
-//  1. SpendGuard cap rejects BEFORE p.wallet.CreateAction is ever called.
-//  2. Successful SignAction commits SpendGuard reservation so spentToday reflects the spend.
-//  3. Uncertain SignAction error (broken pipe) returns ErrBroadcastUnknown, NEVER calls AbortAction,
-//     and keeps SpendGuard reservation intact.
-//  4. Deterministic SignAction error cancels SpendGuard reservation and calls AbortAction.
-func TestRCA_S1_ClientModeCovenantSpendGuardAndUnknown(t *testing.T) {
-	ctx := context.Background()
-
-	newPort := func(maxDaily uint64, w *mockCovenantClientWallet) (*Port, *spendguard.SpendGuard) {
-		sg := spendguard.NewSpendGuard(spendguard.SpendGuardOpts{
-			MaxFeeSatsPerTx: 5000,
-			MaxSpendSatsDay: maxDaily,
-			StatePath:       filepath.Join(t.TempDir(), "spend-guard.json"),
-		})
-		return &Port{
-			network:     "testnet",
-			wallet:      w,
-			guard:       sg,
-			clientTxDir: filepath.Join(t.TempDir(), "client-txs"),
-			clientBuilt: make(map[string]*transaction.Transaction),
-		}, sg
-	}
-
-	// 1. Over-cap covenant spend must fail BEFORE CreateAction is called.
-	parent1, spend1, opTrue := buildTrivialCovenantFixture(t, 2000)
-	mock1 := &mockCovenantClientWallet{signableTx: spend1}
-	p1, _ := newPort(1000, mock1)
-	_, err := p1.BuildCovenantSpendTx(ctx, CovenantSpendRequest{
-		InputTx:        parent1,
-		InputVout:      0,
-		Outputs:        []*transaction.TransactionOutput{{Satoshis: 2000, LockingScript: opTrue}},
-		FuelFromWallet: true,
-		BuildUnlock:    func(_ *transaction.Transaction, _ []byte, _ uint64) (*script.Script, error) { return opTrue, nil },
-		Description:    "over-cap client covenant spend",
-	})
-	if err == nil {
-		t.Fatal("expected SpendGuard cap rejection for over-cap client covenant spend")
-	}
-	if mock1.createCalls != 0 {
-		t.Fatalf("expected 0 CreateAction calls when SpendGuard rejects pre-flight, got %d", mock1.createCalls)
-	}
-
-	// 2. Normal client covenant spend commits SpendGuard reservation.
-	parent2, spend2, _ := buildTrivialCovenantFixture(t, 1200)
-	mock2 := &mockCovenantClientWallet{signableTx: spend2}
-	p2, sg2 := newPort(5000, mock2)
-	res2, err := p2.BuildCovenantSpendTx(ctx, CovenantSpendRequest{
-		InputTx:        parent2,
-		InputVout:      0,
-		Outputs:        []*transaction.TransactionOutput{{Satoshis: 1200, LockingScript: opTrue}},
-		FuelFromWallet: true,
-		BuildUnlock:    func(_ *transaction.Transaction, _ []byte, _ uint64) (*script.Script, error) { return opTrue, nil },
-		Description:    "valid client covenant spend",
-	})
-	if err != nil {
-		t.Fatalf("valid client covenant spend failed: %v", err)
-	}
-	if !res2.AlreadyBroadcast {
-		t.Fatal("expected AlreadyBroadcast=true in client mode")
-	}
-	if spentToday, _, _, _ := sg2.Stats(); spentToday < 1200 {
-		t.Fatalf("expected SpendGuard SpentToday >= 1200 after client covenant spend, got %d", spentToday)
-	}
-
-	// 3. Uncertain SignAction error (broken pipe) returns ErrBroadcastUnknown, does NOT AbortAction,
-	//    and keeps SpendGuard reservation locked so a subsequent spend cannot reuse the budget!
-	parent3, spend3, _ := buildTrivialCovenantFixture(t, 1500)
-	mock3 := &mockCovenantClientWallet{
-		signableTx: spend3,
-		signErr:    errors.New("write tcp 127.0.0.1:3321: broken pipe"),
-	}
-	p3, _ := newPort(2200, mock3)
-	_, err = p3.BuildCovenantSpendTx(ctx, CovenantSpendRequest{
-		InputTx:        parent3,
-		InputVout:      0,
-		Outputs:        []*transaction.TransactionOutput{{Satoshis: 1500, LockingScript: opTrue}},
-		FuelFromWallet: true,
-		BuildUnlock:    func(_ *transaction.Transaction, _ []byte, _ uint64) (*script.Script, error) { return opTrue, nil },
-		Description:    "uncertain client covenant spend",
-	})
-	if !errors.Is(err, nwallet.ErrBroadcastUnknown) {
-		t.Fatalf("expected ErrBroadcastUnknown on broken pipe SignAction, got %v", err)
-	}
-	if mock3.abortCalls != 0 {
-		t.Fatalf("expected 0 AbortAction calls on uncertain client broadcast, got %d", mock3.abortCalls)
-	}
-	// Budget of 2200 minus reserved >=2041 (1500 + 5120B covenant fee) leaves <1000, so a second 1000-sat spend MUST be rejected by SpendGuard!
-	parent3b, spend3b, _ := buildTrivialCovenantFixture(t, 1000)
-	mock3.signableTx = spend3b
-	mock3.signErr = nil
-	if _, err := p3.BuildCovenantSpendTx(ctx, CovenantSpendRequest{
-		InputTx:        parent3b,
-		InputVout:      0,
-		Outputs:        []*transaction.TransactionOutput{{Satoshis: 1000, LockingScript: opTrue}},
-		FuelFromWallet: true,
-		BuildUnlock:    func(_ *transaction.Transaction, _ []byte, _ uint64) (*script.Script, error) { return opTrue, nil },
-		Description:    "second spend after uncertain reservation",
-	}); err == nil {
-		t.Fatal("expected SpendGuard to retain reservation from uncertain SignAction and block second spend")
-	}
-
-	// 4. Deterministic 400 SignAction refusal cancels SpendGuard reservation AND calls AbortAction.
-	parent4, spend4, _ := buildTrivialCovenantFixture(t, 1500)
-	mock4 := &mockCovenantClientWallet{
-		signableTx: spend4,
-		signErr:    errors.New("HTTP 400: deterministic script failure"),
-	}
-	p4, _ := newPort(2200, mock4)
-	_, err = p4.BuildCovenantSpendTx(ctx, CovenantSpendRequest{
-		InputTx:        parent4,
-		InputVout:      0,
-		Outputs:        []*transaction.TransactionOutput{{Satoshis: 1500, LockingScript: opTrue}},
-		FuelFromWallet: true,
-		BuildUnlock:    func(_ *transaction.Transaction, _ []byte, _ uint64) (*script.Script, error) { return opTrue, nil },
-		Description:    "deterministic 400 client covenant spend",
-	})
-	if err == nil || errors.Is(err, nwallet.ErrBroadcastUnknown) {
-		t.Fatalf("expected non-unknown error on deterministic 400, got %v", err)
-	}
-	if mock4.abortCalls != 1 {
-		t.Fatalf("expected 1 AbortAction call on deterministic SignAction refusal, got %d", mock4.abortCalls)
-	}
 }
 
 type hostRewriteRT struct {

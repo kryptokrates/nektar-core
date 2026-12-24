@@ -119,16 +119,14 @@ func (g *gatedPaymentWallet) CreateAction(ctx context.Context, args sdkwallet.Cr
 	if err := g.approver(g.action, totalOut); err != nil {
 		return nil, err
 	}
-	// Only serialize external wirewallet (:3321) builds under payBuildMu; the embedded wallet's
-	// Engine.utxoMu already reserves UTXOs atomically in microseconds without holding a global
-	// lock across ARC network round-trips.
-	if g.port != nil && g.port.WalletMode() != "embedded" {
+	// Serialize remote builds under payBuildMu only when no embedded engine is present.
+	if g.port != nil && g.port.Engine() == nil {
 		g.port.LockPaymentBuild()
 		defer g.port.UnlockPaymentBuild()
 	}
 	createCtx := ctx
 	if g.port != nil &&
-		g.port.WalletMode() == "embedded" &&
+		g.port.Engine() != nil &&
 		g.port.Network() != "memory" &&
 		g.port.Network() != "regtest" &&
 		totalOut <= g.port.ZeroConfMaxSats() {

@@ -63,7 +63,7 @@ func CreateEncryptedArchive(ctx context.Context, db *store.DB, port *chain.Port,
 }
 
 // CreateEncryptedArchiveToFile snapshots nektar.sqlite, wallet/wallet.sqlite, workflows.sqlite, hub.sqlite,
-// spend-guard.json, chirp/*, and client-txs/* using O(1 MiB) constant memory via streamed tar -> zstd -> chunked AES-256-GCM.
+// spend-guard.json, and chirp/* using O(1 MiB) constant memory via streamed tar -> zstd -> chunked AES-256-GCM.
 func CreateEncryptedArchiveToFile(
 	ctx context.Context,
 	db *store.DB,
@@ -86,7 +86,6 @@ func CreateEncryptedArchiveToFile(
 		Version:       archiveVersion,
 		Network:       port.Network(),
 		IdentityPub:   port.IdentityPubHex(),
-		WalletMode:    port.WalletMode(),
 		SchemaVersion: schemaVer,
 		CreatedAt:     now,
 		Files:         make(map[string]FileChecksum),
@@ -122,7 +121,7 @@ func CreateEncryptedArchiveToFile(
 		}
 	}
 
-	// 3. Optional NETWORK sentinel, wallet-mode.json, headers-pow-cache.bin, spend-guard.json, bstore/*, chirp/*, hub_host/*, and client-txs/*.
+	// 3. Optional NETWORK sentinel, headers-pow-cache.bin, spend-guard.json, bstore/*, chirp/*, and hub_host/*.
 	if err := stageOptionalDataDirFiles(ctx, dataDir, tmpDir, addStaged); err != nil {
 		return nil, 0, "", err
 	}
@@ -163,7 +162,6 @@ func CreateEncryptedArchiveToFileWithPassphrase(
 		Version:       archiveVersion,
 		Network:       port.Network(),
 		IdentityPub:   port.IdentityPubHex(),
-		WalletMode:    port.WalletMode(),
 		SchemaVersion: schemaVer,
 		CreatedAt:     now,
 		Files:         make(map[string]FileChecksum),
@@ -221,7 +219,6 @@ func stageOptionalDataDirFiles(
 	return stageSubdirFiles(ctx, dataDir, tmpDir, []string{
 		"bstore",
 		"chirp",
-		"client-txs",
 		"hub_host/overlay/pebble",
 		"hub_host/overlay/blobs",
 		"hub_host/state",
@@ -254,7 +251,7 @@ func stageAuxSQLiteDBs(ctx context.Context, dataDir, tmpDir string, addStaged fu
 }
 
 func stageSpendGuardFile(dataDir, tmpDir string, addStaged func(arcName, diskPath string) error) error {
-	for _, name := range []string{"NETWORK", "wallet-mode", "wallet-mode.json", "headers-pow-cache.bin", "spend-guard.json", "topics.json", "hub_host/topics.json"} {
+	for _, name := range []string{"NETWORK", "headers-pow-cache.bin", "spend-guard.json", "topics.json", "hub_host/topics.json"} {
 		srcPath := filepath.Join(dataDir, filepath.FromSlash(name))
 		if fi, sErr := os.Stat(srcPath); sErr == nil && !fi.IsDir() && fi.Size() > 0 {
 			dstCopy := filepath.Join(tmpDir, filepath.FromSlash(name))
@@ -393,7 +390,6 @@ func writeEncryptedArchiveFile(
 		Version:       archiveVersion,
 		Network:       manifest.Network,
 		IdentityPub:   manifest.IdentityPub,
-		WalletMode:    manifest.WalletMode,
 		SchemaVersion: manifest.SchemaVersion,
 		CreatedAt:     manifest.CreatedAt,
 		KDF:           "brc42-self-v1",

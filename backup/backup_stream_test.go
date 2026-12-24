@@ -28,7 +28,7 @@ func TestStreamedChunkedBackupMultiChunkTruncationAndAuxDBs(t *testing.T) {
 	}
 	defer port.Close()
 
-	// Create auxiliary overlay/index.sqlite in dataDir plus client-txs/ and a >2.5 MiB random CHIRP blob
+	// Create auxiliary overlay/index.sqlite in dataDir plus a >2.5 MiB random CHIRP blob
 	// to force multiple 1 MiB AEAD chunks (ARCH-F10).
 	if err := os.MkdirAll(filepath.Join(dataDir, "overlay"), 0o700); err != nil {
 		t.Fatal(err)
@@ -43,12 +43,6 @@ func TestStreamedChunkedBackupMultiChunkTruncationAndAuxDBs(t *testing.T) {
 			t.Fatal(eErr)
 		}
 		_ = auxDB.Close()
-	}
-	if err := os.MkdirAll(filepath.Join(dataDir, "client-txs"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dataDir, "client-txs", "deadbeef.beef"), []byte("raw-client-beef-journal"), 0o600); err != nil {
-		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(dataDir, "chirp", "ab"), 0o700); err != nil {
 		t.Fatal(err)
@@ -77,7 +71,6 @@ func TestStreamedChunkedBackupMultiChunkTruncationAndAuxDBs(t *testing.T) {
 		"nektar.sqlite",
 		"wallet/wallet.sqlite",
 		"overlay/index.sqlite",
-		"client-txs/deadbeef.beef",
 		"chirp/ab/volumetric.bin",
 	} {
 		if _, ok := man.Files[wantFile]; !ok {
@@ -97,7 +90,7 @@ func TestStreamedChunkedBackupMultiChunkTruncationAndAuxDBs(t *testing.T) {
 		t.Fatal("ARCH-F10: expected trailing byte after final AEAD frame to fail closed")
 	}
 
-	// Full stream restore into restoreDir verifies all SQLite DBs + client-txs + 2.4 MiB CHIRP blob!
+	// Full stream restore into restoreDir verifies all SQLite DBs + 2.4 MiB CHIRP blob!
 	restoreDir := t.TempDir()
 	if _, err := RestoreArchiveReader(ctx, port.WalletInterface(), bytes.NewReader(arcBytes), restoreDir); err != nil {
 		t.Fatalf("RestoreArchiveReader: %v", err)
@@ -106,10 +99,6 @@ func TestStreamedChunkedBackupMultiChunkTruncationAndAuxDBs(t *testing.T) {
 		if err := sqliteIntegrityCheck(ctx, filepath.Join(restoreDir, filepath.FromSlash(aux))); err != nil {
 			t.Fatalf("restored %s integrity check: %v", aux, err)
 		}
-	}
-	gotClientTx, err := os.ReadFile(filepath.Join(restoreDir, "client-txs", "deadbeef.beef"))
-	if err != nil || string(gotClientTx) != "raw-client-beef-journal" {
-		t.Fatalf("restored client-txs mismatch: got=%q err=%v", string(gotClientTx), err)
 	}
 	gotLarge, err := os.ReadFile(filepath.Join(restoreDir, "chirp", "ab", "volumetric.bin"))
 	if err != nil || !bytes.Equal(gotLarge, large) {

@@ -570,8 +570,7 @@ type BRC100SignatureCreator interface {
 }
 
 // SignArtifactRawWithWallet signs exact canonical CBOR bytes under an explicit domain tag via
-// BRC-100 / BRC-43 ([1, "nektar"], key "artifact", CounterpartyAnyone), working identically in
-// embedded and client (BSV Desktop) wallet modes without exposing raw private keys.
+// BRC-100 / BRC-43 ([1, "nektar"], key "artifact", CounterpartyAnyone) without exposing raw private keys.
 func SignArtifactRawWithWallet(ctx context.Context, w BRC100SignatureCreator, tag, canonCBOR []byte) (string, error) {
 	if w == nil {
 		return "", errors.New("bstack: nil BRC-100 wallet")
@@ -610,7 +609,7 @@ func SignArtifactWithWallet(ctx context.Context, w BRC100SignatureCreator, artif
 
 // VerifyArtifactRaw verifies a domain-separated signature over exact canonical CBOR bytes,
 // checking root-key ECDSA first (for persisted .nkt capsules & ads) and BRC-43 CounterpartyAnyone
-// ([1, "nektar"], key "artifact") derived from pubHex for BRC-100 client wallets.
+// ([1, "nektar"], key "artifact") derived from pubHex for BRC-100 wallets.
 func VerifyArtifactRaw(pubHex, sigHex string, tag, canonCBOR []byte) error {
 	return artifactsig.VerifyRaw(pubHex, sigHex, tag, canonCBOR)
 }

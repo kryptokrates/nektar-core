@@ -369,7 +369,7 @@ func (g *SyncGroupConfig) IsDeviceRevoked(pubHex string) bool {
 	return false
 }
 
-// IsPeerRevoked checks revocation by DeviceID first (supporting multiple laptops sharing one BSV Desktop seed),
+// IsPeerRevoked checks revocation by DeviceID first (supporting multiple laptops sharing one identity seed),
 // falling back to pubHex revocation when DeviceID is empty or matches a revoked key.
 func (g *SyncGroupConfig) IsPeerRevoked(deviceID, pubHex string) bool {
 	if g == nil {

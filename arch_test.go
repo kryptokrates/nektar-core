@@ -232,7 +232,6 @@ func TestArchFileSizeRatchet(t *testing.T) {
 		"bstack/module.go":                        959,
 		"bstack/wire_cbor.go":                     881,
 		"chain/broadcaster.go":                    965,
-		"chain/port.go":                           810,
 		"discovery/directory_peers.go":            900,
 		"fabric/fabric.go":                        931,
 		"hub/http.go":                             1134,

@@ -34,15 +34,13 @@ type Config struct {
 	Backend        Backend
 	Seal           KeySealProvider
 	OperatorPubHex string // Optional pinned NEKTAR_OPERATOR_PUBKEY (required to approve Locked Vault / tier >= 80)
-	WalletHandler  http.Handler
 }
 
-// Broker exposes narrow custody endpoints and optional BRC-100 wirewallet.Serve over peer-authenticated IPC.
+// Broker exposes narrow custody endpoints over peer-authenticated local IPC.
 type Broker struct {
 	backend        Backend
 	seal           KeySealProvider
 	operatorPubHex string
-	walletHandler  http.Handler
 }
 
 // NewBroker constructs a §7 custody Broker.
@@ -54,7 +52,6 @@ func NewBroker(cfg Config) (*Broker, error) {
 		backend:        cfg.Backend,
 		seal:           cfg.Seal,
 		operatorPubHex: strings.TrimSpace(cfg.OperatorPubHex),
-		walletHandler:  cfg.WalletHandler,
 	}, nil
 }
 
@@ -134,7 +131,7 @@ func (b *Broker) verifyOperatorApproval(digest32 []byte, sigHex string) error {
 	return core.FastVerifyStrictHex(b.operatorPubHex, sigHex, digest32)
 }
 
-// Handler returns the HTTP mux exposing /signer/v1/* and optional /wallet/* (BRC-100 wirewallet).
+// Handler returns the HTTP mux exposing /signer/v1/* over peer-authenticated local IPC.
 func (b *Broker) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /signer/v1/info", b.handleInfo)
@@ -144,9 +141,6 @@ func (b *Broker) Handler() http.Handler {
 	mux.HandleFunc("POST /signer/v1/seal-fragment", b.handleSealFragment)
 	mux.HandleFunc("POST /signer/v1/tier-hmac", b.handleTierHMAC)
 	mux.HandleFunc("GET /signer/v1/manifest", b.handleManifest)
-	if b.walletHandler != nil {
-		mux.Handle("/", b.walletHandler)
-	}
 	return mux
 }
 

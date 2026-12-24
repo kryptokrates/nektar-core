@@ -350,17 +350,6 @@ func VerifyOrInitDataDirSentinel(dataDir, net string) error {
 		}
 		return nil
 	}
-	// Also inspect wallet-mode.json if present from pre-sentinel runs.
-	if wmRaw, wmErr := os.ReadFile(filepath.Join(dataDir, "wallet-mode.json")); wmErr == nil {
-		var wm struct {
-			Network string `json:"network"`
-		}
-		if json.Unmarshal(wmRaw, &wm) == nil {
-			if wmNet := NormalizeNetwork(wm.Network); wmNet != "" && wmNet != want {
-				return fmt.Errorf("%w: wallet-mode.json in %q is bound to %q, refused open as %q", ErrCrossNetworkDataDir, dataDir, wmNet, want)
-			}
-		}
-	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return fmt.Errorf("core: mkdir %s: %w", dataDir, err)
 	}

@@ -3,25 +3,19 @@ package wallet
 import (
 	"context"
 	"encoding/base64"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/lightwebinc/bcommon/nodeapi"
 	"github.com/lightwebinc/bcommon/testchain"
-	"github.com/lightwebinc/bcommon/wirewallet"
 )
 
 // TestSinglePostSigningSpendGuardAndTimeoutUnknown covers F7 & F11:
@@ -136,81 +130,6 @@ func TestServicesFailClosedHeaderSPVAndNoSelfSubmittedCache(t *testing.T) {
 	cache.Put(txid, tx)
 	if _, err := svc.GetStatusForTxIDs(ctx, []string{txid}); !errors.Is(err, ErrNoChain) {
 		t.Fatalf("expected ErrNoChain when Tracker/Chain == nil, got %v", err)
-	}
-}
-
-// TestBRC29PendingJournalCrashRecovery covers F1:
-// Simulates a crash right after desktop CreateAction broadcast before target.InternalizeAction,
-// then proves ReconcilePendingBRC29 recovers and credits the exact funds into target!
-func TestBRC29PendingJournalCrashRecovery(t *testing.T) {
-	ctx := context.Background()
-	tc := testchain.New(1)
-	var tcMu sync.Mutex
-
-	desktop := newTestEngine(t, tc, &tcMu, t.TempDir(), nil)
-	defer desktop.Close()
-	seedTestEngine(t, tc, &tcMu, desktop, 2)
-
-	target := newTestEngine(t, tc, &tcMu, t.TempDir(), nil)
-	defer target.Close()
-
-	wireSrv := httptest.NewServer(wirewallet.Serve(desktop))
-	defer wireSrv.Close()
-
-	origDial := dialWireWallet
-	defer func() { dialWireWallet = origDial }()
-	dialWireWallet = func(originator, url string, timeout time.Duration) (sdkwallet.Interface, error) {
-		return wirewallet.Dial(originator, wireSrv.URL, timeout)
-	}
-
-	// 1. Normal FundFromWireWallet persists intent, broadcasts, internalizes, and marks done.
-	res, err := FundFromWireWallet(ctx, wireSrv.URL, 2500, target)
-	if err != nil || !res.Internalized {
-		t.Fatalf("FundFromWireWallet: res=%+v err=%v", res, err)
-	}
-	open, err := target.ListPendingBRC29(ctx)
-	if err != nil || len(open) != 0 {
-		t.Fatalf("expected 0 open pending BRC-29 rows after normal fund, got %d err=%v", len(open), err)
-	}
-
-	// 2. Simulate crash AFTER desktop broadcast before target InternalizeAction!
-	sendRes, err := desktop.Send(ctx, SendArgs{
-		ToIdentityKey: target.IdentityPubHex(),
-		Satoshis:      3333,
-		Description:   "simulated crash transfer",
-	})
-	if err != nil {
-		t.Fatalf("desktop.Send BRC-29: %v", err)
-	}
-	balBefore, _ := target.Balance(ctx)
-	pid, err := target.SavePendingBRC29(ctx, PendingBRC29Record{
-		Direction:        "fund",
-		WireURL:          wireSrv.URL,
-		CounterpartyPub:  sendRes.SenderIdentityKey,
-		DerivationPrefix: sendRes.DerivationPrefix,
-		DerivationSuffix: sendRes.DerivationSuffix,
-		Satoshis:         3333,
-		OutputIndex:      sendRes.OutputIndex,
-	})
-	if err != nil {
-		t.Fatalf("SavePendingBRC29: %v", err)
-	}
-	if err := target.UpdatePendingBRC29Tx(ctx, pid, sendRes.TxID, sendRes.OutputIndex, sendRes.BEEF, 3333); err != nil {
-		t.Fatalf("UpdatePendingBRC29Tx: %v", err)
-	}
-
-	// Boot reconciler recovers the orphaned broadcast BRC-29 transfer!
-	reconciled, err := ReconcilePendingBRC29(ctx, target, wireSrv.URL)
-	if err != nil || reconciled != 1 {
-		t.Fatalf("expected ReconcilePendingBRC29=1, got %d err=%v", reconciled, err)
-	}
-	balAfter, _ := target.Balance(ctx)
-	if balAfter.SpendableSats != balBefore.SpendableSats+3333 {
-		t.Fatalf("expected balance +%d after BRC-29 crash recovery, before=%d after=%d", 3333, balBefore.SpendableSats, balAfter.SpendableSats)
-	}
-	openAfter, _ := target.ListPendingBRC29(ctx)
-	if len(openAfter) != 0 {
-		t.Fatalf("expected 0 open pending BRC-29 rows after reconciliation, got %d", len(openAfter))
 	}
 }
 
@@ -329,107 +248,6 @@ func TestHandleReorgResetsUserUTXOsAndPromotePersistsRawTx(t *testing.T) {
 	var stillMined int
 	if err := eng.readDB.QueryRowContext(ctx, `SELECT COUNT(1) FROM wallet_outputs WHERE utxo_status = 'mined'`).Scan(&stillMined); err != nil || stillMined != 0 {
 		t.Fatalf("expected HandleReorg to reset wallet_outputs.utxo_status='unproven', stillMined=%d err=%v", stillMined, err)
-	}
-}
-
-func TestReconcilePendingBRC29WoCScriptHashRecovery(t *testing.T) {
-	ctx := context.Background()
-	tc := testchain.New(1)
-	var tcMu sync.Mutex
-
-	desktop := newTestEngine(t, tc, &tcMu, t.TempDir(), nil)
-	defer desktop.Close()
-	seedTestEngine(t, tc, &tcMu, desktop, 2)
-
-	// Send a real BRC-29 payment from desktop to target, then simulate crash BEFORE UpdatePendingBRC29Tx (tx_id == "").
-	var wocURL string
-	var sendTxID string
-	var sendVout uint32
-	var wantScriptHash string
-
-	wocSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/script/"+wantScriptHash+"/unspent/all") {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"result": []map[string]any{{
-					"tx_hash": sendTxID,
-					"tx_pos":  sendVout,
-					"value":   2222,
-					"height":  1,
-				}},
-			})
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer wocSrv.Close()
-	wocURL = wocSrv.URL
-
-	target, err := Open(Config{
-		Dir:           t.TempDir(),
-		InMemoryStore: true,
-		Originator:    "nektar-test",
-		Tracker:       tc,
-		WoC:           &nodeapi.WoC{Base: wocURL, Client: wocSrv.Client()},
-		Broadcast: func(_ context.Context, tx *transaction.Transaction) error {
-			tcMu.Lock()
-			defer tcMu.Unlock()
-			return tc.Send(tx)
-		},
-		ProofLookup: func(_ context.Context, txid string) (*transaction.MerklePath, uint32, bool, error) {
-			tcMu.Lock()
-			defer tcMu.Unlock()
-			mp, h, ok := tc.Proof(txid)
-			return mp, h, ok, nil
-		},
-	})
-	if err != nil {
-		t.Fatalf("Open target: %v", err)
-	}
-	defer target.Close()
-
-	sendRes, err := desktop.Send(ctx, SendArgs{
-		ToIdentityKey: target.IdentityPubHex(),
-		Satoshis:      2222,
-		Description:   "crashed before tx_id persist",
-	})
-	if err != nil {
-		t.Fatalf("desktop.Send: %v", err)
-	}
-	sendTxID = sendRes.TxID
-	sendVout = sendRes.OutputIndex
-	lockBytes := []byte(*sendRes.Tx.Outputs[sendVout].LockingScript)
-	wantScriptHash = chainhash.HashH(lockBytes).String()
-
-	// Pre-populate target's txCache with the mined tx (simulating chain GetBEEF availability).
-	if mp, _, ok := tc.Proof(sendTxID); ok && mp != nil {
-		sendRes.Tx.MerklePath = mp
-	}
-	target.CacheTx(sendRes.Tx)
-
-	// Journal a crashed fund row with EMPTY tx_id and EMPTY atomic_beef, only locking_script_hex!
-	if _, err := target.SavePendingBRC29(ctx, PendingBRC29Record{
-		Direction:        "fund",
-		WireURL:          "http://127.0.0.1:1",
-		CounterpartyPub:  sendRes.SenderIdentityKey,
-		DerivationPrefix: sendRes.DerivationPrefix,
-		DerivationSuffix: sendRes.DerivationSuffix,
-		LockingScriptHex: hex.EncodeToString(lockBytes),
-		Satoshis:         2222,
-	}); err != nil {
-		t.Fatalf("SavePendingBRC29: %v", err)
-	}
-	// Verify local DB does NOT know sendTxID yet, so recovery MUST go through WoC scriptHash lookup!
-	reconciled, err := ReconcilePendingBRC29(ctx, target, "http://127.0.0.1:1")
-	if err != nil || reconciled != 1 {
-		t.Fatalf("expected WoC scriptHash recovery reconciled=1, got %d err=%v", reconciled, err)
-	}
-	// Also verify DialDesktopWallet fast-fails offline loopback port via TCP probe (<= 2s).
-	t0 := time.Now()
-	if _, err := DialDesktopWallet(ctx, "nektar", "http://127.0.0.1:1", 15*time.Second); err == nil {
-		t.Fatal("expected DialDesktopWallet on closed port to fail")
-	}
-	if time.Since(t0) > 2*time.Second {
-		t.Fatalf("expected fast TCP probe failure, took %v", time.Since(t0))
 	}
 }
 

@@ -404,31 +404,12 @@ type SendResult struct {
 type SweepArgs struct {
 	ToAddress       string `json:"toAddress,omitempty"`
 	ToIdentityKey   string `json:"toIdentityKey,omitempty"`
-	WireURL         string `json:"wireUrl,omitempty"`
 	Description     string `json:"description,omitempty"`
 	MaxPerTx        int    `json:"maxPerTx,omitempty"`
 	OverrideGuard   bool   `json:"overrideGuard,omitempty"`
 	IncludeCarriers bool   `json:"includeCarriers,omitempty"` // recover net-positive (>20 sat) BasketCarriers slots
 	RevokeCarriers  bool   `json:"revokeCarriers,omitempty"`  // Paper 009 §3 kill-switch: also spend 1-sat carrier slots
 	DryRun          bool   `json:"dryRun,omitempty"`          // read-only fee/chunk simulation with zero DB writes or broadcasts
-}
-
-// PendingBRC29Record durably persists BRC-29 derivation nonces before broadcasting desktop fund/sweep txs.
-type PendingBRC29Record struct {
-	ID               int64  `json:"id"`
-	Direction        string `json:"direction"` // "fund" | "sweep"
-	WireURL          string `json:"wireUrl,omitempty"`
-	CounterpartyPub  string `json:"counterpartyPub"`
-	DerivationPrefix string `json:"derivationPrefix"`
-	DerivationSuffix string `json:"derivationSuffix"`
-	LockingScriptHex string `json:"lockingScriptHex,omitempty"`
-	Satoshis         uint64 `json:"satoshis"`
-	TxID             string `json:"txid,omitempty"`
-	OutputIndex      uint32 `json:"outputIndex"`
-	AtomicBEEF       []byte `json:"-"`
-	Status           string `json:"status"` // "pending" | "done" | "failed"
-	CreatedAt        int64  `json:"createdAt"`
-	UpdatedAt        int64  `json:"updatedAt"`
 }
 
 // PaymentRemittance holds BRC-29 derivation metadata for one payment output.
@@ -589,50 +570,11 @@ func IsAlreadyKnownBroadcastError(err error) bool {
 		strings.Contains(low, "transaction already in block chain")
 }
 
-// ErrWalletUserDeclined is returned when the user explicitly declines or cancels an interactive
-// signing/spending prompt inside BSV Desktop / Metanet Desktop (mapped to BRC-326 permission-denied).
-var ErrWalletUserDeclined = errors.New("wallet: user declined action in BSV Desktop")
-
-// IsWalletUserDeclinedError reports whether err indicates an explicit human refusal or cancellation
-// in an external BRC-100 wallet (such as clicking Deny in BSV Desktop).
-func IsWalletUserDeclinedError(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, ErrWalletUserDeclined) {
-		return true
-	}
-	low := strings.ToLower(err.Error())
-	for _, tok := range []string{
-		"err_user_rejected",
-		"user rejected",
-		"user declined",
-		"declined by user",
-		"rejected by user",
-		"action cancelled",
-		"action canceled",
-		"user cancelled",
-		"user canceled",
-		"permission denied by user",
-		"spending authorization denied",
-		"status 403",
-		"http 403",
-	} {
-		if strings.Contains(low, tok) {
-			return true
-		}
-	}
-	return false
-}
-
 // IsUncertainBroadcastError reports whether err is a timeout, canceled context, network transport
 // failure, rate-limit (429), or 5xx response where the transaction MAY have been accepted by the
-// network. Definite network refusals classified by bcommon/chainview and explicit user declines return false.
+// network. Definite network refusals classified by bcommon/chainview return false.
 func IsUncertainBroadcastError(err error) bool {
 	if err == nil {
-		return false
-	}
-	if IsWalletUserDeclinedError(err) {
 		return false
 	}
 	if errors.Is(err, ErrBroadcastUnknown) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -716,22 +658,4 @@ CREATE INDEX IF NOT EXISTS idx_wallet_outputs_unspent ON wallet_outputs(basket, 
 CREATE INDEX IF NOT EXISTS idx_wallet_outputs_reserved ON wallet_outputs(reserved_by_tx_id) WHERE reserved_by_tx_id != 0;
 CREATE INDEX IF NOT EXISTS idx_wallet_outputs_spent ON wallet_outputs(spent_by_tx_id) WHERE spent_by_tx_id != 0;
 CREATE INDEX IF NOT EXISTS idx_wallet_outputs_tx_row ON wallet_outputs(tx_row_id);
-
-CREATE TABLE IF NOT EXISTS nektar_pending_brc29 (
-	id                  INTEGER PRIMARY KEY AUTOINCREMENT,
-	direction           TEXT NOT NULL,
-	wire_url            TEXT NOT NULL DEFAULT '',
-	counterparty_pub    TEXT NOT NULL,
-	derivation_prefix   TEXT NOT NULL,
-	derivation_suffix   TEXT NOT NULL,
-	locking_script_hex  TEXT NOT NULL DEFAULT '',
-	satoshis            INTEGER NOT NULL DEFAULT 0,
-	tx_id               TEXT NOT NULL DEFAULT '',
-	output_index        INTEGER NOT NULL DEFAULT 0,
-	atomic_beef         BLOB,
-	status              TEXT NOT NULL DEFAULT 'pending',
-	created_at          INTEGER NOT NULL,
-	updated_at          INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_pending_brc29_status ON nektar_pending_brc29(status, id ASC);
 `

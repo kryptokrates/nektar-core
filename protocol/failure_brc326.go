@@ -100,42 +100,6 @@ func NewPermissionDeniedFailure(code, title, guidance string) FailurePresentatio
 	}
 }
 
-// NewWalletDeclinedFailure creates a BRC-326 §4.3 `permission-denied` failure specifically for an
-// explicit human click on Deny/Cancel in BSV Desktop (fault=user, retry=unsafe, source=bsv-desktop).
-func NewWalletDeclinedFailure(guidance string) FailurePresentation {
-	if strings.TrimSpace(guidance) == "" {
-		guidance = "You declined this confirmation in BSV Desktop. Nothing was signed or spent."
-	}
-	return FailurePresentation{
-		Schema:   FailurePresentationSchema,
-		Class:    FailurePermissionDenied,
-		Fault:    FaultUser,
-		Retry:    RetryUnsafe,
-		Code:     "ERR_WALLET_USER_DECLINED",
-		Source:   "bsv-desktop",
-		Title:    "Declined in BSV Desktop",
-		Guidance: guidance,
-	}
-}
-
-// NewDesktopUncertainDeliveryFailure creates a BRC-326 §4.7 `uncertain-delivery` failure when a
-// BSV Desktop createAction/signAction timed out or lost connection before returning a receipt.
-func NewDesktopUncertainDeliveryFailure(guidance string) FailurePresentation {
-	if strings.TrimSpace(guidance) == "" {
-		guidance = "BSV Desktop did not respond in time. Check BSV Desktop → Activity before retrying so you do not submit twice."
-	}
-	return FailurePresentation{
-		Schema:   FailurePresentationSchema,
-		Class:    FailureUncertainDelivery,
-		Fault:    FaultNone,
-		Retry:    RetryCheckFirst,
-		Code:     "ERR_BROADCAST_UNCERTAIN",
-		Source:   "bsv-desktop",
-		Title:    "Outcome Unknown — Check BSV Desktop Before Retrying",
-		Guidance: guidance,
-	}
-}
-
 // NewUncertainDeliveryFailure creates a BRC-326 §4.7 `uncertain-delivery` failure (`fault=none`,
 // `retry=check-first`): applications MUST NOT present it as a clean failure or offer a blind retry.
 func NewUncertainDeliveryFailure(txid, vaultID string, balanceSats *uint64, reservationSeq uint64) FailurePresentation {

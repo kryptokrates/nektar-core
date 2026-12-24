@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -330,39 +329,13 @@ func (e *Engine) executeSweepChunk(ctx context.Context, sess *sweepSession, batc
 		return err
 	}
 
-	var pendingID int64
-	if preB64 != "" {
-		pendingID, err = e.SavePendingBRC29(ctx, PendingBRC29Record{
-			Direction:        "sweep",
-			WireURL:          sess.args.WireURL,
-			CounterpartyPub:  sess.recipHex,
-			DerivationPrefix: preB64,
-			DerivationSuffix: sufB64,
-			LockingScriptHex: hex.EncodeToString(*destLock),
-		})
-		if err != nil {
-			rollback()
-			return fmt.Errorf("wallet: journal pending BRC-29 sweep: %w", err)
-		}
-	}
-
 	fees := e.activeFees(ctx)
 	tx, finalOuts, feeSats, err := e.buildExactSingleOutputSweep(rawIns, destLock, "", KeyKindCustom, fees)
 	if err != nil {
-		if pendingID > 0 {
-			if delErr := e.DeletePendingBRC29(ctx, pendingID); delErr != nil {
-				e.logf("wallet: delete pending BRC29 %d: %v", pendingID, delErr)
-			}
-		}
 		rollback()
 		return err
 	}
 	if err := chronicleVerifyAllInputs(tx); err != nil {
-		if pendingID > 0 {
-			if delErr := e.DeletePendingBRC29(ctx, pendingID); delErr != nil {
-				e.logf("wallet: delete pending BRC29 %d: %v", pendingID, delErr)
-			}
-		}
 		rollback()
 		return err
 	}
@@ -371,27 +344,13 @@ func (e *Engine) executeSweepChunk(ctx context.Context, sess *sweepSession, batc
 	txid := tx.TxID().String()
 	beef, bErr := SafeAtomicBEEF(tx)
 	if bErr != nil {
-		if pendingID > 0 {
-			if delErr := e.DeletePendingBRC29(ctx, pendingID); delErr != nil {
-				e.logf("wallet: delete pending BRC29 %d: %v", pendingID, delErr)
-			}
-		}
 		rollback()
 		return bErr
-	}
-
-	if pendingID > 0 {
-		_ = e.UpdatePendingBRC29Tx(ctx, pendingID, txid, 0, beef, sweptSats)
 	}
 
 	mp, height, sendErr := e.broadcastGuarded(ctx, tx, feeSats, sweptSats)
 	if sendErr != nil {
 		if errors.Is(sendErr, ErrSpendRejected) {
-			if pendingID > 0 {
-				if delErr := e.DeletePendingBRC29(ctx, pendingID); delErr != nil {
-					e.logf("wallet: delete pending BRC29 %d: %v", pendingID, delErr)
-				}
-			}
 			rollback()
 			return sendErr
 		}

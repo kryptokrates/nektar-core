@@ -279,8 +279,8 @@ func RequestStarterFuelFromEndpoints(
 	if ch.Mainnet() {
 		return "", 0, errors.New("discovery: starter fuel faucet is disabled on mainnet")
 	}
-	if ch.WalletMode() != "embedded" {
-		return "", 0, errors.New("discovery: starter fuel auto-import requires embedded wallet mode")
+	if ch.Engine() == nil {
+		return "", 0, errors.New("discovery: starter fuel auto-import requires built-in wallet engine")
 	}
 	if bal := ch.BalanceSats(); bal > 0 { //nolint:contextcheck // BalanceSats has no ctx
 		return "", bal, nil

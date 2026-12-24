@@ -36,7 +36,7 @@ func TestRequestStarterFuelImportsVerifiedBEEFAndFailsGracefullyWhenOffline(t *t
 	}
 	t.Cleanup(func() { _ = clientPort.Close() })
 	if got := clientPort.BalanceSats(); got != 0 {
-		t.Fatalf("expected 0 sats on fresh testnet client wallet, got %d", got)
+		t.Fatalf("expected 0 sats on fresh testnet wallet, got %d", got)
 	}
 
 	// 1. HTTP 429 / offline fallback: returns descriptive error, never panics, balance remains 0.
@@ -122,6 +122,6 @@ func TestRequestStarterFuelImportsVerifiedBEEFAndFailsGracefullyWhenOffline(t *t
 		t.Fatalf("RequestStarterFuelFromEndpoints failed: txid=%q sats=%d err=%v", txid, sats, err)
 	}
 	if bal := clientPort.BalanceSats(); bal < 2000 {
-		t.Fatalf("expected >= 2000 spendable sats imported into client wallet, got %d", bal)
+		t.Fatalf("expected >= 2000 spendable sats imported into wallet, got %d", bal)
 	}
 }

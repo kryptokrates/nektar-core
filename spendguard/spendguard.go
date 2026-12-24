@@ -468,7 +468,7 @@ func (g *SpendGuard) paceMinIntervalLocked(now *time.Time) {
 	}
 }
 
-// Reserve atomically reserves daily spend budget before a remote client-wallet CreateAction RPC,
+// Reserve atomically reserves daily spend budget before a wallet CreateAction call,
 // eliminating concurrent TOCTOU races across overlapping sends and enforcing MinInterval spacing.
 func (g *SpendGuard) Reserve(feeSats, spendSats uint64) (string, error) {
 	if err := g.runPreCheck(); err != nil {

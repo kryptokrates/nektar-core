@@ -27,7 +27,6 @@ func TestChecksumCardWriteVerifyTamperBeforeDecryptAndRevisionedPaths(t *testing
 	port, err := chain.Open(ctx, chain.Config{
 		Network:     "memory",
 		DataDir:     srcDir,
-		WalletMode:  "embedded",
 		TestTracker: chain.NewSharedMemoryChain(),
 	})
 	if err != nil {

@@ -26,7 +26,7 @@ type anchorDeployPlan struct {
 //   - empty anchor history (true genesis N = 0)
 //   - prior batch was a 0-sat Sponsored Hub anchor (sponsored_upgrade)
 //   - prior batch output 0 is not a spendable v4 NektarAnchor script or has legacy N/shard mismatch (legacy_script_upgrade)
-//   - custody handoff in either direction (--wallet embedded <-> --wallet client BSV Desktop) when the active wallet has a distinct OwnerPKH and cannot sign the prior OwnerPKH (custody_handoff)
+//   - custody handoff when the active embedded wallet has a distinct OwnerPKH and cannot sign the prior OwnerPKH (custody_handoff)
 func (s *Service) planAnchorDeployment(ctx context.Context, anchors []store.BatchAnchor, shardID string) (anchorDeployPlan, error) {
 	if len(anchors) == 0 {
 		return anchorDeployPlan{useFreshDeploy: true}, nil

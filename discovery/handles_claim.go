@@ -130,7 +130,7 @@ func (s *Service) LocalClaimedHandle() (RegisteredHandle, bool) {
 }
 
 // HydrateHandleFromChainCtx checks whether the active identity key already owns an SPV-verified
-// `bfinger` profile on `ls_finger`, verifies TOFU pinning, and hydrates local handle state + wallet-mode pin.
+// `bfinger` profile on `ls_finger`, verifies TOFU pinning, and hydrates local handle state.
 func (s *Service) HydrateHandleFromChainCtx(ctx context.Context) (RegisteredHandle, bool) {
 	if s == nil {
 		return RegisteredHandle{}, false

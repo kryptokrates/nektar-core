@@ -50,7 +50,7 @@ func (p *Port) FundPKH(ctx context.Context) ([]byte, error) {
 	return core.Hash160(pub.Compressed()), nil
 }
 
-// CanSignCovenantPKH reports whether the active wallet (embedded or BSV Desktop client) controls
+// CanSignCovenantPKH reports whether the active embedded wallet controls
 // a key whose Hash160 matches targetPKH without exposing any raw private key material.
 func (p *Port) CanSignCovenantPKH(ctx context.Context, targetPKH []byte) bool {
 	if p == nil || len(targetPKH) != 20 {

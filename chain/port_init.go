@@ -11,13 +11,10 @@ import (
 	"time"
 
 	"github.com/bsv-blockchain/go-sdk/transaction"
-	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
-	"github.com/lightwebinc/bcommon/bwallet"
 	"github.com/lightwebinc/bcommon/feepolicy"
 	"github.com/lightwebinc/bcommon/mint"
 	"github.com/lightwebinc/bcommon/nodeapi"
 	"github.com/lightwebinc/bcommon/testchain"
-	"github.com/lightwebinc/bcommon/wirewallet"
 
 	nwallet "github.com/kryptokrates/nektar-core/wallet"
 )
@@ -179,175 +176,7 @@ func (p *Port) initFeeSource(cfg Config) {
 	}
 }
 
-func (p *Port) openClientWallet(ctx context.Context, cfg Config, dir string, stickyMode bool) error {
-	if p.network == "regtest" || p.network == "memory" {
-		return errors.New("chain: client wallet custody is for testnet/main only")
-	}
-	wireURL := cfg.WalletWireURL
-	if wireURL == "" {
-		wireURL = nwallet.DefaultDesktopWireURL
-	}
-	p.wireURL = wireURL
-	if err := wirewallet.CheckURL(wireURL); err != nil {
-		return fmt.Errorf("chain: BRC-100 wire URL refused: %w", err)
-	}
-	w, err := nwallet.DialDesktopWallet(ctx, Originator, wireURL, 180*time.Second)
-	if err != nil {
-		return fmt.Errorf("chain: dial BRC-100 wallet at %s: %w", wireURL, err)
-	}
-	netRes, err := w.GetNetwork(ctx, nil, Originator)
-	if err != nil {
-		if stickyMode {
-			return fmt.Errorf("chain: this node is bound to BSV Desktop (client custody at %s), but BSV Desktop is not reachable — open & unlock BSV Desktop or use a fresh --data-dir with --wallet embedded (%w)", wireURL, err)
-		}
-		return fmt.Errorf("chain: BRC-100 wallet network check failed: %w", err)
-	}
-	wantNet := sdkwallet.NetworkTestnet
-	if p.mainnet {
-		wantNet = sdkwallet.NetworkMainnet
-	}
-	if netRes == nil || netRes.Network != wantNet {
-		gotNet := sdkwallet.Network("")
-		if netRes != nil {
-			gotNet = netRes.Network
-		}
-		return fmt.Errorf("chain: BRC-100 client wallet network mismatch: Nektar requires %q, desktop wallet is on %q", wantNet, gotNet)
-	}
-	idPub, err := wirewallet.IdentityKeyOf(ctx, w, Originator)
-	if err != nil {
-		return fmt.Errorf("chain: BRC-100 wallet identity key (is BSV Desktop unlocked?): %w", err)
-	}
-	signer := &bwallet.Signer{
-		Interface:  w,
-		Identity:   idPub,
-		Originator: Originator,
-		Mainnet:    p.mainnet,
-		Profile:    NektarWalletProfile,
-	}
-	gotHex := strings.ToLower(strings.TrimSpace(signer.IdentityHex()))
-	if err := validatePinnedIdentity(dir, gotHex); err != nil {
-		return err
-	}
-	p.walletMu.Lock()
-	p.wallet = w
-	p.signer = signer
-	p.walletMode = "client"
-	p.wireURL = wireURL
-	p.pinnedIdentityPub = gotHex
-	if m, ok := readWalletModeMarker(dir); ok && strings.EqualFold(m.IdentityPub, gotHex) {
-		p.pinnedHandle = strings.ToLower(strings.TrimSpace(m.Handle))
-	}
-	p.walletMu.Unlock()
-	persistWalletModeMarker(dir, "client", wireURL, p.network, gotHex, "")
-	return nil
-}
-
-// AttachClientSigner switches this live Port's active BRC-100 signer to a loopback BRC-100
-// desktop wallet (BSV Desktop / Metanet Desktop / Cicada) without restarting the daemon,
-// verifying GetNetwork == p.network and enforcing any pinned workspace identity key first.
-func (p *Port) AttachClientSigner(ctx context.Context, wireURL string) (string, error) {
-	if p == nil {
-		return "", errors.New("chain: nil port")
-	}
-	if p.network == "regtest" || p.network == "memory" {
-		return "", errors.New("chain: client wallet custody is for testnet/main only")
-	}
-	if strings.TrimSpace(wireURL) == "" {
-		wireURL = nwallet.DefaultDesktopWireURL
-	}
-	if err := wirewallet.CheckURL(wireURL); err != nil {
-		return "", fmt.Errorf("chain: BRC-100 wire URL refused: %w", err)
-	}
-	w, err := nwallet.DialDesktopWallet(ctx, Originator, wireURL, 180*time.Second)
-	if err != nil {
-		return "", fmt.Errorf("chain: dial BRC-100 wallet at %s: %w", wireURL, err)
-	}
-	netRes, err := w.GetNetwork(ctx, nil, Originator)
-	if err != nil {
-		return "", fmt.Errorf("chain: BRC-100 wallet network check failed: %w", err)
-	}
-	wantNet := sdkwallet.NetworkTestnet
-	if p.mainnet {
-		wantNet = sdkwallet.NetworkMainnet
-	}
-	if netRes == nil || netRes.Network != wantNet {
-		gotNet := sdkwallet.Network("")
-		if netRes != nil {
-			gotNet = netRes.Network
-		}
-		return "", fmt.Errorf("chain: BRC-100 client wallet network mismatch: Nektar requires %q, desktop wallet is on %q", wantNet, gotNet)
-	}
-	idPub, err := wirewallet.IdentityKeyOf(ctx, w, Originator)
-	if err != nil {
-		return "", fmt.Errorf("chain: BRC-100 wallet identity key (is BSV Desktop unlocked?): %w", err)
-	}
-	signer := &bwallet.Signer{
-		Interface:  w,
-		Identity:   idPub,
-		Originator: Originator,
-		Mainnet:    p.mainnet,
-		Profile:    NektarWalletProfile,
-	}
-	gotHex := strings.ToLower(strings.TrimSpace(signer.IdentityHex()))
-	// Enforce any already-pinned client identity so switching seeds inside BSV Desktop cannot split-brain a workspace.
-	if m, ok := readWalletModeMarker(p.dataDir); ok && m.Mode == "client" && strings.TrimSpace(m.IdentityPub) != "" {
-		if err := validatePinnedIdentity(p.dataDir, gotHex); err != nil {
-			return "", err
-		}
-	}
-	p.walletMu.Lock()
-	if p.pinnedIdentityPub != "" && !strings.EqualFold(p.pinnedIdentityPub, gotHex) {
-		want := p.pinnedIdentityPub
-		wantHandle := p.pinnedHandle
-		p.walletMu.Unlock()
-		who := shortHexPreview(want)
-		if wantHandle != "" {
-			who = fmt.Sprintf("%s (%s)", wantHandle, who)
-		}
-		return "", fmt.Errorf("%w: workspace is pinned to %s, but unlocked BSV Desktop wallet is %s", ErrIdentityKeyMismatch, who, shortHexPreview(gotHex))
-	}
-	if p.engine != nil && p.embeddedEngine == nil {
-		p.embeddedEngine = p.engine
-	}
-	p.engine = nil
-	p.wallet = w
-	p.signer = signer
-	p.walletMode = "client"
-	p.wireURL = wireURL
-	p.pinnedIdentityPub = gotHex
-	dir := p.dataDir
-	netName := p.network
-	p.walletMu.Unlock()
-	// Pin client mode + BSV Desktop identityPub on disk so restarts never silently morph back to an embedded key.
-	persistWalletModeMarker(dir, "client", wireURL, netName, gotHex, "")
-	return gotHex, nil
-}
-
-// DetachClientSigner pauses client signing without silently reverting a BSV Desktop-pinned workspace
-// back to a different embedded identity key. Returns true only for unpinned dev/test ports.
-func (p *Port) DetachClientSigner() bool {
-	if p == nil {
-		return false
-	}
-	p.walletMu.Lock()
-	defer p.walletMu.Unlock()
-	if p.pinnedIdentityPub != "" {
-		return false
-	}
-	if m, ok := readWalletModeMarker(p.dataDir); ok && m.Mode == "client" && strings.TrimSpace(m.IdentityPub) != "" {
-		return false
-	}
-	if p.embeddedEngine == nil {
-		return false
-	}
-	p.engine = p.embeddedEngine
-	p.wallet = p.embeddedEngine
-	p.signer = p.embeddedEngine.Signer()
-	p.walletMode = "embedded"
-	return true
-}
-
-func (p *Port) openEmbeddedWallet(ctx context.Context, cfg Config, dir, walletDir string, skipPersistMarker bool) error {
+func (p *Port) openEmbeddedWallet(ctx context.Context, cfg Config, walletDir string) error {
 	prof := nwallet.FuelProfileByName(cfg.WalletProfile)
 	maxUnproven := cfg.MaxUnconfirmedAncestors
 	if maxUnproven <= 0 && strings.EqualFold(strings.TrimSpace(cfg.WalletProfile), "throughput") {
@@ -421,9 +250,6 @@ func (p *Port) openEmbeddedWallet(ctx context.Context, cfg Config, dir, walletDi
 	p.engine = eng
 	p.wallet = eng
 	p.signer = eng.Signer()
-	if !skipPersistMarker {
-		persistWalletModeMarker(dir, "embedded", "", p.network, eng.IdentityPubHex(), "")
-	}
 	return nil
 }
 

@@ -38,7 +38,7 @@ import (
 const (
 	// Originator is the canonical DNS hostname presented on every BRC-100 wallet call
 	// (bsvblockchain.com/docs/standards/brc-100: originator must be a canonical DNS hostname).
-	Originator = nwallet.DefaultDesktopOriginator
+	Originator = "nektar.run"
 )
 
 // NektarWalletProfile is the canonical BRC-43/BRC-100 profile for Nektar v0.1 (bcommon/docs/registry.md: [1, "nektar"], key "fund", basket "nektar fund").
@@ -55,8 +55,6 @@ var NektarWalletProfile = bwallet.Profile{
 type Config struct {
 	Network                  string // memory | regtest | testnet | main
 	DataDir                  string
-	WalletMode               string // embedded (default) | client (BRC-100 wire on localhost:3321)
-	WalletWireURL            string // default http://127.0.0.1:3321
 	WalletProfile            string // standard (default) | throughput
 	FeeRateSatPerKB          uint64 // optional static sat/kB override (0 => live BSV Broadcaster /policy clamped [100,500] fallback 100)
 	HeaderSource             string // comma-separated independent PoW header witnesses (default 2-of-3 on main: woc:main,arcade:https://arcade-v2-us-1.bsvblockchain.tech,arcade:https://arcade-eu-1.bsvblockchain.tech)
@@ -139,44 +137,36 @@ func (s *SharedMemoryChain) Proof(txid string) (*transaction.MerklePath, uint32,
 	return s.chain.Proof(txid)
 }
 
-// Port is the single chain + BRC-100 custody abstraction consumed by the entire Nektar Go runtime.
-// In embedded mode it wraps internal/wallet.Engine (pure-Go WAL SQLite, CanonicalChangeSelector,
-// FuelKeeper, Monitor); in client mode it speaks standard BRC-100 binary wire (bcommon/wirewallet)
-// to BSV Desktop, Metanet Desktop, or an external go-wallet-toolbox instance.
+// Port is the single chain + built-in BRC-100 custody abstraction consumed by the entire Nektar Go runtime.
+// It wraps wallet.Engine (pure-Go WAL SQLite, CanonicalChangeSelector, FuelKeeper, Monitor).
 type Port struct {
-	mu                sync.Mutex
-	walletMu          sync.RWMutex
-	tcMu              *sync.Mutex
-	network           string
-	mainnet           bool
-	walletMode        string
-	wireURL           string
-	pinnedIdentityPub string
-	pinnedHandle      string
-	dataDir           string
-	clientTxDir       string
-	settleDepth       int
-	zeroConfMax       uint64
-	zeroConfAgg       uint64
-	maxUnconfAnc      int
-	guard             *spendguard.SpendGuard
-	wallet            sdkwallet.Interface
-	engine            *nwallet.Engine // active embedded engine (nil in client mode)
-	embeddedEngine    *nwallet.Engine // retained when runtime-attached to a BRC-100 desktop signer
-	signer            *bwallet.Signer
-	tracker           chaintracker.ChainTracker
-	witnessed         *WitnessedTracker
-	testChain         *testchain.Chain
-	nodeChain         nodeapi.Chain
-	woc               *nodeapi.WoC
-	broadcaster       nwallet.Broadcaster
-	broadcasterURLs   []string
-	feeSource         feepolicy.Source
-	httpClient        *http.Client
-	exposure          *acceptance.Exposure
-	acceptMon         *acceptance.Monitor
-	claimsMu          sync.Mutex
-	zeroConfClaims    *payee.Claims
+	walletMu        sync.RWMutex
+	tcMu            *sync.Mutex
+	network         string
+	mainnet         bool
+	pinnedHandle    string
+	dataDir         string
+	settleDepth     int
+	zeroConfMax     uint64
+	zeroConfAgg     uint64
+	maxUnconfAnc    int
+	guard           *spendguard.SpendGuard
+	wallet          sdkwallet.Interface
+	engine          *nwallet.Engine
+	signer          *bwallet.Signer
+	tracker         chaintracker.ChainTracker
+	witnessed       *WitnessedTracker
+	testChain       *testchain.Chain
+	nodeChain       nodeapi.Chain
+	woc             *nodeapi.WoC
+	broadcaster     nwallet.Broadcaster
+	broadcasterURLs []string
+	feeSource       feepolicy.Source
+	httpClient      *http.Client
+	exposure        *acceptance.Exposure
+	acceptMon       *acceptance.Monitor
+	claimsMu        sync.Mutex
+	zeroConfClaims  *payee.Claims
 
 	reorgMu      sync.RWMutex
 	reorgHooks   []ReorgHandler
@@ -184,23 +174,16 @@ type Port struct {
 	txMinedHooks []nwallet.TxMinedHook
 	payBuildMu   sync.Mutex
 
-	approvalMu       sync.RWMutex
-	approvalHook     func(WalletApprovalEvent)
-	approvalDebounce time.Duration
-	approvalSeq      uint64
-	pendingApprovals map[string]WalletApprovalEvent
-
 	proofCache *lru.Cache[string, *transaction.MerklePath] // reorg-evicting O(1) LRU cache of verified BUMPs (bounded 64k)
 
-	// Lightweight bookkeeping for client-mode txs & memory-mode locktime-final covenant txs.
-	clientBuilt      map[string]*transaction.Transaction // hot cache backed durably by clientTxDir
+	// Lightweight bookkeeping for memory-mode locktime-final covenant txs.
 	memCovenantTxs   map[string]*transaction.Transaction // memory-mode locktime-final covenant txs (real IsFinalTx + Chronicle VM)
 	memCovenantSpent map[string]string                   // memory-mode "txid:vout" -> spending txid double-spend guard
 }
 
 // Open constructs a Port for any network:
 //   - "memory" (default for tests): in-process bcommon/testchain + pure-Go SQLite embedded wallet
-//   - "regtest" | "testnet" | "main": bcommon/headers + bcommon/nodeapi + embedded wallet (or BRC-100 wirewallet)
+//   - "regtest" | "testnet" | "main": bcommon/headers + bcommon/nodeapi + embedded BRC-100 wallet
 func Open(ctx context.Context, cfg Config) (*Port, error) {
 	netName := protocol.NormalizeNetwork(cfg.Network)
 	if netName == "" {
@@ -221,19 +204,9 @@ func Open(ctx context.Context, cfg Config) (*Port, error) {
 			return nil, err
 		}
 	}
-	wireURL := strings.TrimSpace(cfg.WalletWireURL)
-	if wireURL == "" {
-		wireURL = nwallet.DefaultDesktopWireURL
-	}
-	walletMode, stickyMode, skipPersistMarker, err := resolveWalletMode(ctx, dir, netName, cfg.WalletMode, wireURL)
-	if err != nil {
-		return nil, err
-	}
 	walletDir := filepath.Join(dir, "wallet")
-	if walletMode != "client" {
-		if err := os.MkdirAll(walletDir, 0o700); err != nil {
-			return nil, fmt.Errorf("chain: mkdir wallet: %w", err)
-		}
+	if err := os.MkdirAll(walletDir, 0o700); err != nil {
+		return nil, fmt.Errorf("chain: mkdir wallet: %w", err)
 	}
 
 	spec := protocol.SpecForNetwork(netName)
@@ -263,8 +236,6 @@ func Open(ctx context.Context, cfg Config) (*Port, error) {
 	if maxUnconfAnc <= 0 {
 		maxUnconfAnc = DefaultMaxUnconfirmedAncestors
 	}
-	clientTxDir := filepath.Join(dir, "client-txs")
-
 	var wrap func(http.RoundTripper) http.RoundTripper
 	if strings.TrimSpace(cfg.WoCKey) == "" && netName != "memory" && netName != "regtest" {
 		wrap = func(base http.RoundTripper) http.RoundTripper {
@@ -277,10 +248,7 @@ func Open(ctx context.Context, cfg Config) (*Port, error) {
 		tcMu:             &sync.Mutex{},
 		network:          netName,
 		mainnet:          mainnet,
-		walletMode:       walletMode,
-		wireURL:          cfg.WalletWireURL,
 		dataDir:          dir,
-		clientTxDir:      clientTxDir,
 		settleDepth:      settleDepth,
 		zeroConfMax:      cfg.ZeroConfMaxSats,
 		zeroConfAgg:      cfg.ZeroConfMaxAggregateSats,
@@ -289,7 +257,6 @@ func Open(ctx context.Context, cfg Config) (*Port, error) {
 		httpClient:       httpCli,
 		exposure:         exp,
 		zeroConfClaims:   &payee.Claims{},
-		clientBuilt:      make(map[string]*transaction.Transaction),
 		memCovenantTxs:   make(map[string]*transaction.Transaction),
 		memCovenantSpent: make(map[string]string),
 	}
@@ -310,15 +277,9 @@ func Open(ctx context.Context, cfg Config) (*Port, error) {
 	}
 	p.initFeeSource(cfg)
 
-	// 2. Open custody: external BRC-100 desktop wallet (NEKTAR_WALLET=client) OR embedded pure-Go Engine.
-	if walletMode == "client" {
-		if err := p.openClientWallet(ctx, cfg, dir, stickyMode); err != nil {
-			return nil, err
-		}
-	} else {
-		if err := p.openEmbeddedWallet(ctx, cfg, dir, walletDir, skipPersistMarker); err != nil {
-			return nil, err
-		}
+	// 2. Open built-in pure-Go BRC-100 wallet engine.
+	if err := p.openEmbeddedWallet(ctx, cfg, walletDir); err != nil {
+		return nil, err
 	}
 
 	// 3. Seed mature test coins when running in memory mode.
@@ -369,11 +330,7 @@ func (p *Port) Close() error {
 	var firstErr error
 	p.walletMu.Lock()
 	eng := p.engine
-	if eng == nil {
-		eng = p.embeddedEngine
-	}
 	p.engine = nil
-	p.embeddedEngine = nil
 	p.walletMu.Unlock()
 	if eng != nil {
 		firstErr = eng.Close()
@@ -394,22 +351,17 @@ func (p *Port) DataDir() string {
 	return p.dataDir
 }
 func (p *Port) Mainnet() bool { return p.mainnet }
-func (p *Port) WalletMode() string {
+func (p *Port) isOffline() bool {
+	if p == nil || p.network == "memory" {
+		return false
+	}
+	return core.IsOfflineMode(p.dataDir)
+}
+
+func (p *Port) WalletInterface() sdkwallet.Interface {
 	p.walletMu.RLock()
 	defer p.walletMu.RUnlock()
-	return p.walletMode
-}
-func (p *Port) Tracker() chaintracker.ChainTracker       { return p.tracker }
-func (p *Port) WitnessedTracker() *WitnessedTracker      { return p.witnessed }
-func (p *Port) SettleDepth() int                         { return p.settleDepth }
-func (p *Port) AcceptanceExposure() *acceptance.Exposure { return p.exposure }
-func (p *Port) AcceptanceMonitor() *acceptance.Monitor   { return p.acceptMon }
-func (p *Port) ZeroConfMaxSats() uint64                  { return p.zeroConfMax }
-func (p *Port) ZeroConfMaxAggregateSats() uint64         { return p.zeroConfAgg }
-func (p *Port) MaxUnconfirmedAncestors() int             { return p.maxUnconfAnc }
-func (p *Port) SpendGuard() *spendguard.SpendGuard       { return p.guard }
-func (p *Port) WalletInterface() sdkwallet.Interface {
-	return p.guardedWalletInterface()
+	return p.wallet
 }
 func (p *Port) Engine() *nwallet.Engine {
 	p.walletMu.RLock()
@@ -432,81 +384,34 @@ func (p *Port) IdentityPubHex() string {
 	return s.IdentityHex()
 }
 
-// PinnedIdentityPub returns the compressed BSV Desktop client identity public key pinned to this data directory, if any.
-func (p *Port) PinnedIdentityPub() string {
-	if p == nil {
-		return ""
-	}
-	p.walletMu.RLock()
-	pinned := p.pinnedIdentityPub
-	dir := p.dataDir
-	p.walletMu.RUnlock()
-	if pinned != "" {
-		return pinned
-	}
-	if m, ok := readWalletModeMarker(dir); ok && m.Mode == "client" {
-		return strings.ToLower(strings.TrimSpace(m.IdentityPub))
-	}
-	return ""
-}
+func (p *Port) Tracker() chaintracker.ChainTracker       { return p.tracker }
+func (p *Port) WitnessedTracker() *WitnessedTracker      { return p.witnessed }
+func (p *Port) SettleDepth() int                         { return p.settleDepth }
+func (p *Port) AcceptanceExposure() *acceptance.Exposure { return p.exposure }
+func (p *Port) AcceptanceMonitor() *acceptance.Monitor   { return p.acceptMon }
+func (p *Port) ZeroConfMaxSats() uint64                  { return p.zeroConfMax }
+func (p *Port) ZeroConfMaxAggregateSats() uint64         { return p.zeroConfAgg }
+func (p *Port) MaxUnconfirmedAncestors() int             { return p.maxUnconfAnc }
+func (p *Port) SpendGuard() *spendguard.SpendGuard       { return p.guard }
 
-// PinnedHandle returns the bfinger handle recorded alongside this workspace's pinned identity.
+// PinnedHandle returns the bfinger handle recorded in memory for this workspace identity.
 func (p *Port) PinnedHandle() string {
 	if p == nil {
 		return ""
 	}
 	p.walletMu.RLock()
-	h := p.pinnedHandle
-	dir := p.dataDir
-	p.walletMu.RUnlock()
-	if h != "" {
-		return h
-	}
-	if m, ok := readWalletModeMarker(dir); ok {
-		return strings.ToLower(strings.TrimSpace(m.Handle))
-	}
-	return ""
+	defer p.walletMu.RUnlock()
+	return p.pinnedHandle
 }
 
-// IsIdentityPinned reports whether this workspace is strictly bound to a pinned BSV Desktop client identity.
-func (p *Port) IsIdentityPinned() bool {
-	if p == nil {
-		return false
-	}
-	p.walletMu.RLock()
-	mode := p.walletMode
-	pinned := p.pinnedIdentityPub
-	dir := p.dataDir
-	p.walletMu.RUnlock()
-	if mode == "client" && pinned != "" {
-		return true
-	}
-	if m, ok := readWalletModeMarker(dir); ok {
-		return m.Mode == "client" && strings.TrimSpace(m.IdentityPub) != ""
-	}
-	return false
-}
-
-// PinHandle persists the verified bfinger handle bound to the current active identity key.
+// PinHandle records the verified bfinger handle bound to the current active identity key.
 func (p *Port) PinHandle(handle string) {
 	if p == nil {
 		return
 	}
-	clean := strings.ToLower(strings.TrimSpace(handle))
 	p.walletMu.Lock()
-	p.pinnedHandle = clean
-	mode := p.walletMode
-	wireURL := p.wireURL
-	netName := p.network
-	dir := p.dataDir
-	idHex := p.pinnedIdentityPub
-	if idHex == "" && p.signer != nil {
-		idHex = strings.ToLower(strings.TrimSpace(p.signer.IdentityHex()))
-	}
+	p.pinnedHandle = strings.ToLower(strings.TrimSpace(handle))
 	p.walletMu.Unlock()
-	if dir != "" && netName != "memory" {
-		persistWalletModeMarker(dir, mode, wireURL, netName, idHex, clean)
-	}
 }
 
 // ConsensusTipTime returns the witnessed BSV PoW tip header timestamp and 11-block MedianTimePast

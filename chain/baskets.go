@@ -12,8 +12,7 @@ import (
 type agentIDCtxKey struct{}
 
 // WithAgentID attaches a normalized agent identifier (e.g. "claude", "codex", "hermes")
-// to ctx so any downstream BRC-100 transaction automatically carries "agent:<id>" labels
-// and "Nektar · [<id>] ..." descriptions in BSV Desktop Activity.
+// to ctx so any downstream BRC-100 transaction automatically carries "agent:<id>" labels.
 func WithAgentID(ctx context.Context, agentID string) context.Context {
 	slug := nwallet.SanitizeAgentID(agentID)
 	if slug == "" {
@@ -57,7 +56,7 @@ type AssetBasketItem struct {
 	Meta               map[string]any `json:"meta,omitempty"`
 }
 
-// AssetBasketSummary summarizes one BRC-100 asset basket from BSV Desktop or embedded wallet.
+// AssetBasketSummary summarizes one BRC-100 asset basket from the built-in wallet.
 type AssetBasketSummary struct {
 	Basket      string            `json:"basket"`
 	Title       string            `json:"title"`
@@ -76,7 +75,7 @@ var basketDisplayInfo = map[string][2]string{
 }
 
 // ListAssetBaskets queries Nektar's 4 canonical BRC-100 asset-class baskets directly from
-// the active wallet (BSV Desktop in client mode, go-wallet-toolbox in embedded mode).
+// the built-in wallet engine.
 func (p *Port) ListAssetBaskets(ctx context.Context) []AssetBasketSummary {
 	out := make([]AssetBasketSummary, 0, len(nwallet.AllAssetBaskets))
 	if p == nil || p.wallet == nil {
@@ -86,10 +85,6 @@ func (p *Port) ListAssetBaskets(ctx context.Context) []AssetBasketSummary {
 	incTags := true
 	lim := uint32(100)
 	var seekPerm *bool
-	if p.walletMode == "client" {
-		noSeek := false
-		seekPerm = &noSeek
-	}
 	for _, basket := range nwallet.AllAssetBaskets {
 		info := basketDisplayInfo[basket]
 		sum := AssetBasketSummary{

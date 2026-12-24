@@ -396,7 +396,7 @@ func TestAnchorShard_CustodyHandoff_ForeignOwnerPKHToEmbedded_FullVerification(t
 	t.Cleanup(func() { _ = svc.Close() })
 
 	// Commit fragment 1 and seed batch n=0 with a spendable v4 NektarAnchor UTXO whose OwnerPKH
-	// belongs to an external client wallet (e.g. BSV Desktop) that the embedded wallet cannot sign.
+	// belongs to a separate wallet identity that the current embedded wallet cannot sign.
 	f1, err := svc.Remember(ctx, RememberInput{Shard: "handoff-shard", Path: "policy/0.mg", Text: "forbid(P, A, R) :- false."})
 	if err != nil {
 		t.Fatalf("Remember 1: %v", err)
