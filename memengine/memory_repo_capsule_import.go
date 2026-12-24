@@ -263,6 +263,23 @@ func persistCapsuleFragmentsAndCommitsTx(
 			f.BatchN = -1
 			f.LeafIndex = -1
 			f.AnchorTxID = ""
+			// Recompute local draft leaf after setting Tainted/Distilled so verifyStoredFragmentLeaf stays strict.
+			if core.NormalizeRecordClass(f.RecordClass) != core.RecordClassTrace {
+				f.Leaf = core.ToHex(core.ComputeLeaf(core.Fragment{
+					HDP:            decodeHex32(f.HDP),
+					Ciphertext:     f.Ciphertext,
+					MPERoot:        decodeHex32(f.MPERoot),
+					ContentSHA256:  decodeHex32(f.ContentSHA256),
+					CommitHash:     decodeHex32(f.CommitHash),
+					TransitionHash: decodeHex32(f.TransitionHash),
+					RecordClass:    f.RecordClass,
+					Level:          f.Level,
+					Public:         f.Public,
+					Tainted:        f.Tainted,
+					Distilled:      f.Distilled,
+					DeltaPatchHash: decodeHex32(f.DeltaPatchHash),
+				}))
+			}
 		}
 		storedF, dedup, aErr := rtx.AppendFragment(f)
 		if aErr != nil {

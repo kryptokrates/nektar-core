@@ -424,7 +424,6 @@ func (s *Service) buildSingleFragmentCapsule(ctx context.Context, shard string, 
 		frag.Data = pt
 		frag.KeyedMeta = nil
 		frag.LatticeEpoch = 0
-		frag.Public = true
 	}
 
 	frags := s.collectSingleCapsuleLineage(ctx, shard, frag, principal)
@@ -583,7 +582,6 @@ func (s *Service) collectSingleCapsuleLineage(ctx context.Context, shard string,
 				pf.Data = pt
 				pf.KeyedMeta = nil
 				pf.LatticeEpoch = 0
-				pf.Public = true
 			}
 			bySeq[pSeq] = pf
 			queue = append(queue, pf)

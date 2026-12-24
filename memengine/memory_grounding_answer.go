@@ -244,7 +244,7 @@ func (s *Service) GroundedAnswer(ctx context.Context, in GroundedAnswerInput) (*
 		openOpts: openPlaintextOpts{
 			principal:       principal,
 			callerPub:       callerPub,
-			clearance:       in.Clearance,
+			keyRing:         in.KeyRing,
 			disallowBorg:    in.DisallowBorg,
 			disallowPrivate: in.DisallowPrivate,
 		},

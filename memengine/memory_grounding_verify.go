@@ -920,6 +920,7 @@ func (s *Service) reconcileImpactedReceipts(ctx context.Context, shard string, s
 			Provenance: prov,
 			HDP:        hdp,
 			MPERoot:    mpe.Root,
+			Public:     true,
 		})
 		if _, _, aErr := s.db.AppendFragment(store.FragmentRecord{
 			Shard:      ReceiptsShard,

@@ -337,6 +337,8 @@ func (s *Service) CommitSystemAuditRecordAtLevel(
 		Provenance: prov,
 		HDP:        hdp,
 		MPERoot:    mpe.Root,
+		Level:      level,
+		Public:     level == 0,
 	})
 	rec.Leaf = core.ToHex(leaf)
 	stored, dedup, err := s.db.AppendFragment(rec)

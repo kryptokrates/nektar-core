@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"github.com/kryptokrates/nektar-core/core"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 )
@@ -27,17 +26,13 @@ type Manager struct {
 	defaultCPFn DefaultCounterpartyProvider
 	persist     Persistence
 	states      map[string]*ShardState
-	lvlCache    map[string]*[32]byte
-	domCache    map[string]*[32]byte
 }
 
 // NewManager creates a CLKA Manager backed by a BRC-43 RootProvider.
 func NewManager(rootFn RootProvider) *Manager {
 	return &Manager{
-		rootFn:   rootFn,
-		states:   make(map[string]*ShardState),
-		lvlCache: make(map[string]*[32]byte),
-		domCache: make(map[string]*[32]byte),
+		rootFn: rootFn,
+		states: make(map[string]*ShardState),
 	}
 }
 
@@ -105,7 +100,6 @@ func (m *Manager) SetCounterpartyPub(shard, pubHex string) error {
 		}
 	}
 	m.states[shard] = &next
-	m.clearShardKeyCacheLocked(shard)
 	return nil
 }
 
@@ -147,103 +141,7 @@ func (m *Manager) resolveRoot(ctx context.Context, shard string, epoch uint64, c
 	return rFn(ctx, shard, epoch)
 }
 
-func (m *Manager) clearShardKeyCacheLocked(shard string) {
-	prefix := shard + "\x00"
-	for k, v := range m.lvlCache {
-		if strings.HasPrefix(k, prefix) {
-			if v != nil {
-				core.Zero32Array(v)
-			}
-			delete(m.lvlCache, k)
-		}
-	}
-	for k, v := range m.domCache {
-		if strings.HasPrefix(k, prefix) {
-			if v != nil {
-				core.Zero32Array(v)
-			}
-			delete(m.domCache, k)
-		}
-	}
-}
-
-func (m *Manager) cachedShardKeysForCP(ctx context.Context, shard string, epoch uint64, level int, domain, counterpartyPub string) ([32]byte, [32]byte, error) {
-	dom := normDomain(domain)
-	cp := strings.ToLower(strings.TrimSpace(counterpartyPub))
-	lkKey := fmt.Sprintf("%s\x00%d\x00%d\x00%s", shard, epoch, level, cp)
-	dkKey := fmt.Sprintf("%s\x00%d\x00%s\x00%s", shard, epoch, dom, cp)
-
-	m.mu.RLock()
-	lkPtr, hasLK := m.lvlCache[lkKey]
-	dkPtr, hasDK := m.domCache[dkKey]
-	var lk, dk [32]byte
-	if hasLK && lkPtr != nil {
-		lk = *lkPtr
-	} else {
-		hasLK = false
-	}
-	if hasDK && dkPtr != nil {
-		dk = *dkPtr
-	} else {
-		hasDK = false
-	}
-	m.mu.RUnlock()
-	if hasLK && hasDK {
-		return lk, dk, nil
-	}
-
-	root, err := m.resolveRoot(ctx, shard, epoch, cp)
-	if err != nil {
-		return [32]byte{}, [32]byte{}, err
-	}
-	defer core.Zero32Array(&root)
-
-	if !hasLK {
-		lk, err = DeriveDisjointTierKey(root, level, shard, epoch)
-		if err != nil {
-			return [32]byte{}, [32]byte{}, err
-		}
-	}
-	if !hasDK {
-		dk, err = deriveDomainSecret(root, shard, epoch, dom)
-		if err != nil {
-			core.Zero32Array(&lk)
-			return [32]byte{}, [32]byte{}, err
-		}
-	}
-
-	m.mu.Lock()
-	if m.lvlCache == nil {
-		m.lvlCache = make(map[string]*[32]byte)
-	}
-	if m.domCache == nil {
-		m.domCache = make(map[string]*[32]byte)
-	}
-	if len(m.lvlCache) >= 256 {
-		for k, v := range m.lvlCache {
-			if v != nil {
-				core.Zero32Array(v)
-			}
-			delete(m.lvlCache, k)
-		}
-	}
-	if len(m.domCache) >= 256 {
-		for k, v := range m.domCache {
-			if v != nil {
-				core.Zero32Array(v)
-			}
-			delete(m.domCache, k)
-		}
-	}
-	lkCopy := lk
-	dkCopy := dk
-	m.lvlCache[lkKey] = &lkCopy
-	m.domCache[dkKey] = &dkCopy
-	m.mu.Unlock()
-	return lk, dk, nil
-}
-
-// ComputeTierContentHMAC computes a deterministic tier-keyed HMAC-SHA256 over plaintext so private
+// ComputeTierContentHMAC computes a deterministic GGM tier-keyed HMAC-SHA256 over plaintext so private
 // SQLite/Git blob ContentSHA256 digests never leak unsalted SHA256(plaintext) across clearance levels (§7).
 func (m *Manager) ComputeTierContentHMAC(ctx context.Context, shard string, epoch uint64, level int, plaintext []byte) (string, error) {
 	if m == nil {
@@ -256,8 +154,17 @@ func (m *Manager) ComputeTierContentHMAC(ctx context.Context, shard string, epoc
 	if err != nil {
 		return "", err
 	}
-	lk, dk, err := m.cachedShardKeysForCP(ctx, shard, epoch, level, DefaultDomain, cp)
-	core.Zero32Array(&dk)
+	shardMaster, err := m.resolveGGMShardMaster(ctx, shard, cp)
+	if err != nil {
+		return "", err
+	}
+	defer core.Zero32Array(&shardMaster)
+	tierMaster, err := DeriveGGMShardTierMaster(shardMaster, shard, level)
+	if err != nil {
+		return "", err
+	}
+	defer core.Zero32Array(&tierMaster)
+	lk, err := DeriveGGMEpochKey(tierMaster, shard, epoch)
 	if err != nil {
 		return "", err
 	}
@@ -402,283 +309,7 @@ func (m *Manager) RotateEpoch(shard string) (uint64, error) {
 		}
 	}
 	m.states[shard] = &next
-	m.clearShardKeyCacheLocked(shard)
 	return next.Epoch, nil
 }
 
-// BuildManifest constructs the public, canonical CBOR-hashed Manifest with AEAD edge tokens for (shard, epoch).
-func (m *Manager) BuildManifest(ctx context.Context, shard string, epoch uint64) (*Manifest, error) {
-	cp, err := m.resolveActiveCounterparty(ctx, shard)
-	if err != nil {
-		return nil, err
-	}
-	return m.buildManifestWithCP(ctx, shard, epoch, cp)
-}
-
-func (m *Manager) buildManifestWithCP(ctx context.Context, shard string, epoch uint64, cp string) (*Manifest, error) {
-	m.mu.RLock()
-	st := m.states[shard]
-	var edges []DomainEdge
-	if st != nil {
-		edges = append([]DomainEdge(nil), st.DomainEdges...)
-		if epoch == 0 {
-			epoch = st.Epoch
-		}
-	}
-	m.mu.RUnlock()
-	if epoch == 0 {
-		epoch = 1
-	}
-	root, err := m.resolveRoot(ctx, shard, epoch, cp)
-	if err != nil {
-		return nil, err
-	}
-	defer core.Zero32Array(&root)
-
-	domSet := map[string]bool{DefaultDomain: true}
-	for _, e := range edges {
-		domSet[normDomain(e.Parent)] = true
-		domSet[normDomain(e.Child)] = true
-	}
-	domains := make([]string, 0, len(domSet))
-	for d := range domSet {
-		domains = append(domains, d)
-	}
-	sort.Strings(domains)
-
-	toks := make([]EdgeToken, 0, len(edges))
-	for _, e := range edges {
-		pk, err := deriveDomainSecret(root, shard, epoch, e.Parent)
-		if err != nil {
-			return nil, err
-		}
-		ck, err := deriveDomainSecret(root, shard, epoch, e.Child)
-		if err != nil {
-			core.Zero32Array(&pk)
-			return nil, err
-		}
-		tok, err := sealEdgeToken(shard, epoch, e.Parent, e.Child, pk, ck)
-		core.Zero32Array(&pk)
-		core.Zero32Array(&ck)
-		if err != nil {
-			return nil, err
-		}
-		toks = append(toks, tok)
-	}
-	man := &Manifest{
-		Version:  1,
-		Shard:    shard,
-		Epoch:    epoch,
-		MaxLevel: MaxLevel,
-		Domains:  domains,
-		Edges:    toks,
-	}
-	h, err := ComputeManifestHash(*man)
-	if err != nil {
-		return nil, err
-	}
-	man.ManifestHash = h
-	return man, nil
-}
-
-// SealFragment encrypts plaintext for (shard, level, domain, contentID) under the shard's current CLKA epoch.
-func (m *Manager) SealFragment(ctx context.Context, shard string, level int, domain string, contentID [32]byte, plaintext []byte) (*SealedEnvelope, [32]byte, error) {
-	return m.SealFragmentWithContext(ctx, shard, level, domain, SealContext{}, contentID, plaintext)
-}
-
-// SealFragmentWithPolicy encrypts plaintext for (shard, level, domain, policyHash, contentID) under the shard's current CLKA epoch.
-func (m *Manager) SealFragmentWithPolicy(ctx context.Context, shard string, level int, domain, policyHash string, contentID [32]byte, plaintext []byte) (*SealedEnvelope, [32]byte, error) {
-	return m.SealFragmentWithContext(ctx, shard, level, domain, SealContext{PolicyHash: policyHash}, contentID, plaintext)
-}
-
-// SealFragmentWithContext encrypts plaintext under the shard's Two-Party BRC-42 ECDH root and binds
-// the full Paper §6 Eq. (316) & App A context tuple (t_i, psi_i, rho_i, pi_i, l).
-func (m *Manager) SealFragmentWithContext(ctx context.Context, shard string, level int, domain string, sctx SealContext, contentID [32]byte, plaintext []byte) (*SealedEnvelope, [32]byte, error) {
-	if err := clampLevel(level); err != nil {
-		return nil, [32]byte{}, err
-	}
-	epoch := m.CurrentEpoch(shard)
-	if strings.TrimSpace(sctx.CounterpartyPub) == "" {
-		cp, err := m.resolveActiveCounterparty(ctx, shard)
-		if err != nil {
-			return nil, [32]byte{}, err
-		}
-		sctx.CounterpartyPub = cp
-	}
-	lvlKey, domKey, err := m.cachedShardKeysForCP(ctx, shard, epoch, level, domain, sctx.CounterpartyPub)
-	if err != nil {
-		return nil, [32]byte{}, err
-	}
-	return SealWithKeysAndContext(shard, epoch, level, domain, sctx, contentID, lvlKey, domKey, plaintext)
-}
-
-func (m *Manager) deriveEnvelopeTierKey(root [32]byte, env *SealedEnvelope) ([32]byte, error) {
-	if env.Scheme != "" && env.Scheme != SchemeCLKA {
-		return [32]byte{}, fmt.Errorf("lattice: unsupported CLKA scheme %q (only %s is supported)", env.Scheme, SchemeCLKA)
-	}
-	return DeriveDisjointTierKey(root, env.Level, env.Shard, env.Epoch)
-}
-
-// OpenFragmentForPrincipal decrypts env strictly after verifying principalLevel >= env.Level and
-// deriving ONLY the disjoint tier key for env.Level (for owner/local daemon calls).
-// External/sub-agent callers with a provisioned Clearance should call OpenWithClearance directly.
-func (m *Manager) OpenFragmentForPrincipal(ctx context.Context, env *SealedEnvelope, principalLevel int) ([]byte, error) {
-	if env == nil {
-		return nil, errors.New("lattice: nil envelope")
-	}
-	if principalLevel > MaxLevel {
-		principalLevel = MaxLevel
-	}
-	if principalLevel < env.Level {
-		return nil, fmt.Errorf("%w: principal level %d < fragment level %d", ErrUpwardTraversal, principalLevel, env.Level)
-	}
-	root, err := m.resolveRoot(ctx, env.Shard, env.Epoch, env.CounterpartyPub)
-	if err != nil {
-		return nil, err
-	}
-	defer core.Zero32Array(&root)
-
-	fragKey, err := m.deriveEnvelopeTierKey(root, env)
-	if err != nil {
-		return nil, err
-	}
-	defer core.Zero32Array(&fragKey)
-
-	domKey, err := deriveDomainSecret(root, env.Shard, env.Epoch, env.Domain)
-	if err != nil {
-		return nil, err
-	}
-	defer core.Zero32Array(&domKey)
-
-	return openWithNodeKeys(env, fragKey, domKey)
-}
-
-// OpenFragmentForPrincipalDomains decrypts env strictly after provisioning disjoint tier keys
-// for [0..principalLevel] and frontier keys for principalDomains at env.Epoch and verifying
-// downward domain reachability through the CBOR-committed Manifest.
-func (m *Manager) OpenFragmentForPrincipalDomains(ctx context.Context, env *SealedEnvelope, principalLevel int, principalDomains []string) ([]byte, error) {
-	if env == nil {
-		return nil, errors.New("lattice: nil envelope")
-	}
-	if principalLevel > MaxLevel {
-		principalLevel = MaxLevel
-	}
-	if principalLevel < 0 {
-		return nil, fmt.Errorf("%w: got %d", ErrInvalidLevel, principalLevel)
-	}
-	if principalLevel < env.Level {
-		return nil, fmt.Errorf("%w: principal level %d < fragment level %d", ErrUpwardTraversal, principalLevel, env.Level)
-	}
-	levels := make([]int, principalLevel+1)
-	for l := 0; l <= principalLevel; l++ {
-		levels[l] = l
-	}
-	clr, man, err := m.provisionClearanceAtEpochWithCP(ctx, env.Shard, env.Epoch, env.CounterpartyPub, principalLevel, levels, principalDomains)
-	if err != nil {
-		return nil, err
-	}
-	return OpenWithClearance(env, clr, man)
-}
-
-func (m *Manager) provisionClearanceAtEpoch(ctx context.Context, shard string, epoch uint64, maxLevel int, allowedLevels []int, domains []string) (*Clearance, *Manifest, error) {
-	cp, err := m.resolveActiveCounterparty(ctx, shard)
-	if err != nil {
-		return nil, nil, err
-	}
-	return m.provisionClearanceAtEpochWithCP(ctx, shard, epoch, cp, maxLevel, allowedLevels, domains)
-}
-
-func (m *Manager) provisionClearanceAtEpochWithCP(ctx context.Context, shard string, epoch uint64, cpPub string, maxLevel int, allowedLevels []int, domains []string) (*Clearance, *Manifest, error) { //nolint:revive // internal helper
-	if err := clampLevel(maxLevel); err != nil {
-		return nil, nil, err
-	}
-	root, err := m.resolveRoot(ctx, shard, epoch, cpPub)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer core.Zero32Array(&root)
-
-	tierKeys := make(map[string]string, len(allowedLevels))
-	for _, lvl := range allowedLevels {
-		if err := clampLevel(lvl); err != nil {
-			return nil, nil, err
-		}
-		if lvl > maxLevel {
-			return nil, nil, fmt.Errorf("%w: tier %d > maxLevel %d", ErrUpwardTraversal, lvl, maxLevel)
-		}
-		tk, tErr := DeriveDisjointTierKey(root, lvl, shard, epoch)
-		if tErr != nil {
-			return nil, nil, tErr
-		}
-		tierKeys[strconv.Itoa(lvl)] = hex.EncodeToString(tk[:])
-		core.Zero32Array(&tk)
-	}
-	topTierHex := tierKeys[strconv.Itoa(maxLevel)]
-	if topTierHex == "" {
-		tk, tErr := DeriveDisjointTierKey(root, maxLevel, shard, epoch)
-		if tErr != nil {
-			return nil, nil, tErr
-		}
-		topTierHex = hex.EncodeToString(tk[:])
-		core.Zero32Array(&tk)
-	}
-
-	if len(domains) == 0 {
-		domains = []string{DefaultDomain}
-	}
-	domKeys := make(map[string]string, len(domains))
-	for _, d := range domains {
-		nd := normDomain(d)
-		sk, dErr := deriveDomainSecret(root, shard, epoch, nd)
-		if dErr != nil {
-			return nil, nil, dErr
-		}
-		domKeys[nd] = hex.EncodeToString(sk[:])
-		core.Zero32Array(&sk)
-	}
-	man, err := m.buildManifestWithCP(ctx, shard, epoch, cpPub)
-	if err != nil {
-		return nil, nil, err
-	}
-	clr := &Clearance{
-		Shard:        shard,
-		Epoch:        epoch,
-		MaxLevel:     maxLevel,
-		LevelKeyHex:  topTierHex,
-		TierKeys:     tierKeys,
-		DomainKeys:   domKeys,
-		ManifestHash: man.ManifestHash,
-	}
-	return clr, man, nil
-}
-
-// ProvisionStrictTierClearance provisions ONLY the exact disjoint tier keys in allowedLevels
-// (arXiv:2506.13246 §7 Strict Compartmentalization: holding K_tier^(l_j) reveals zero keys at any l_k != l_j).
-func (m *Manager) ProvisionStrictTierClearance(ctx context.Context, shard string, allowedLevels []int, domains []string) (*Clearance, *Manifest, error) {
-	if len(allowedLevels) == 0 {
-		return nil, nil, errors.New("lattice: allowedLevels cannot be empty")
-	}
-	maxLvl := 0
-	for _, lvl := range allowedLevels {
-		if err := clampLevel(lvl); err != nil {
-			return nil, nil, err
-		}
-		if lvl > maxLvl {
-			maxLvl = lvl
-		}
-	}
-	return m.provisionClearanceAtEpoch(ctx, shard, m.CurrentEpoch(shard), maxLvl, allowedLevels, domains)
-}
-
-// ProvisionClearance derives disjoint per-tier keys for [0..maxLevel] and frontier domain secrets
-// {S_d for d in domains} for shard's current epoch — NEVER exposing keys above maxLevel or outside granted domains.
-func (m *Manager) ProvisionClearance(ctx context.Context, shard string, maxLevel int, domains []string) (*Clearance, *Manifest, error) {
-	if err := clampLevel(maxLevel); err != nil {
-		return nil, nil, err
-	}
-	levels := make([]int, maxLevel+1)
-	for l := 0; l <= maxLevel; l++ {
-		levels[l] = l
-	}
-	return m.provisionClearanceAtEpoch(ctx, shard, m.CurrentEpoch(shard), maxLevel, levels, domains)
-}
+// Non-GGM SealFragment*/ProvisionClearance* paths were removed; SchemeGGM + KeyRing is the sole model.

@@ -81,7 +81,7 @@ func (s *Service) recallAtCommit(ctx context.Context, in RecallInput) ([]Recalle
 	openOpts := openPlaintextOpts{
 		principal:       principal,
 		callerPub:       callerPub,
-		clearance:       in.Clearance,
+		keyRing:         in.KeyRing,
 		disallowBorg:    in.DisallowBorg,
 		disallowPrivate: in.DisallowPrivate,
 	}

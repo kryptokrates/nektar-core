@@ -166,6 +166,7 @@ func (s *Service) resealSyncedFragment(
 	contentBytes, _ := hex.DecodeString(strings.TrimSpace(f.ContentSHA256))
 	commitBytes, _ := hex.DecodeString(strings.TrimSpace(f.CommitHash))
 	transBytes, _ := hex.DecodeString(strings.TrimSpace(f.TransitionHash))
+	deltaBytes, _ := hex.DecodeString(strings.TrimSpace(f.DeltaPatchHash))
 	if core.NormalizeRecordClass(f.RecordClass) == core.RecordClassTrace {
 		f.Leaf = core.ToHex(core.ComputeTraceLeafEnvelope(hdpBytes, core.ComputeEH(ctBytes), transBytes))
 	} else {
@@ -176,6 +177,12 @@ func (s *Service) resealSyncedFragment(
 			ContentSHA256:  contentBytes,
 			CommitHash:     commitBytes,
 			TransitionHash: transBytes,
+			RecordClass:    f.RecordClass,
+			Level:          f.Level,
+			Public:         f.Public,
+			Tainted:        f.Tainted,
+			Distilled:      f.Distilled,
+			DeltaPatchHash: deltaBytes,
 		}))
 	}
 	return f, nil

@@ -20,7 +20,7 @@ type GroundedAnswerInput struct {
 	Claims                []reasoning.Claim                                        `json:"claims"`
 	Mode                  string                                                   `json:"mode,omitempty"` // remove (default) | flag
 	Principal             policy.Principal                                         `json:"principal"`
-	Clearance             *lattice.Clearance                                       `json:"clearance,omitempty"`
+	KeyRing               *lattice.KeyRing                                         `json:"keyRing,omitempty"`
 	CallerPub             string                                                   `json:"callerPub,omitempty"`
 	DisallowBorg          bool                                                     `json:"-"`
 	DisallowPrivate       bool                                                     `json:"-"`
@@ -97,6 +97,14 @@ func verifyStoredFragmentLeaf(r store.FragmentRecord) bool {
 		want := core.ToHex(core.ComputeTraceLeafEnvelope(hdpBytes, core.SHA256(r.Ciphertext), transBytes))
 		return strings.EqualFold(want, r.Leaf)
 	}
+	var deltaBytes []byte
+	if s := strings.TrimSpace(r.DeltaPatchHash); s != "" {
+		db, dErr := hex.DecodeString(s)
+		if dErr != nil || len(db) != 32 {
+			return false
+		}
+		deltaBytes = db
+	}
 	want := core.ToHex(core.ComputeLeaf(core.Fragment{
 		HDP:            hdpBytes,
 		Ciphertext:     r.Ciphertext,
@@ -104,6 +112,12 @@ func verifyStoredFragmentLeaf(r store.FragmentRecord) bool {
 		ContentSHA256:  contentBytes,
 		CommitHash:     commitBytes,
 		TransitionHash: transBytes,
+		RecordClass:    r.RecordClass,
+		Level:          r.Level,
+		Public:         r.Public,
+		Tainted:        r.Tainted,
+		Distilled:      r.Distilled,
+		DeltaPatchHash: deltaBytes,
 	}))
 	return strings.EqualFold(want, r.Leaf)
 }
@@ -294,6 +308,8 @@ func (s *Service) signAndCommitReceipt(
 		Provenance: prov,
 		HDP:        hdp,
 		MPERoot:    mpe.Root,
+		Level:      maxCitedLevel,
+		Public:     isPublicReceipt,
 	})
 	fragRec := store.FragmentRecord{
 		Shard:      ReceiptsShard,

@@ -565,10 +565,20 @@ func verifyFragment(ctx context.Context, bundle ProofBundle, tracker chaintracke
 	return vr
 }
 
+// LeafGovernanceMeta carries the governance/epistemic fragment fields bound into core.ComputeLeaf.
+type LeafGovernanceMeta struct {
+	RecordClass    string
+	Level          int
+	Public         bool
+	Tainted        bool
+	Distilled      bool
+	DeltaPatchHash string
+}
+
 // VerifyAnchoredMPEProof verifies a complete L1-bound selective-disclosure proof offline:
 //  1. Verifies every disclosed field inside proof against mpeRootHex (WO 2022/100946 MPE).
-//  2. Recomputes ComputeLeaf(HDP, CiphertextHash, MPERoot, ContentSHA256, CommitHash, TransitionHash)
-//     and confirms it matches bundle.Leaf.
+//  2. Recomputes core.ComputeLeaf (binding HDP, CiphertextHash, MPERoot, ContentSHA256,
+//     CommitHash, TransitionHash, and governance/epistemic metadata) and confirms bundle.Leaf.
 //  3. Runs full SPV VerifyFragmentCtx(bundle, tracker) proving bundle.Leaf -> R_n -> NektarAnchor UTXO -> BUMP -> headers.
 //
 //nolint:revive // exported API signature
@@ -583,6 +593,7 @@ func VerifyAnchoredMPEProof(
 	proof *core.SelectiveDisclosureProof,
 	bundle ProofBundle,
 	tracker chaintracker.ChainTracker,
+	meta LeafGovernanceMeta,
 ) VerifyResult {
 	if err := core.VerifySelectiveDisclosure(mpeRootHex, proof); err != nil {
 		return VerifyResult{OK: false, Reason: "MPEInvalid", Detail: err.Error()}
@@ -627,7 +638,27 @@ func VerifyAnchoredMPEProof(
 		}
 		transHash = b
 	}
-	expectedLeaf := core.SHA256(core.Concat(core.TagLeaf, hdp, eh, mpeRoot, contentHash, commitHash, transHash))
+	deltaHash := core.Zero32Bytes()
+	if s := strings.TrimSpace(meta.DeltaPatchHash); s != "" {
+		b, dErr := hex.DecodeString(s)
+		if dErr != nil || len(b) != 32 {
+			return VerifyResult{OK: false, Reason: "BadBundle", Detail: "deltaPatchHash must be 32-byte hex"}
+		}
+		deltaHash = b
+	}
+	expectedLeaf := core.ComputeLeafWithEH(core.Fragment{
+		HDP:            hdp,
+		MPERoot:        mpeRoot,
+		ContentSHA256:  contentHash,
+		CommitHash:     commitHash,
+		TransitionHash: transHash,
+		RecordClass:    meta.RecordClass,
+		Level:          meta.Level,
+		Public:         meta.Public,
+		Tainted:        meta.Tainted,
+		Distilled:      meta.Distilled,
+		DeltaPatchHash: deltaHash,
+	}, eh)
 	if !strings.EqualFold(bundle.Leaf, hex.EncodeToString(expectedLeaf)) {
 		return VerifyResult{OK: false, Reason: "MPELeafMismatch", Detail: "MPE/commit/transition root is not committed inside anchored leaf"}
 	}

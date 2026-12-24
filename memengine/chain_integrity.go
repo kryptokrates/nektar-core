@@ -67,12 +67,6 @@ func (s *Service) VerifyShardChain(shard string) (*ShardChainReport, error) {
 	return s.VerifyShardChainAuthorized(shard, ownerPrincipal())
 }
 
-// VerifyUnifiedShardStateChain is the single canonical Batch-B entrypoint verifying fragments,
-// trace leaves, signed CBOR transitions (v1/v2/v3), adjudication_transitions, and BSV anchor lineage.
-func (s *Service) VerifyUnifiedShardStateChain(shard string) (*ShardChainReport, error) {
-	return s.VerifyShardChainAuthorized(shard, ownerPrincipal())
-}
-
 func verifyFragmentLeafCommitment(f store.FragmentRecord) (string, bool) {
 	hdpBytes, hErr := hex.DecodeString(f.HDP)
 	if hErr != nil || len(hdpBytes) != 32 {
@@ -115,6 +109,14 @@ func verifyFragmentLeafCommitment(f store.FragmentRecord) (string, bool) {
 		}
 		transBytes = tb
 	}
+	var deltaBytes []byte
+	if s := strings.TrimSpace(f.DeltaPatchHash); s != "" {
+		db, dErr := hex.DecodeString(s)
+		if dErr != nil || len(db) != 32 {
+			return fmt.Sprintf("invalid 32-byte deltaPatchHash at seq %d", f.Seq), false
+		}
+		deltaBytes = db
+	}
 	recomputedLeaf := core.ToHex(core.ComputeLeaf(core.Fragment{
 		Data:           f.Data,
 		HDP:            hdpBytes,
@@ -123,6 +125,12 @@ func verifyFragmentLeafCommitment(f store.FragmentRecord) (string, bool) {
 		ContentSHA256:  contentBytes,
 		CommitHash:     commitBytes,
 		TransitionHash: transBytes,
+		RecordClass:    f.RecordClass,
+		Level:          f.Level,
+		Public:         f.Public,
+		Tainted:        f.Tainted,
+		Distilled:      f.Distilled,
+		DeltaPatchHash: deltaBytes,
 	}))
 	if recomputedLeaf != f.Leaf {
 		return fmt.Sprintf("leaf hash tamper detected at seq %d", f.Seq), false
@@ -497,6 +505,12 @@ type FragmentFieldProof struct {
 	ContentSHA256       string                         `json:"contentSha256,omitempty"`
 	CommitHash          string                         `json:"commitHash,omitempty"`
 	TransitionHash      string                         `json:"transitionHash,omitempty"`
+	RecordClass         string                         `json:"recordClass,omitempty"`
+	Level               int                            `json:"level,omitempty"`
+	Public              bool                           `json:"public,omitempty"`
+	Tainted             bool                           `json:"tainted,omitempty"`
+	Distilled           bool                           `json:"distilled,omitempty"`
+	DeltaPatchHash      string                         `json:"deltaPatchHash,omitempty"`
 	FieldsRoot          string                         `json:"fieldsRoot"`
 	Anchored            bool                           `json:"anchored"`
 	Proof               *core.SelectiveDisclosureProof `json:"proof"`
@@ -651,6 +665,12 @@ func (s *Service) proveFragmentFieldsWithOptionalAuthorized(ctx context.Context,
 		ContentSHA256:       f.ContentSHA256,
 		CommitHash:          f.CommitHash,
 		TransitionHash:      f.TransitionHash,
+		RecordClass:         f.RecordClass,
+		Level:               f.Level,
+		Public:              f.Public,
+		Tainted:             f.Tainted,
+		Distilled:           f.Distilled,
+		DeltaPatchHash:      f.DeltaPatchHash,
 		FieldsRoot:          mpe.RootHex,
 		Anchored:            true,
 		Proof:               sdp,

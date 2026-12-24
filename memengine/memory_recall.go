@@ -26,8 +26,8 @@ type RecallInput struct {
 	Branch                   string             `json:"branch,omitempty"`   // optional branch (defaults to main)
 	AtCommit                 string             `json:"atCommit,omitempty"` // optional historical commit SHA/prefix or tag for time-travel recall
 	Query                    string             `json:"query,omitempty"`
-	Principal                policy.Principal   `json:"principal"`
-	Clearance                *lattice.Clearance `json:"clearance,omitempty"`
+	Principal                policy.Principal `json:"principal"`
+	KeyRing                  *lattice.KeyRing `json:"keyRing,omitempty"`
 	CallerPub                string             `json:"callerPub,omitempty"`
 	Action                   string             `json:"-"` // internal Cedar action ("read" default, or "disclose")
 	DisallowBorg             bool               `json:"-"` // internal: when true, Borg-encrypted fragments are skipped
@@ -82,7 +82,6 @@ type RecalledFragment struct {
 type openPlaintextOpts struct {
 	principal       policy.Principal
 	callerPub       string
-	clearance       *lattice.Clearance
 	keyRing         *lattice.KeyRing
 	disallowBorg    bool
 	disallowPrivate bool
@@ -108,20 +107,11 @@ func (s *Service) openLatticeEnvelope(ctx context.Context, env *lattice.SealedEn
 			return nil, lattice.ErrUpwardTraversal
 		}
 		return plain, nil
-	case opts.clearance != nil:
-		var man *lattice.Manifest
-		if s.lattice != nil {
-			man, _ = s.lattice.BuildManifest(ctx, env.Shard, env.Epoch)
-		}
-		return lattice.OpenWithClearance(env, opts.clearance, man)
 	case s.lattice != nil:
-		if env.Scheme == lattice.SchemeGGM {
-			if !isOperatorPrincipal(opts.principal) && int64(env.Level) > opts.principal.Level {
-				return nil, fmt.Errorf("%w: principal level %d < fragment level %d", lattice.ErrUpwardTraversal, opts.principal.Level, env.Level)
-			}
-			return s.lattice.OpenFragmentGGMForOwner(ctx, env)
+		if !isOperatorPrincipal(opts.principal) && int64(env.Level) > opts.principal.Level {
+			return nil, fmt.Errorf("%w: principal level %d < fragment level %d", lattice.ErrUpwardTraversal, opts.principal.Level, env.Level)
 		}
-		return s.lattice.OpenFragmentForPrincipal(ctx, env, int(opts.principal.Level))
+		return s.lattice.OpenFragmentGGMForOwner(ctx, env)
 	default:
 		return nil, fmt.Errorf("memory: lattice manager unavailable")
 	}
@@ -599,7 +589,7 @@ func (s *Service) recallUnscoped(ctx context.Context, in RecallInput) ([]Recalle
 	openOpts := openPlaintextOpts{
 		principal:       principal,
 		callerPub:       callerPub,
-		clearance:       in.Clearance,
+		keyRing:         in.KeyRing,
 		disallowBorg:    in.DisallowBorg,
 		disallowPrivate: in.DisallowPrivate,
 	}

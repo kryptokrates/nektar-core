@@ -2,10 +2,12 @@ package core
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"io"
 	"testing"
 
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/lightwebinc/bcommon/cbor"
 )
 
@@ -106,7 +108,25 @@ func TestCBORSequenceStreamRoundTripAndLimits(t *testing.T) {
 	}
 }
 
+func signTestTransition(t *testing.T, priv *ec.PrivateKey, tr *TransitionRecord) {
+	t.Helper()
+	pubHex := hex.EncodeToString(priv.PubKey().Compressed())
+	if err := SignTransitionRecord(tr, pubHex, func(dig []byte) ([]byte, error) {
+		sig, sErr := priv.Sign(dig)
+		if sErr != nil {
+			return nil, sErr
+		}
+		return sig.Serialize(), nil
+	}); err != nil {
+		t.Fatalf("SignTransitionRecord: %v", err)
+	}
+}
+
 func TestVerifyTransitionChain(t *testing.T) {
+	priv, err := ec.NewPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	q0 := Zero32Bytes()
 	in1 := DSHA256([]byte("input-1"))
 	c1 := DSHA256([]byte("commit-1"))
@@ -118,7 +138,9 @@ func TestVerifyTransitionChain(t *testing.T) {
 	tr1 := TransitionRecord{
 		Shard: "ops", Seq: 1, PrevStateQ: q0, InputDigest: in1,
 		NextStateQ: q1, CommitHash: c1, TreeHash: t1, Timestamp: 1700000001,
+		FromPhase: string(AutomatonPhaseGenesis), Symbol: string(AutomatonSymRemember), ToPhase: string(AutomatonPhaseIngested),
 	}
+	signTestTransition(t, priv, &tr1)
 	tr1.Hash, err = ComputeTransitionHash(tr1)
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +156,9 @@ func TestVerifyTransitionChain(t *testing.T) {
 	tr2 := TransitionRecord{
 		Shard: "ops", Seq: 2, PrevStateQ: q1, InputDigest: in2,
 		NextStateQ: q2, CommitHash: c2, TreeHash: t2, Timestamp: 1700000002,
+		FromPhase: string(AutomatonPhaseIngested), Symbol: string(AutomatonSymRemember), ToPhase: string(AutomatonPhaseIngested),
 	}
+	signTestTransition(t, priv, &tr2)
 	tr2.Hash, err = ComputeTransitionHash(tr2)
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +172,19 @@ func TestVerifyTransitionChain(t *testing.T) {
 		t.Fatalf("finalQ mismatch")
 	}
 
-	// Tampering prevQ on step 2 must fail.
+	strippedPhase := tr2
+	strippedPhase.FromPhase, strippedPhase.Symbol, strippedPhase.ToPhase = "", "", ""
+	strippedPhase.Hash, _ = ComputeTransitionHash(strippedPhase)
+	if _, err := VerifyTransitionChain(q0, []TransitionRecord{tr1, strippedPhase}); err == nil {
+		t.Fatal("expected phase-stripped TransitionRecord to fail closed")
+	}
+	strippedSig := tr2
+	strippedSig.SignerPub, strippedSig.SignatureHex = "", ""
+	strippedSig.Hash, _ = ComputeTransitionHash(strippedSig)
+	if _, err := VerifyTransitionChain(q0, []TransitionRecord{tr1, strippedSig}); err == nil {
+		t.Fatal("expected signature-stripped TransitionRecord to fail closed")
+	}
+
 	bad := tr2
 	bad.PrevStateQ = Zero32Bytes()
 	if _, err := VerifyTransitionChain(q0, []TransitionRecord{tr1, bad}); err == nil {

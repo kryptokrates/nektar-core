@@ -92,6 +92,18 @@ func buildSignedTestCapsule(t *testing.T, objects bstack.ObjectStore, includeVol
 		CommitHash:  chBytes,
 		TreeHash:    thBytes,
 		Timestamp:   c.Timestamp,
+		FromPhase:   string(core.AutomatonPhaseGenesis),
+		Symbol:      string(core.AutomatonSymRemember),
+		ToPhase:     string(core.AutomatonPhaseIngested),
+	}
+	if sErr := core.SignTransitionRecord(&tr, pubHex, func(dig []byte) ([]byte, error) {
+		sig, err := priv.Sign(dig)
+		if err != nil {
+			return nil, err
+		}
+		return sig.Serialize(), nil
+	}); sErr != nil {
+		t.Fatal(sErr)
 	}
 	tr.Hash, err = core.ComputeTransitionHash(tr)
 	if err != nil {

@@ -301,13 +301,13 @@ func (s *Service) appendTombstoneCommitTx(ctx context.Context, rtx *store.RepoTx
 	}, br.HeadCommit); err != nil {
 		return "", err
 	}
-	if err := appendTombstoneTransitionTx(rtx, p, tombstone.CommitHash, newRootTree.TreeHash); err != nil {
+	if err := appendTombstoneTransitionTx(ctx, s, rtx, p, tombstone.CommitHash, newRootTree.TreeHash); err != nil {
 		return "", err
 	}
 	return tombstone.CommitHash, nil
 }
 
-func appendTombstoneTransitionTx(rtx *store.RepoTx, p tombstoneParams, commitHash, treeHash string) error {
+func appendTombstoneTransitionTx(ctx context.Context, s *Service, rtx *store.RepoTx, p tombstoneParams, commitHash, treeHash string) error {
 	nextTrSeq, sErr := rtx.NextTransitionSeq(p.shard)
 	if sErr != nil {
 		return sErr
@@ -338,6 +338,8 @@ func appendTombstoneTransitionTx(rtx *store.RepoTx, p tombstoneParams, commitHas
 		policyHash:   p.policyHashHex,
 		ontologyHash: p.ontologyHashHex,
 		now:          p.now,
+		signerPub:    p.authorPubHex,
+		signFn:       s.transitionSignFn(ctx),
 	})
 	if trErr != nil {
 		return trErr
@@ -536,6 +538,7 @@ func (s *Service) appendRetractionVertex(ctx context.Context, target store.Fragm
 		Provenance: prov,
 		HDP:        hdp,
 		MPERoot:    mpe.Root,
+		Public:     true,
 	})
 	_, dedup, err := s.db.AppendFragment(store.FragmentRecord{
 		Shard:      RevocationsShard,

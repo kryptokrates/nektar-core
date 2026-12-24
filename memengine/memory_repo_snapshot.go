@@ -529,6 +529,7 @@ func (s *Service) commitFileSnapshotTx(
 	if trErr != nil {
 		return memrepo.CommitObject{}, trErr
 	}
+	forceTainted := opts != nil && opts.ForceTainted
 	commitHashBytes, _ := hex.DecodeString(finalized.CommitHash)
 	leaf := core.ComputeLeaf(core.Fragment{
 		Data:           prep.payload,
@@ -537,6 +538,9 @@ func (s *Service) commitFileSnapshotTx(
 		MPERoot:        prep.mpe.Root,
 		CommitHash:     commitHashBytes,
 		TransitionHash: trHashBytes,
+		Level:          0,
+		Public:         true,
+		Tainted:        forceTainted,
 	})
 	leafHex := core.ToHex(leaf)
 	finalized.FragmentLeaf = leafHex
@@ -558,7 +562,6 @@ func (s *Service) commitFileSnapshotTx(
 		return memrepo.CommitObject{}, err
 	}
 	if !skipSynthetic {
-		forceTainted := opts != nil && opts.ForceTainted
 		if _, _, err := rtx.AppendFragment(store.FragmentRecord{
 			Shard:          repo,
 			HDP:            prep.hdpHex,

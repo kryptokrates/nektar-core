@@ -82,6 +82,7 @@ func (s *Service) logAccessEvent(ctx context.Context, action, shard string, seq 
 		Provenance: prov,
 		HDP:        hdp,
 		MPERoot:    mpe.Root,
+		Public:     true,
 	})
 	if _, dedup, aErr := s.db.AppendFragment(store.FragmentRecord{
 		Shard:      AccessLogShard,

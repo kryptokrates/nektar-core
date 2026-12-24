@@ -169,9 +169,16 @@ func (s *Service) sealTraceRecordBytes(ctx context.Context, rec *store.FragmentR
 	}
 	var contentID [32]byte
 	copy(contentID[:], hdpBytes)
-	// Disjoint CLKA v3 HKDF subkey: ContextTag "trace:<event>" is cryptographically isolated from Notes ("fragment:<class>").
+	// Disjoint CLKA GGM HKDF subkey: domain "trace" + ContextTag "trace:<event>" isolate traces from Notes.
 	sctx := s.buildLatticeSealContext(rec.Shard, "trace:"+string(eventKind), rec.CreatedAt)
-	env, ck, lErr := s.lattice.SealFragmentWithContext(ctx, rec.Shard, rec.Level, "trace", sctx, contentID, canonCBOR)
+	env, ck, lErr := s.lattice.SealFragmentGGM(ctx, lattice.GGMSealInput{
+		Shard:       rec.Shard,
+		Level:       rec.Level,
+		Domain:      "trace",
+		SealContext: sctx,
+		ContentID:   contentID,
+		Plaintext:   canonCBOR,
+	})
 	core.Zero32Array(&ck)
 	if lErr != nil {
 		return fmt.Errorf("memory: lattice seal trace: %w", lErr)
@@ -228,7 +235,14 @@ func (s *Service) buildTracePayloadRow(ctx context.Context, p tracePayloadBuildI
 	pHashBytes, _ := hex.DecodeString(p.payloadDigest)
 	copy(pID[:], pHashBytes)
 	pCtx := s.buildLatticeSealContext(p.space, "trace_payload:"+string(p.eventKind), p.nowUnix)
-	pEnv, pCK, plErr := s.lattice.SealFragmentWithContext(ctx, p.space, p.effLevel, "trace", pCtx, pID, zstdBytes)
+	pEnv, pCK, plErr := s.lattice.SealFragmentGGM(ctx, lattice.GGMSealInput{
+		Shard:       p.space,
+		Level:       p.effLevel,
+		Domain:      "trace",
+		SealContext: pCtx,
+		ContentID:   pID,
+		Plaintext:   zstdBytes,
+	})
 	core.Zero32Array(&pCK)
 	if plErr != nil {
 		return nil, fmt.Errorf("memory: lattice seal trace payload: %w", plErr)

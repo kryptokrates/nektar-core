@@ -33,6 +33,7 @@ func verifyKeyRingGrantsParity(kr *KeyRing) error {
 				sg.MinEpoch == normGrant.MinEpoch &&
 				sg.MaxEpoch == normGrant.MaxEpoch &&
 				sg.ManifestHash == normGrant.ManifestHash &&
+				sg.CounterpartyPub == normGrant.CounterpartyPub &&
 				slices.Equal(sg.AllowedTiers, normGrant.AllowedTiers) &&
 				slices.Equal(sg.AllowedDomains, normGrant.AllowedDomains) {
 				matchIdx = j
@@ -41,6 +42,9 @@ func verifyKeyRingGrantsParity(kr *KeyRing) error {
 		}
 		if matchIdx < 0 {
 			return fmt.Errorf("lattice: KeyRing grant[%d] scope does not match signed KeyRingScope", i)
+		}
+		if !strings.EqualFold(strings.TrimSpace(gr.CounterpartyPub), normGrant.CounterpartyPub) {
+			return fmt.Errorf("lattice: KeyRing grant[%d] counterpartyPub does not match signed scope", i)
 		}
 		matched[matchIdx] = true
 
@@ -299,7 +303,7 @@ func resolveKeyRingDomainKey(
 	if len(derivedDoms) == 0 {
 		return [32]byte{}, false, nil
 	}
-	dk, err := resolveDomainKeyFromClearance(shard, epoch, wantDomain, &Clearance{DomainKeys: derivedDoms}, man)
+	dk, err := resolveDomainKeyFromMap(shard, epoch, wantDomain, derivedDoms, man)
 	if err != nil {
 		if errors.Is(err, ErrDomainAccess) {
 			return [32]byte{}, false, nil

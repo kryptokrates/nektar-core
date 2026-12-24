@@ -13,15 +13,12 @@ import (
 	"github.com/kryptokrates/nektar-core/core"
 	"github.com/lightwebinc/bcommon/cbor"
 	"github.com/lightwebinc/bcommon/keyed"
-	"strconv"
 	"strings"
 )
 
 const (
 	// MaxLevel is the top clearance tier of the cryptographic level lattice [0..MaxLevel].
 	MaxLevel = 100
-	// SchemeCLKA identifies Two-Party BRC-42 ECDH K_{U,A} + disjoint-tier + full (t_i, psi_i, rho_i, pi_i, l) HKDF envelopes (Paper §§6–7).
-	SchemeCLKA = "clka-brc369"
 	// BRC369LatticeDomain domain-separates CLKA wraps inside bcommon/keyed.
 	BRC369LatticeDomain = "nektar:lattice:brc369"
 	// DefaultDomain is the base ontological class node when a fragment specifies no class.
@@ -78,7 +75,7 @@ type Manifest struct {
 
 // SealedEnvelope is a BRC-369 keyed content envelope sealed under a CLKA (level, domain, epoch, hdp) node key.
 type SealedEnvelope struct {
-	Scheme          string `json:"scheme"` // "clka-brc369" or "clka-ggm-brc369"
+	Scheme          string `json:"scheme"` // "clka-ggm-brc369"
 	Shard           string `json:"shard"`
 	Epoch           uint64 `json:"epoch"`
 	Level           int    `json:"level"`
@@ -102,19 +99,6 @@ type SealContext struct {
 	ContextTag      string
 	RefRoot         string
 	CounterpartyPub string
-}
-
-// Clearance holds the exact cryptographic keys provisioned to a principal for a shard epoch:
-// Disjoint per-tier keys in TierKeys (arXiv:2506.13246 §7 Strict Compartmentalization) and
-// DomainKeys for its directly granted ontological frontier domains.
-type Clearance struct {
-	Shard        string            `json:"shard"`
-	Epoch        uint64            `json:"epoch"`
-	MaxLevel     int               `json:"maxLevel"`
-	LevelKeyHex  string            `json:"levelKeyHex,omitempty"` // K_tier^(MaxLevel) (or legacy v1 frontier)
-	TierKeys     map[string]string `json:"tierKeys,omitempty"`    // strconv.Itoa(level) -> disjoint 32B hex K_tier^(level)
-	DomainKeys   map[string]string `json:"domainKeys,omitempty"`  // domain -> 32B hex S_domain
-	ManifestHash string            `json:"manifestHash,omitempty"`
 }
 
 // ShardState persists per-shard lattice epoch & domain DAG topology (never persisting raw keys!).
@@ -146,39 +130,7 @@ func clampLevel(l int) error {
 	return nil
 }
 
-// DeriveDisjointTierKey derives a strictly compartmentalized 256-bit symmetric base key for tier level
-// directly from (root, shard, epoch, level) via RFC 5869 HKDF-SHA256 (arXiv:2506.13246 §6–§7 & App A).
-// Compromising K_tier^(l_j) yields zero cryptographic insight into K_tier^(l_k) for any k != j.
-func DeriveDisjointTierKey(root [32]byte, level int, shard string, epoch uint64) ([32]byte, error) {
-	var out [32]byte
-	if err := clampLevel(level); err != nil {
-		return out, err
-	}
-	salt := core.DSHA256(core.Concat([]byte("nektar:lattice:tier-salt"), core.Field([]byte(shard)), core.U64LE(epoch)))
-	info := fmt.Sprintf("nektar:lattice:tier:%d", level)
-	b, err := hkdf.Key(sha256.New, root[:], salt, info, 32)
-	if err != nil {
-		return out, err
-	}
-	copy(out[:], b)
-	core.ZeroBytes(b)
-	return out, nil
-}
-
-// deriveDomainSecret derives an independent 256-bit secret S_domain from (root, shard, epoch, domain).
-// Two sibling domains share ZERO cryptographic correlation without an explicit EdgeToken in Manifest.
-func deriveDomainSecret(root [32]byte, shard string, epoch uint64, domain string) ([32]byte, error) {
-	var out [32]byte
-	d := normDomain(domain)
-	salt := core.DSHA256(core.Concat([]byte("nektar:lattice:domain-salt"), core.Field([]byte(shard)), core.U64LE(epoch)))
-	b, err := hkdf.Key(sha256.New, root[:], salt, "nektar:lattice:domain:"+d, 32)
-	if err != nil {
-		return out, err
-	}
-	copy(out[:], b)
-	core.ZeroBytes(b)
-	return out, nil
-}
+// DeriveDisjointTierKey and deriveDomainSecret were superseded by depth-64 GGM binary-HKDF epoch trees (ggm_epoch.go).
 
 func edgeAAD(shard string, epoch uint64, parent, child string) []byte {
 	return core.Concat(
@@ -394,7 +346,7 @@ func SealWithKeysAndContext(shard string, epoch uint64, level int, domain string
 		return nil, [32]byte{}, fmt.Errorf("lattice: wrap to node key: %w", err)
 	}
 	return &SealedEnvelope{
-		Scheme:          SchemeCLKA,
+		Scheme:          SchemeGGM,
 		Shard:           shard,
 		Epoch:           epoch,
 		Level:           level,
@@ -410,82 +362,6 @@ func SealWithKeysAndContext(shard string, epoch uint64, level int, domain string
 		Ciphertext:      hex.EncodeToString(ct),
 		NodeWrap:        hex.EncodeToString(wrap),
 	}, k, nil
-}
-
-func resolveTierKeyFromClearance(env *SealedEnvelope, clr *Clearance) ([32]byte, error) {
-	var zero [32]byte
-	if env.Scheme != "" && env.Scheme != SchemeCLKA {
-		return zero, fmt.Errorf("lattice: unsupported CLKA scheme %q (only %s is supported)", env.Scheme, SchemeCLKA)
-	}
-	if len(clr.TierKeys) > 0 {
-		hx, ok := clr.TierKeys[strconv.Itoa(env.Level)]
-		if !ok {
-			return zero, fmt.Errorf("%w: tier %d not provisioned in clearance", ErrTierCompartmentDenied, env.Level)
-		}
-		b, err := hex.DecodeString(strings.TrimSpace(hx))
-		if err != nil || len(b) != 32 {
-			return zero, errors.New("lattice: invalid clearance tierKey hex")
-		}
-		var out [32]byte
-		copy(out[:], b)
-		return out, nil
-	}
-	if env.Level == clr.MaxLevel && strings.TrimSpace(clr.LevelKeyHex) != "" {
-		b, err := hex.DecodeString(strings.TrimSpace(clr.LevelKeyHex))
-		if err != nil || len(b) != 32 {
-			return zero, errors.New("lattice: invalid clearance levelKeyHex")
-		}
-		var out [32]byte
-		copy(out[:], b)
-		return out, nil
-	}
-	return zero, fmt.Errorf("%w: tier %d not provisioned in clearance", ErrTierCompartmentDenied, env.Level)
-}
-
-// OpenWithClearance decrypts a CLKA SealedEnvelope completely offline using ONLY the caller's
-// Clearance bundle and the public Manifest — cryptographically enforcing strict tier compartmentalization
-// (zero upward or unprovisioned tier access) and no unauthorized lateral/upward domain traversal.
-func OpenWithClearance(env *SealedEnvelope, clr *Clearance, manifest *Manifest) ([]byte, error) {
-	if env == nil || clr == nil {
-		return nil, errors.New("lattice: envelope and clearance are required")
-	}
-	if env.Shard != clr.Shard {
-		return nil, ErrShardMismatch
-	}
-	if env.Epoch != clr.Epoch {
-		return nil, ErrEpochMismatch
-	}
-	if env.Level > clr.MaxLevel {
-		return nil, fmt.Errorf("%w: fragment level %d > clearance maxLevel %d", ErrUpwardTraversal, env.Level, clr.MaxLevel)
-	}
-	if manifest != nil {
-		if manifest.Shard != env.Shard || manifest.Epoch != env.Epoch {
-			return nil, ErrManifestTampered
-		}
-		gotHash, mErr := ComputeManifestHash(*manifest)
-		if mErr != nil {
-			return nil, ErrManifestTampered
-		}
-		if manifest.ManifestHash != "" && !strings.EqualFold(manifest.ManifestHash, gotHash) {
-			return nil, ErrManifestTampered
-		}
-		if clr.ManifestHash != "" && !strings.EqualFold(clr.ManifestHash, gotHash) {
-			return nil, ErrManifestTampered
-		}
-	}
-	fragLevelKey, err := resolveTierKeyFromClearance(env, clr)
-	if err != nil {
-		return nil, err
-	}
-	defer core.Zero32Array(&fragLevelKey)
-
-	domKey, err := resolveDomainKeyFromClearance(env.Shard, env.Epoch, normDomain(env.Domain), clr, manifest)
-	if err != nil {
-		return nil, err
-	}
-	defer core.Zero32Array(&domKey)
-
-	return openWithNodeKeys(env, fragLevelKey, domKey)
 }
 
 func openWithNodeKeys(env *SealedEnvelope, levelKey, domainKey [32]byte) ([]byte, error) {
@@ -542,9 +418,9 @@ func openWithNodeKeys(env *SealedEnvelope, levelKey, domainKey [32]byte) ([]byte
 	return keyed.OpenSegment(k, salt, ct)
 }
 
-func resolveDomainKeyFromClearance(shard string, epoch uint64, target string, clr *Clearance, manifest *Manifest) ([32]byte, error) {
+func resolveDomainKeyFromMap(shard string, epoch uint64, target string, domainKeys map[string]string, manifest *Manifest) ([32]byte, error) {
 	var zero [32]byte
-	if hx, ok := clr.DomainKeys[target]; ok {
+	if hx, ok := domainKeys[target]; ok {
 		b, err := hex.DecodeString(strings.TrimSpace(hx))
 		if err != nil || len(b) != 32 {
 			return zero, errors.New("lattice: invalid clearance domain key hex")
@@ -564,8 +440,8 @@ func resolveDomainKeyFromClearance(shard string, epoch uint64, target string, cl
 		adj[normDomain(e.Parent)] = append(adj[normDomain(e.Parent)], e)
 	}
 	// BFS downward from principal's granted frontier domains using public AEAD edge tokens.
-	visited := make(map[string]*[32]byte, len(clr.DomainKeys))
-	queue := make([]string, 0, len(clr.DomainKeys))
+	visited := make(map[string]*[32]byte, len(domainKeys))
+	queue := make([]string, 0, len(domainKeys))
 	defer func() {
 		for k, v := range visited {
 			if v != nil {
@@ -574,7 +450,7 @@ func resolveDomainKeyFromClearance(shard string, epoch uint64, target string, cl
 			delete(visited, k)
 		}
 	}()
-	for dom, hx := range clr.DomainKeys {
+	for dom, hx := range domainKeys {
 		b, err := hex.DecodeString(strings.TrimSpace(hx))
 		if err != nil || len(b) != 32 {
 			continue

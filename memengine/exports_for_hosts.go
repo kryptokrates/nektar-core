@@ -74,7 +74,6 @@ func IsOperatorPrincipal(p policy.Principal) bool { return isOperatorPrincipal(p
 type OpenPlaintextOpts struct {
 	Principal       policy.Principal
 	CallerPub       string
-	Clearance       *lattice.Clearance
 	KeyRing         *lattice.KeyRing
 	DisallowBorg    bool
 	DisallowPrivate bool
@@ -85,19 +84,17 @@ func (s *Service) OpenFragmentPlaintext(ctx context.Context, r store.FragmentRec
 	return s.openFragmentPlaintext(ctx, r, openPlaintextOpts{
 		principal:       opts.Principal,
 		callerPub:       opts.CallerPub,
-		clearance:       opts.Clearance,
 		keyRing:         opts.KeyRing,
 		disallowBorg:    opts.DisallowBorg,
 		disallowPrivate: opts.DisallowPrivate,
 	})
 }
 
-// OpenBlobPlaintext decrypts/opens a Git BlobObject under opts (respecting CLKA/Borg clearance).
+// OpenBlobPlaintext decrypts/opens a Git BlobObject under opts (respecting CLKA/Borg KeyRing).
 func (s *Service) OpenBlobPlaintext(ctx context.Context, b memrepo.BlobObject, opts OpenPlaintextOpts) ([]byte, bool) {
 	return s.openBlobPlaintext(ctx, b, openPlaintextOpts{
 		principal:       opts.Principal,
 		callerPub:       opts.CallerPub,
-		clearance:       opts.Clearance,
 		keyRing:         opts.KeyRing,
 		disallowBorg:    opts.DisallowBorg,
 		disallowPrivate: opts.DisallowPrivate,

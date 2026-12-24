@@ -219,14 +219,14 @@ func appendFragmentTx(tx *sql.Tx, rec FragmentRecord) (FragmentRecord, bool, err
 			anchor_txid, supersedes, forgotten, tainted, created_at,
 			path, media_type, chirp_url, content_sha256, mpe_root, commit_hash, transition_hash, blob_hash,
 			distilled, ontology_id, triples_json,
-			record_class, session_id, trace_id, prev_trace_hash, derived_from_json
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			record_class, session_id, trace_id, prev_trace_hash, derived_from_json, delta_patch_hash
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rec.Shard, rec.Seq, rec.HDP, rec.Leaf, rec.PrevLeaf, rec.ChainHash, storeData, storeCiphertext, storeKeyedMeta, rec.Provenance,
 		rec.Level, rec.Class, rec.BorgGroup, rec.BorgEpoch, rec.LatticeEpoch, boolToInt(rec.Public), rec.BatchN, rec.LeafIndex,
 		rec.AnchorTxID, rec.Supersedes, boolToInt(rec.Forgotten), boolToInt(rec.Tainted), rec.CreatedAt,
 		rec.Path, rec.MediaType, rec.ChirpURL, rec.ContentSHA256, rec.MPERoot, rec.CommitHash, rec.TransitionHash, rec.BlobHash,
 		boolToInt(rec.Distilled), rec.OntologyID, rec.TriplesJSON,
-		rec.RecordClass, rec.SessionID, rec.TraceID, rec.PrevTraceHash, derivedJSON,
+		rec.RecordClass, rec.SessionID, rec.TraceID, rec.PrevTraceHash, derivedJSON, rec.DeltaPatchHash,
 	)
 	if err != nil {
 		return FragmentRecord{}, false, err
@@ -284,7 +284,7 @@ const fragmentSelectCols = `shard, seq, hdp, leaf, COALESCE(prev_leaf, ''), COAL
 		       COALESCE(path, ''), COALESCE(media_type, ''), COALESCE(chirp_url, ''),
 		       COALESCE(content_sha256, ''), COALESCE(mpe_root, ''), COALESCE(commit_hash, ''), COALESCE(transition_hash, ''), COALESCE(blob_hash, ''),
 		       COALESCE(distilled, 0), COALESCE(ontology_id, ''), triples_json,
-		       COALESCE(record_class, 'fragment'), COALESCE(session_id, ''), COALESCE(trace_id, ''), COALESCE(prev_trace_hash, ''), derived_from_json`
+		       COALESCE(record_class, 'fragment'), COALESCE(session_id, ''), COALESCE(trace_id, ''), COALESCE(prev_trace_hash, ''), derived_from_json, COALESCE(delta_patch_hash, '')`
 
 // GetFragment fetches a single fragment by (shard, seq).
 func (d *DB) GetFragment(shard string, seq int64) (FragmentRecord, error) {
@@ -594,7 +594,7 @@ func scanFragment(s scanner) (FragmentRecord, error) {
 		&r.AnchorTxID, &r.Supersedes, &forgotten, &tainted, &r.CreatedAt,
 		&r.Path, &r.MediaType, &r.ChirpURL, &r.ContentSHA256, &r.MPERoot, &r.CommitHash, &r.TransitionHash, &r.BlobHash,
 		&distilled, &r.OntologyID, &r.TriplesJSON,
-		&r.RecordClass, &r.SessionID, &r.TraceID, &r.PrevTraceHash, &derivedJSON,
+		&r.RecordClass, &r.SessionID, &r.TraceID, &r.PrevTraceHash, &derivedJSON, &r.DeltaPatchHash,
 	)
 	r.Public = pubFlag != 0
 	r.Forgotten = forgotten != 0

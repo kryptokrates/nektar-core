@@ -45,6 +45,7 @@ func TestVerifySpaceArchiveRejectsTamperedWorkingMemoryDisclosedNote(t *testing.
 		HDP:        hdp,
 		Ciphertext: ctBytes,
 		MPERoot:    mpeRoot,
+		Level:      25,
 	})
 	leafHex := core.ToHex(leaf)
 

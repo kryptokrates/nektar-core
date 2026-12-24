@@ -83,7 +83,7 @@ func TestPerRepoGenesisIsolationAndL1BoundMPE(t *testing.T) {
 	if !fp.Anchored || fp.ProofBundle == nil {
 		t.Fatalf("expected L1-anchored MPE proof with ProofBundle, got anchored=%v bundle=%v", fp.Anchored, fp.ProofBundle != nil)
 	}
-	vr := contracts.VerifyAnchoredMPEProof(ctx, fp.HDP, fp.CiphertextHash, fp.ContentSHA256, fp.FieldsRoot, fp.CommitHash, fp.TransitionHash, fp.Proof, *fp.ProofBundle, port.Tracker())
+	vr := contracts.VerifyAnchoredMPEProof(ctx, fp.HDP, fp.CiphertextHash, fp.ContentSHA256, fp.FieldsRoot, fp.CommitHash, fp.TransitionHash, fp.Proof, *fp.ProofBundle, port.Tracker(), contracts.LeafGovernanceMeta{RecordClass: fp.RecordClass, Level: fp.Level, Public: fp.Public, Tainted: fp.Tainted, Distilled: fp.Distilled, DeltaPatchHash: fp.DeltaPatchHash})
 	if !vr.OK || !vr.Settled {
 		t.Fatalf("VerifyAnchoredMPEProof failed: %+v", vr)
 	}
@@ -92,7 +92,7 @@ func TestPerRepoGenesisIsolationAndL1BoundMPE(t *testing.T) {
 	tamperedFields := append([]core.DisclosedField(nil), fp.Proof.Fields...)
 	tamperedFields[0].Value = []byte("forged")
 	tampered.Fields = tamperedFields
-	if badVR := contracts.VerifyAnchoredMPEProof(ctx, fp.HDP, fp.CiphertextHash, fp.ContentSHA256, fp.FieldsRoot, fp.CommitHash, fp.TransitionHash, &tampered, *fp.ProofBundle, port.Tracker()); badVR.OK {
+	if badVR := contracts.VerifyAnchoredMPEProof(ctx, fp.HDP, fp.CiphertextHash, fp.ContentSHA256, fp.FieldsRoot, fp.CommitHash, fp.TransitionHash, &tampered, *fp.ProofBundle, port.Tracker(), contracts.LeafGovernanceMeta{RecordClass: fp.RecordClass, Level: fp.Level, Public: fp.Public, Tainted: fp.Tainted, Distilled: fp.Distilled, DeltaPatchHash: fp.DeltaPatchHash}); badVR.OK {
 		t.Fatal("VerifyAnchoredMPEProof accepted tampered disclosed field!")
 	}
 

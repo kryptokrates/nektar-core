@@ -237,7 +237,6 @@ func TestArchFileSizeRatchet(t *testing.T) {
 		"memengine/memory_grounding_verify.go":    944,
 		"memengine/memory_repo_capsule_import.go": 862,
 		"memrepo/archive_zip.go":                  972,
-		"memrepo/capsule_verify.go":               836,
 		"p2pgasp/mesh.go":                         1160,
 		"testkit/overlay.go":                      802,
 		"wallet/engine_brc100_actions.go":         895,
@@ -286,7 +285,7 @@ func TestArchPackageSizeRatchet(t *testing.T) {
 	legacyPkgCeilings := map[string]int{
 		"memengine": 19700,
 		"bstack":    16600,
-		"core":      14050, // Batch B T4: ec_consttime.go (w=4 constant-time secp256k1 + rcbDouble) + leaf_v3.go (LeafV3 + TransitionRecord v3)
+		"core":      14050, // pure-Go constant-time secp256k1 (ec_consttime.go) + transition signing (transition_sig.go)
 		"wallet":    13600,
 		"hub":       12500,
 		"chain":     9100,

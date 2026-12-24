@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/lightwebinc/bcommon/cbor"
 )
 
@@ -173,6 +174,10 @@ func TestRefinementEdgeClaimCBORBackwardCompat(t *testing.T) {
 }
 
 func TestVerifyTransitionChainDeterministicPhase(t *testing.T) {
+	priv, err := ec.NewPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	q0 := Zero32Bytes()
 	in1 := DSHA256([]byte("step-1"))
 	c1 := DSHA256([]byte("commit-1"))
@@ -188,6 +193,7 @@ func TestVerifyTransitionChainDeterministicPhase(t *testing.T) {
 		CommitHash: c1, TreeHash: t1, PolicyHash: p1, OntologyHash: o1, NextStateQ: q1, Timestamp: 1700000001,
 		FromPhase: string(AutomatonPhaseGenesis), Symbol: string(AutomatonSymRemember), ToPhase: string(AutomatonPhaseIngested),
 	}
+	signTestTransition(t, priv, &tr1)
 	if tr1.Hash, err = ComputeTransitionHash(tr1); err != nil {
 		t.Fatalf("ComputeTransitionHash step 1: %v", err)
 	}
@@ -204,6 +210,7 @@ func TestVerifyTransitionChainDeterministicPhase(t *testing.T) {
 		CommitHash: c2, TreeHash: t2, PolicyHash: p1, OntologyHash: o1, NextStateQ: q2,
 		Timestamp: 1700000002, FromPhase: string(AutomatonPhaseIngested), Symbol: string(AutomatonSymRemember), ToPhase: string(AutomatonPhaseIngested),
 	}
+	signTestTransition(t, priv, &tr2)
 	if tr2.Hash, err = ComputeTransitionHash(tr2); err != nil {
 		t.Fatalf("ComputeTransitionHash step 2: %v", err)
 	}

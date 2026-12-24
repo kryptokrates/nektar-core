@@ -92,15 +92,21 @@ func (s *Service) buildRememberCommitBlobs(relPath string, p rememberTxParams) (
 func persistRememberSystemShardTx(rtx *store.RepoTx, p rememberTxParams) (rememberTxOutcome, error) {
 	rec := p.rec
 	leaf := core.ComputeLeaf(core.Fragment{
-		Data:          p.data,
-		Provenance:    p.prov,
-		HDP:           p.hdp,
-		Ciphertext:    rec.Ciphertext,
-		Path:          p.normPath,
-		MediaType:     p.mediaType,
-		ChirpURL:      rec.ChirpURL,
-		ContentSHA256: p.contentSHA,
-		MPERoot:       p.mpeRootBytes,
+		Data:           p.data,
+		Provenance:     p.prov,
+		HDP:            p.hdp,
+		Ciphertext:     rec.Ciphertext,
+		Path:           p.normPath,
+		MediaType:      p.mediaType,
+		ChirpURL:       rec.ChirpURL,
+		ContentSHA256:  p.contentSHA,
+		MPERoot:        p.mpeRootBytes,
+		RecordClass:    rec.RecordClass,
+		Level:          rec.Level,
+		Public:         rec.Public,
+		Tainted:        rec.Tainted,
+		Distilled:      rec.Distilled,
+		DeltaPatchHash: decodeHex32(rec.DeltaPatchHash),
 	})
 	rec.Leaf = core.ToHex(leaf)
 	stored, dedup, aErr := rtx.AppendFragment(rec)
@@ -213,6 +219,12 @@ func (s *Service) persistRememberTx(ctx context.Context, rtx *store.RepoTx, p re
 		MPERoot:        p.mpeRootBytes,
 		CommitHash:     commitHashBytes,
 		TransitionHash: trHashBytes,
+		RecordClass:    rec.RecordClass,
+		Level:          rec.Level,
+		Public:         rec.Public,
+		Tainted:        rec.Tainted,
+		Distilled:      rec.Distilled,
+		DeltaPatchHash: decodeHex32(rec.DeltaPatchHash),
 	}))
 	rec.CommitHash = cObj.CommitHash
 	rec.TransitionHash = trRow.Hash

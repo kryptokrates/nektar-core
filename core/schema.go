@@ -367,7 +367,7 @@ type transitionChainCursor struct {
 	phaseTracked bool
 }
 
-func verifySingleTransitionStep(i int, tr TransitionRecord, cur *transitionChainCursor) error {
+func verifySingleTransitionStep(i int, tr TransitionRecord, cur *transitionChainCursor, expectedSignerPub string) error {
 	if i > 0 && tr.Seq != cur.prevSeq+1 {
 		return fmt.Errorf("transition[%d] seq=%d: expected contiguous seq %d", i, tr.Seq, cur.prevSeq+1)
 	}
@@ -381,39 +381,42 @@ func verifySingleTransitionStep(i int, tr TransitionRecord, cur *transitionChain
 	if err != nil || len(tr.NextStateQ) != 32 || !EqualBytes(tr.NextStateQ, wantNextQ) {
 		return fmt.Errorf("transition[%d] seq=%d: nextStateQ mismatch: %w", i, tr.Seq, err)
 	}
-	if tr.FromPhase != "" || tr.Symbol != "" || tr.ToPhase != "" {
-		fromP, sym, toP := AutomatonPhase(tr.FromPhase), AutomatonSymbol(tr.Symbol), AutomatonPhase(tr.ToPhase)
-		if cur.phaseTracked && fromP != cur.curPhase {
-			return fmt.Errorf("transition[%d] seq=%d: phase continuity broken (got %q want %q)", i, tr.Seq, fromP, cur.curPhase)
-		}
-		if wantPhase, okP := EvalAutomatonPhase(fromP, sym); !okP || wantPhase != toP {
-			return fmt.Errorf("transition[%d] seq=%d: invalid finite automaton delta(%q, %q) -> %q", i, tr.Seq, fromP, sym, toP)
-		}
-		cur.curPhase, cur.phaseTracked = toP, true
-	} else {
-		cur.phaseTracked = false
+	if tr.FromPhase == "" || tr.Symbol == "" || tr.ToPhase == "" {
+		return fmt.Errorf("transition[%d] seq=%d: missing mandatory finite automaton phase/symbol fields", i, tr.Seq)
 	}
+	fromP, sym, toP := AutomatonPhase(tr.FromPhase), AutomatonSymbol(tr.Symbol), AutomatonPhase(tr.ToPhase)
+	if cur.phaseTracked && fromP != cur.curPhase {
+		return fmt.Errorf("transition[%d] seq=%d: phase continuity broken (got %q want %q)", i, tr.Seq, fromP, cur.curPhase)
+	}
+	if wantPhase, okP := EvalAutomatonPhase(fromP, sym); !okP || wantPhase != toP {
+		return fmt.Errorf("transition[%d] seq=%d: invalid finite automaton delta(%q, %q) -> %q", i, tr.Seq, fromP, sym, toP)
+	}
+	cur.curPhase, cur.phaseTracked = toP, true
 	if wantHash, hErr := ComputeTransitionHash(tr); hErr != nil || len(tr.Hash) != 32 || !EqualBytes(tr.Hash, wantHash) {
 		return fmt.Errorf("transition[%d] seq=%d: hash mismatch: %w", i, tr.Seq, hErr)
 	}
-	if tr.SignerPub != "" || tr.SignatureHex != "" {
-		if sErr := VerifyTransitionSignature(tr, ""); sErr != nil {
-			return fmt.Errorf("transition[%d] seq=%d: signature invalid: %w", i, tr.Seq, sErr)
-		}
+	if sErr := VerifyTransitionSignature(tr, expectedSignerPub); sErr != nil {
+		return fmt.Errorf("transition[%d] seq=%d: signature invalid: %w", i, tr.Seq, sErr)
 	}
 	cur.curQ, cur.prevSeq, cur.prevShard = wantNextQ, tr.Seq, tr.Shard
 	return nil
 }
 
 // VerifyTransitionChain replays an ordered slice of TransitionRecords starting from baseQ
-// (Zero32Bytes() when baseQ is empty), verifying each record's CBOR commitment hash, PrevStateQ
+// (Zero32Bytes() when baseQ is empty), mandating each record's CBOR commitment hash, PrevStateQ
 // continuity, contiguous Seq/Shard progression, finite control delta(FromPhase, Symbol) = ToPhase,
-// and deterministic NextStepStateQ transition (Paper §2-§3).
+// strict low-S DER ECDSA signature, and deterministic NextStepStateQ transition (Paper §2-§3).
 func VerifyTransitionChain(baseQ []byte, records []TransitionRecord) ([]byte, error) {
+	return VerifyTransitionChainForSigner(baseQ, records, "")
+}
+
+// VerifyTransitionChainForSigner is like VerifyTransitionChain and additionally pins every
+// record's SignerPub to expectedSignerPub when non-empty.
+func VerifyTransitionChainForSigner(baseQ []byte, records []TransitionRecord, expectedSignerPub string) ([]byte, error) {
 	initQ := pad32(baseQ)
 	cur := transitionChainCursor{curQ: initQ, curPhase: AutomatonPhaseGenesis, phaseTracked: EqualBytes(initQ, Zero32Bytes())}
 	for i, tr := range records {
-		if err := verifySingleTransitionStep(i, tr, &cur); err != nil {
+		if err := verifySingleTransitionStep(i, tr, &cur, expectedSignerPub); err != nil {
 			return nil, err
 		}
 	}
@@ -841,10 +844,23 @@ func ComputeEH(ciphertext []byte) []byte {
 	return SHA256(ciphertext)
 }
 
+func boolByte(b bool) []byte {
+	if b {
+		return []byte{1}
+	}
+	return []byte{0}
+}
+
 // ComputeLeaf computes the sole canonical L1-bound Merkle Automaton leaf committing to:
-// H(d|p) (including Refines & Modality), H(E), MPERoot, ContentSHA256, Git CommitHash, and TransitionHash.
-// Collapses the split-brain between linear fragments, Git Memory Repo DAG, and Automaton transitions.
+// H(d|p), H(E), MPERoot, ContentSHA256, Git CommitHash, TransitionHash, and governance/epistemic
+// flags (RecordClass, Level, Public, Tainted, Distilled, DeltaPatchHash).
 func ComputeLeaf(f Fragment) []byte {
+	return ComputeLeafWithEH(f, ComputeEH(f.Ciphertext))
+}
+
+// ComputeLeafWithEH computes the canonical leaf from a precomputed 32-byte H(E) digest
+// (used by offline verifiers that carry CiphertextSHA256 without raw ciphertext).
+func ComputeLeafWithEH(f Fragment, eh []byte) []byte {
 	hdp := f.HDP
 	if len(hdp) == 0 {
 		hdp = ComputeHDPV2(f.Data, f.Provenance)
@@ -852,11 +868,17 @@ func ComputeLeaf(f Fragment) []byte {
 	return SHA256(Concat(
 		TagLeaf,
 		pad32(hdp),
-		ComputeEH(f.Ciphertext),
+		pad32(eh),
 		pad32(f.MPERoot),
 		pad32(f.ContentSHA256),
 		pad32(f.CommitHash),
 		pad32(f.TransitionHash),
+		Field([]byte(NormalizeRecordClass(f.RecordClass))),
+		U32LE(uint32(max(f.Level, 0))), // #nosec G115 -- clearance level clamped 0..100
+		boolByte(f.Public),
+		boolByte(f.Tainted),
+		boolByte(f.Distilled),
+		pad32(f.DeltaPatchHash),
 	))
 }
 
