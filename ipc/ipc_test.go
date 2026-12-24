@@ -17,7 +17,13 @@ func testEndpoint(t *testing.T, name string) string {
 	if runtime.GOOS == "windows" {
 		return fmt.Sprintf(`\\.\pipe\nektar-ipc-test-%s-%d`, name, time.Now().UnixNano())
 	}
-	return filepath.Join(t.TempDir(), name+".sock")
+	// Use /tmp directly so macOS sun_path never exceeds its 104-byte limit.
+	dir, err := os.MkdirTemp("/tmp", "nkt-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return filepath.Join(dir, name+".sock")
 }
 
 func TestPeerPolicyFailClosed(t *testing.T) {

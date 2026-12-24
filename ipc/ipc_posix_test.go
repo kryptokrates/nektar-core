@@ -6,7 +6,6 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -14,7 +13,7 @@ import (
 func TestUnixPeerCredAllowsSelfAndRejectsWrongUID(t *testing.T) {
 	ctx := context.Background()
 	selfUID := os.Getuid()
-	ep := filepath.Join(t.TempDir(), "peer.sock")
+	ep := testEndpoint(t, "peer")
 
 	// 1. AllowedUIDs containing selfUID verifies PeerIdentity via kernel SO_PEERCRED / LOCAL_PEERCRED.
 	allowPol := PeerPolicy{AllowedUIDs: []int{selfUID}}
@@ -49,7 +48,7 @@ func TestUnixPeerCredAllowsSelfAndRejectsWrongUID(t *testing.T) {
 	_ = ln.Close()
 
 	// 2. Listener allowing only a different UID MUST drop our connection fail-closed before HTTP handler runs.
-	denyEP := filepath.Join(t.TempDir(), "deny.sock")
+	denyEP := testEndpoint(t, "deny")
 	denyPol := PeerPolicy{AllowedUIDs: []int{selfUID + 1}}
 	dln, err := Listen(denyEP, denyPol)
 	if err != nil {

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -102,7 +104,12 @@ func TestBrokerLockedVaultRequiresOperatorColdSig(t *testing.T) {
 		pol.AllowedSIDs = []string{sid}
 		ep = fmt.Sprintf(`\\.\pipe\nektar-signer-test-%d`, time.Now().UnixNano())
 	} else {
-		ep = t.TempDir() + "/signer.sock"
+		dir, dErr := os.MkdirTemp("/tmp", "nkt-sig-*")
+		if dErr != nil {
+			t.Fatal(dErr)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		ep = filepath.Join(dir, "s.sock")
 	}
 	ln, err := ipc.Listen(ep, pol)
 	if err != nil {
