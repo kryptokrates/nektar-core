@@ -181,6 +181,9 @@ type Service struct {
 	spvBatchCache       map[string]*cachedVerifiedRecallBatch
 	spvBatchSF          singleflight.Group
 	unattendedMode      bool
+	custodyMode         CustodyMode
+	activeKeyRing       *lattice.KeyRing
+	remoteSigner        RemoteSigner
 }
 
 func loadPublicChirpAllowlist(db *store.DB) map[[32]byte]struct{} {

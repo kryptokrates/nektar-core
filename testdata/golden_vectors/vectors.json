@@ -1,0 +1,52 @@
+{
+  "computeLeaf": {
+    "tagLeafHex": "6e656b7461723a6c6561663a7631",
+    "hdp": "af8e62d0f1a79c66773e37870c84c27839ee16fc87c4beece38ecfc35cd30e76",
+    "eh": "7bc955ab1c6462b76efb69fd0314e77e7bb548fba64d3f7c6f6e0ef399fb2610",
+    "mpeRoot": "20620325f93dd6aac8227703caf51d29d359522e96c34d6301b96a8e775671cb",
+    "contentSha256": "4c723ff3bfa78f36cd9059f0eda885a0e4d4911a8fad32dc7bbe965d7eb66da2",
+    "commitHash": "e19a55ee1686168b8e39ca1597adf0646c015fdaa95a8121de970f6c38fe9b80",
+    "transitionHash": "02d22b43a6748052307a91cc020374505c4e0d938cbb8a1f8ba52b0e043a3c8b",
+    "recordClass": "fragment",
+    "level": 25,
+    "public": false,
+    "tainted": true,
+    "distilled": false,
+    "deltaPatchHash": "a405c4bc01c0d96a8fd69a9740c62395ba87a8ee9199b53cdb9c2de738adcd18",
+    "expectedLeaf": "8680de62b1891e14cc758fbaecd69ec33f9c5f67edb7d3eed949a7e099e43e40"
+  },
+  "block977626": {
+    "batchMetaJson": "{\"v\":2,\"treeHash\":\"7277c589b05638c922e1bc7c0064d72422ed8a605c82c39509c114d5508bd1ce\",\"policyHash\":\"b291f9823e747dd22fa72c96dc6dd7855d192d551952e8305564f8b6e742df4b\",\"headStepStateQ\":\"8e31db6899e04cb7752ac9ceefe5d3e0fc22ce34f978179b5209b056376d37c0\",\"zkRoot\":\"13588f03571dadecc608641b2e0428a5e0d155e76fb1681efe67b62f1a04c7d7\",\"prevStateQ\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"mmrRoot\":\"14873db2e975958739bd0ab9ed94a490435bdb498059004ccf14079b669a495e\"}",
+    "rootHex": "14873db2e975958739bd0ab9ed94a490435bdb498059004ccf14079b669a495e",
+    "expectedQ0": "fe8f8d71d62b090e1cba79fae3b780ae2a0b49fef747b9f5fb8e1cbdb821e0a2"
+  },
+  "ggmCover": {
+    "masterSeedHex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+    "minEpoch": 3,
+    "maxEpoch": 10,
+    "nodes": [
+      {
+        "depth": 64,
+        "prefix": 3,
+        "seedHex": "fde105e9d4025ddf2e23fe3cae4a0dc5ab77ad88757336576d85185c0d51aaad"
+      },
+      {
+        "depth": 62,
+        "prefix": 1,
+        "seedHex": "f9bc8d368d9d1b29bcc3437bca269000146a2ddedc3e06ebe09fb1acf3082f31"
+      },
+      {
+        "depth": 63,
+        "prefix": 4,
+        "seedHex": "0f95766f9ed98beef0aab6a2bde65cdd2833076e690625112ebc997a507c452e"
+      },
+      {
+        "depth": 64,
+        "prefix": 10,
+        "seedHex": "01d929a17b11bf27495f64f4dbe9086493d0ad23ebdbb18c8fe93de6929d1030"
+      }
+    ],
+    "sampleEpoch": 7,
+    "sampleKeyHex": "80227c4ff43bcad747f7a3ad5cf6d05ae17ffdbbb3a8a5e2c170c7271b141abc"
+  }
+}

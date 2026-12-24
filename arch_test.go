@@ -16,12 +16,13 @@ const modulePrefix = "github.com/kryptokrates/nektar-core/"
 
 // packageLayer enforces nektar-core's directed acyclic layering.
 var packageLayer = map[string]int{
-	// Layer 0: foundational leaf packages (crypto/CBOR TCB, Merkle proofs, ABox, protocol schemas, SQLite/OS helpers).
+	// Layer 0: foundational leaf packages (crypto/CBOR TCB, Merkle proofs, ABox, protocol schemas, SQLite/OS helpers, peer-auth IPC).
 	"abox":       0,
 	"buildinfo":  0,
 	"core":       0,
 	"eventbus":   0,
 	"ilangcore":  0,
+	"ipc":        0,
 	"merkle":     0,
 	"protocol":   0,
 	"sqliteutil": 0,
@@ -48,6 +49,7 @@ var packageLayer = map[string]int{
 	"memrepo": 2,
 	"module":  2,
 	"p2pgasp": 2,
+	"signer":  2,
 	"testkit": 2,
 
 	// Layer 3: shared verifiable memory engine, discovery, and LightBSV hub host.
@@ -286,7 +288,7 @@ func TestArchFileSizeRatchet(t *testing.T) {
 func TestArchPackageSizeRatchet(t *testing.T) {
 	const defaultMaxPkgProdLines = 6000
 	legacyPkgCeilings := map[string]int{
-		"memengine": 19700,
+		"memengine": 19760, // +memengine/keyless.go (arXiv:2506.13246 §7 keyless broker constructor)
 		"bstack":    16600,
 		"wallet":    13600,
 		"hub":       12500,
@@ -338,6 +340,7 @@ func TestArchPackageSizeRatchet(t *testing.T) {
 func TestArchAllowedDependencies(t *testing.T) {
 	allowed := map[string]map[string]bool{
 		"core":        {},
+		"ipc":         {},
 		"sysutil":     {},
 		"buildinfo":   {},
 		"eventbus":    {},
@@ -362,6 +365,7 @@ func TestArchAllowedDependencies(t *testing.T) {
 		"lattice":     {"bstack": true, "core": true, "merkle": true, "protocol": true},
 		"module":      {"bstack": true, "buildinfo": true, "core": true, "protocol": true, "sysutil": true},
 		"p2pgasp":     {"bstack": true, "core": true, "protocol": true, "sysutil": true},
+		"signer":      {"core": true, "ipc": true, "lattice": true, "sysutil": true},
 		"testkit":     {"bstack": true, "module": true},
 		"backup":      {"bstack": true, "chain": true, "core": true, "protocol": true, "sqliteutil": true, "store": true, "sysutil": true, "wallet": true},
 		"memrepo":     {"abox": true, "archive": true, "bstack": true, "chain": true, "contracts": true, "core": true, "merkle": true, "protocol": true, "store": true, "sysutil": true},
@@ -457,4 +461,20 @@ func TestArchNoNewWritersToTagBatchMetaV2(t *testing.T) {
 			return true
 		})
 	})
+}
+
+// TestArchMemengineKeylessPathNoMasterKey guarantees memengine/keyless.go never imports
+// wallet or chain packages (physical §7 split-custody invariant).
+func TestArchMemengineKeylessPathNoMasterKey(t *testing.T) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "memengine/keyless.go", nil, parser.ImportsOnly)
+	if err != nil {
+		t.Fatalf("parse memengine/keyless.go: %v", err)
+	}
+	for _, imp := range f.Imports {
+		p := strings.Trim(imp.Path.Value, `"`)
+		if p == modulePrefix+"wallet" || p == modulePrefix+"chain" {
+			t.Errorf("memengine/keyless.go must not import %s (violates §7 keyless broker boundary)", p)
+		}
+	}
 }
