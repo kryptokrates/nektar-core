@@ -41,6 +41,7 @@ func TestMigrateLegacyFragmentsAddOriginJSON(t *testing.T) {
 		);
 		INSERT INTO fragments (shard, seq, hdp, leaf, data, created_at)
 		VALUES ('legacy-space', 1, 'aa', 'bb', X'6869', 1700000000);
+		PRAGMA user_version = 24;
 	`)
 	if err != nil {
 		_ = raw.Close()
