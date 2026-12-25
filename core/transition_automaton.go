@@ -20,6 +20,8 @@ var (
 	ErrTransitionUnsigned = errors.New("transition: missing signerPub or signFn")
 	// ErrShardHalted indicates a write/revision/forget attempt against a shard in terminal phase "halted".
 	ErrShardHalted = errors.New("automaton: shard is halted (terminal accepting state)")
+	// ErrShardForgotten indicates an attempted resurrection from absorbing tombstone phase "forgotten".
+	ErrShardForgotten = errors.New("automaton: forgotten tombstone state is absorbing and cannot be resurrected")
 	// ErrTransitionNotAccepting indicates an execution trace failed the L_ver(A') accepting predicate delta*(q_0, w) in F.
 	ErrTransitionNotAccepting = errors.New("automaton: final phase is not an accepting state in F")
 )
@@ -201,6 +203,9 @@ func BuildSignedTransition(spec BuildTransitionSpec) (TransitionRecord, []byte, 
 	}
 	if fromPhase == AutomatonPhaseHalted {
 		return TransitionRecord{}, nil, ErrShardHalted
+	}
+	if fromPhase == AutomatonPhaseForgotten {
+		return TransitionRecord{}, nil, ErrShardForgotten
 	}
 	toPhase, okP := EvalAutomatonPhase(fromPhase, sym)
 	if !okP {

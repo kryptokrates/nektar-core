@@ -133,7 +133,7 @@ func updateIncrementalShardedTreeTx(rtx *store.RepoTx, prevTree *memrepo.TreeObj
 	maps.Copy(subtrees, prevTree.Subtrees)
 	dirtyByBucket := make(map[string][]memrepo.TreeEntry, len(allBlobs))
 	for _, b := range allBlobs {
-		bk := memrepo.TreeBucketKey(b.Path)
+		bk := memrepo.TreeBucketKeyForVersion(prevTree.TreeVersion, b.Path)
 		dirtyByBucket[bk] = append(dirtyByBucket[bk], treeEntryFromBlob(b))
 	}
 	for bk, updates := range dirtyByBucket {
@@ -165,7 +165,7 @@ func updateIncrementalShardedTreeTx(rtx *store.RepoTx, prevTree *memrepo.TreeObj
 		}
 		subtrees[bk] = bTree.TreeHash
 	}
-	return memrepo.BuildShardedRootTree(subtrees)
+	return memrepo.BuildShardedRootTreeForVersion(prevTree.TreeVersion, subtrees)
 }
 
 func buildFullShardedTreeTx(rtx *store.RepoTx, prevTree *memrepo.TreeObject, allBlobs []*memrepo.BlobObject, now int64) (*memrepo.TreeObject, error) {

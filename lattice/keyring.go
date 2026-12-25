@@ -22,6 +22,7 @@ type ClearanceGrantScope struct {
 	MaxEpoch        uint64   `json:"maxEpoch"`
 	AllowedTiers    []int    `json:"allowedTiers"`
 	AllowedDomains  []string `json:"allowedDomains"`
+	AllowedBranches []string `json:"allowedBranches,omitempty"`
 	ManifestHash    string   `json:"manifestHash,omitempty"`
 	CounterpartyPub string   `json:"counterpartyPub,omitempty"`
 }
@@ -40,6 +41,7 @@ type ClearanceGrant struct {
 	CounterpartyPub  string                      `json:"counterpartyPub,omitempty"`
 	TierEpochSeeds   map[int][]GGMSubtreeSeed    `json:"tierEpochSeeds"`
 	DomainEpochSeeds map[string][]GGMSubtreeSeed `json:"domainEpochSeeds"`
+	BranchGrants     []BranchSubtreeGrant        `json:"branchGrants,omitempty"`
 }
 
 // KeyRing is a multi-shard, epoch-interval-bounded cryptographic capability bundle.
@@ -61,6 +63,7 @@ type KeyRingGrantRequest struct {
 	MaxEpoch        uint64
 	AllowedTiers    []int
 	AllowedDomains  []string
+	AllowedBranches []string
 	CounterpartyPub string
 }
 
@@ -90,12 +93,14 @@ func normalizeKeyRingScope(sc KeyRingScope) KeyRingScope {
 		}
 		sort.Strings(doms)
 		doms = slices.Compact(doms)
+		branches, _ := normalizeBranchList(g.AllowedBranches)
 		out.Grants[i] = ClearanceGrantScope{
 			Shard:           strings.TrimSpace(g.Shard),
 			MinEpoch:        g.MinEpoch,
 			MaxEpoch:        g.MaxEpoch,
 			AllowedTiers:    tiers,
 			AllowedDomains:  doms,
+			AllowedBranches: branches,
 			ManifestHash:    strings.ToLower(strings.TrimSpace(g.ManifestHash)),
 			CounterpartyPub: strings.ToLower(strings.TrimSpace(g.CounterpartyPub)),
 		}
@@ -129,7 +134,7 @@ func encodeKeyRingScopeCBOR(sc KeyRingScope) ([]byte, error) {
 		for j, t := range g.AllowedTiers {
 			tiers[j] = int64(t)
 		}
-		grants[i] = cbor.Map{
+		gm := cbor.Map{
 			{Key: uint64(1), Val: g.Shard},
 			{Key: uint64(2), Val: g.MinEpoch},
 			{Key: uint64(3), Val: g.MaxEpoch},
@@ -138,6 +143,10 @@ func encodeKeyRingScopeCBOR(sc KeyRingScope) ([]byte, error) {
 			{Key: uint64(6), Val: g.ManifestHash},
 			{Key: uint64(7), Val: g.CounterpartyPub},
 		}
+		if len(g.AllowedBranches) > 0 {
+			gm = append(gm, cbor.Pair{Key: uint64(9), Val: core.CBORStringsVal(g.AllowedBranches)})
+		}
+		grants[i] = gm
 	}
 	return core.EncodeCBOR(cbor.Map{
 		{Key: uint64(1), Val: sc.PrincipalPubHex},
@@ -201,7 +210,29 @@ func (m *Manager) SealFragmentGGM(ctx context.Context, in GGMSealInput) (*Sealed
 	}
 	defer core.Zero32Array(&domKey)
 
-	env, contentKey, err := SealWithKeysAndContext(in.Shard, epoch, in.Level, in.Domain, sctx, in.ContentID, lvlKey, domKey, in.Plaintext)
+	obk, err := deriveOwnerBranchKey(shardMaster, in.Shard, sctx.BranchPath)
+	if err != nil {
+		return nil, [32]byte{}, err
+	}
+	defer core.Zero32Array(&obk.key)
+	if obk.ok {
+		sctx.BranchPath = obk.normPath
+		sctx.BranchNodePub = obk.nodePub
+	}
+
+	env, contentKey, err := sealWithOptionalBranchKey(branchSealInput{
+		shard:        in.Shard,
+		epoch:        epoch,
+		level:        in.Level,
+		domain:       in.Domain,
+		sctx:         sctx,
+		contentID:    in.ContentID,
+		levelKey:     lvlKey,
+		domainKey:    domKey,
+		branchKey:    obk.key,
+		hasBranchKey: obk.ok,
+		plaintext:    in.Plaintext,
+	})
 	if err != nil {
 		return nil, [32]byte{}, err
 	}
@@ -248,7 +279,13 @@ func (m *Manager) OpenFragmentGGMForOwner(ctx context.Context, env *SealedEnvelo
 	}
 	defer core.Zero32Array(&domKey)
 
-	return openWithNodeKeys(env, lvlKey, domKey)
+	obk, err := deriveOwnerBranchKey(shardMaster, env.Shard, env.BranchPath)
+	if err != nil {
+		return nil, err
+	}
+	defer core.Zero32Array(&obk.key)
+
+	return openWithNodeAndBranchKeys(env, lvlKey, domKey, obk.key, obk.ok)
 }
 
 func (m *Manager) buildClearanceGrant(ctx context.Context, gr KeyRingGrantRequest) (ClearanceGrant, ClearanceGrantScope, error) {
@@ -316,12 +353,18 @@ func (m *Manager) buildClearanceGrant(ctx context.Context, gr KeyRingGrantReques
 		domSeeds[d] = cov
 	}
 
+	branchGrants, normBranches, err := buildShardBranchGrants(shardMaster, sh, gr.AllowedBranches)
+	if err != nil {
+		return ClearanceGrant{}, ClearanceGrantScope{}, err
+	}
+
 	sc := ClearanceGrantScope{
 		Shard:           sh,
 		MinEpoch:        gr.MinEpoch,
 		MaxEpoch:        gr.MaxEpoch,
 		AllowedTiers:    tiers,
 		AllowedDomains:  doms,
+		AllowedBranches: normBranches,
 		CounterpartyPub: strings.ToLower(strings.TrimSpace(cp)),
 	}
 	return ClearanceGrant{
@@ -329,6 +372,7 @@ func (m *Manager) buildClearanceGrant(ctx context.Context, gr KeyRingGrantReques
 		CounterpartyPub:  strings.ToLower(strings.TrimSpace(cp)),
 		TierEpochSeeds:   tierSeeds,
 		DomainEpochSeeds: domSeeds,
+		BranchGrants:     branchGrants,
 	}, sc, nil
 }
 
@@ -572,7 +616,16 @@ func (s *KeyRingSession) Open(env *SealedEnvelope) ([]byte, bool, error) {
 		if !cachedDom.ok {
 			continue
 		}
-		plain, openErr := openWithNodeKeys(env, cachedLvl.key, cachedDom.key)
+		branchKey, hasBranch, okBranch, bErr := resolveKeyRingBranchKey(gr, env)
+		if bErr != nil {
+			return nil, false, bErr
+		}
+		if !okBranch {
+			core.Zero32Array(&branchKey)
+			continue
+		}
+		plain, openErr := openWithNodeAndBranchKeys(env, cachedLvl.key, cachedDom.key, branchKey, hasBranch)
+		core.Zero32Array(&branchKey)
 		if openErr != nil {
 			grCP := strings.TrimSpace(gr.CounterpartyPub)
 			envCP := strings.TrimSpace(env.CounterpartyPub)
@@ -631,9 +684,22 @@ func OpenWithKeyRing(env *SealedEnvelope, kr *KeyRing, manifests map[string]*Man
 			core.Zero32Array(&domKey)
 			continue
 		}
-		plain, openErr := openWithNodeKeys(env, lvlKey, domKey)
+		branchKey, hasBranch, okBranch, bErr := resolveKeyRingBranchKey(gr, env)
+		if bErr != nil {
+			core.Zero32Array(&lvlKey)
+			core.Zero32Array(&domKey)
+			return nil, false, bErr
+		}
+		if !okBranch {
+			core.Zero32Array(&lvlKey)
+			core.Zero32Array(&domKey)
+			core.Zero32Array(&branchKey)
+			continue
+		}
+		plain, openErr := openWithNodeAndBranchKeys(env, lvlKey, domKey, branchKey, hasBranch)
 		core.Zero32Array(&lvlKey)
 		core.Zero32Array(&domKey)
+		core.Zero32Array(&branchKey)
 		if openErr != nil {
 			// When a shard contains historical envelopes sealed under a different 2-party
 			// counterparty/wallet custody key (e.g. a prior wallet identity before key rotation),

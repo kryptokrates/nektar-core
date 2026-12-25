@@ -35,7 +35,8 @@ func verifyKeyRingGrantsParity(kr *KeyRing) error {
 				sg.ManifestHash == normGrant.ManifestHash &&
 				sg.CounterpartyPub == normGrant.CounterpartyPub &&
 				slices.Equal(sg.AllowedTiers, normGrant.AllowedTiers) &&
-				slices.Equal(sg.AllowedDomains, normGrant.AllowedDomains) {
+				slices.Equal(sg.AllowedDomains, normGrant.AllowedDomains) &&
+				slices.Equal(sg.AllowedBranches, normGrant.AllowedBranches) {
 				matchIdx = j
 				break
 			}
@@ -75,6 +76,44 @@ func verifyKeyRingGrantsParity(kr *KeyRing) error {
 				return fmt.Errorf("lattice: KeyRing grant[%d] domain %q cover invalid: %w", i, d, err)
 			}
 		}
+		if err := verifyGrantBranchParity(i, gr, normGrant.AllowedBranches); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func verifyGrantBranchParity(grantIdx int, gr *ClearanceGrant, allowedBranches []string) error {
+	if len(gr.BranchGrants) != len(allowedBranches) {
+		return fmt.Errorf("lattice: KeyRing grant[%d] branchGrants length mismatches allowedBranches", grantIdx)
+	}
+	if len(allowedBranches) == 0 {
+		return nil
+	}
+	gotPaths := make([]string, 0, len(gr.BranchGrants))
+	for _, bg := range gr.BranchGrants {
+		bp := bg.BranchPath
+		if bp != "/" {
+			norm, _, err := core.NormalizeBranchTopicPath(bp)
+			if err != nil || norm == "" {
+				return fmt.Errorf("lattice: KeyRing grant[%d] invalid branchPath %q", grantIdx, bp)
+			}
+			bp = norm
+		}
+		if _, _, err := core.ParseStrictCompressedPubKey(strings.ToLower(strings.TrimSpace(bg.RootNodePubHex))); err != nil {
+			return fmt.Errorf("lattice: KeyRing grant[%d] invalid branch rootNodePubHex: %w", grantIdx, err)
+		}
+		if _, err := decodeGrantHex32(bg.ChainCodeHex, "chainCodeHex"); err != nil {
+			return err
+		}
+		if _, err := decodeGrantHex32(bg.ReadSeedHex, "readSeedHex"); err != nil {
+			return err
+		}
+		gotPaths = append(gotPaths, bp)
+	}
+	sort.Strings(gotPaths)
+	if !slices.Equal(gotPaths, allowedBranches) {
+		return fmt.Errorf("lattice: KeyRing grant[%d] branchGrants paths mismatch signed allowedBranches", grantIdx)
 	}
 	return nil
 }

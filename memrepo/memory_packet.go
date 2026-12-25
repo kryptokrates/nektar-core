@@ -47,6 +47,8 @@ type PacketOriginEntry struct {
 	OriginHDP        string        `json:"originHdp"`
 	OriginLeaf       string        `json:"originLeaf,omitempty"`
 	OriginSignerPub  string        `json:"originSignerPub,omitempty"`
+	NodePub          string        `json:"nodePub,omitempty"`
+	MetanetNodeID    string        `json:"metanetNodeId,omitempty"`
 	OriginBatchN     int64         `json:"originBatchN"`
 	OriginLeafIndex  int           `json:"originLeafIndex"`
 	OriginAnchorTxID string        `json:"originAnchorTxid,omitempty"`
@@ -55,16 +57,19 @@ type PacketOriginEntry struct {
 	Hops             []TransferHop `json:"hops,omitempty"`
 }
 
-// PacketParentRef preserves a Refines/Supersedes/DerivedFrom edge even when the parent is unbundled or redacted.
+// PacketParentRef preserves a Refines/Supersedes/Cites/DerivedFrom edge even when the parent is unbundled or redacted.
 type PacketParentRef struct {
-	ChildOriginHDP string `json:"childOriginHdp"`
-	OriginShard    string `json:"originShard"`
-	OriginSeq      int64  `json:"originSeq"`
-	TargetHDP      string `json:"targetHdp,omitempty"`
-	TargetLeaf     string `json:"targetLeaf,omitempty"`
-	Kind           string `json:"kind"`
-	Bundled        bool   `json:"bundled"`
-	Redacted       bool   `json:"redacted,omitempty"`
+	ChildOriginHDP   string `json:"childOriginHdp"`
+	ChildNodePub     string `json:"childNodePub,omitempty"`
+	OriginShard      string `json:"originShard"`
+	OriginSeq        int64  `json:"originSeq"`
+	TargetHDP        string `json:"targetHdp,omitempty"`
+	TargetLeaf       string `json:"targetLeaf,omitempty"`
+	ParentNodePub    string `json:"parentNodePub,omitempty"`
+	ParentEdgeSigHex string `json:"parentEdgeSigHex,omitempty"`
+	Kind             string `json:"kind"`
+	Bundled          bool   `json:"bundled"`
+	Redacted         bool   `json:"redacted,omitempty"`
 }
 
 // PacketOriginRecord is persisted verbatim in fragments.origin_json and bound into local Leaf via OriginHash.

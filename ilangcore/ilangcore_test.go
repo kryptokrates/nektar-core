@@ -306,7 +306,7 @@ func TestBoundaryEightTemplatesL0AndPolicyPredicates(t *testing.T) {
 		{
 			name:       "delete_verb",
 			src:        `::BOUNDARY{id:NO_DEL_BAK|never:del_backups|verb:DEL|target_contains:backups/}`,
-			wantL0Sub:  `forbid_verb(Actor, "DEL", Target) :- req_verb(Actor, "DEL", Target), :string:contains(Target, "backups/").`,
+			wantL0Sub:  `forbid_tool(Actor, TC, Target) :- req_tool(Actor, TC, Target), req_verb(Actor, "DEL", Target), :string:contains(Target, "backups/").`,
 			wantPolSub: `context_attr("ilang_verb", "DEL")`,
 		},
 		{
@@ -325,7 +325,7 @@ func TestBoundaryEightTemplatesL0AndPolicyPredicates(t *testing.T) {
 		{
 			name:       "door_arity3",
 			src:        `::BOUNDARY{id:NO_DOOR|never:stripe_door|door:STRIPE_LIVE}`,
-			wantL0Sub:  `forbid_door(Caller, Vault, "STRIPE_LIVE") :- door_request_verified(Caller, Vault, "STRIPE_LIVE").`,
+			wantL0Sub:  `forbid_door(Caller, Vault, "STRIPE_LIVE") :- req_door_unlock(Caller, Vault, "STRIPE_LIVE").`,
 			wantPolSub: `context_attr("door_name", "STRIPE_LIVE")`,
 		},
 		{

@@ -30,6 +30,7 @@ var (
 	TagCommitV1              = []byte("nektar:commit:v1")
 	TagTreeV1                = []byte("nektar:tree:v1")
 	TagTreeV2                = []byte("nektar:tree:v2")
+	TagTreeV3                = []byte("nektar:tree:v3")
 	TagBlobV1                = []byte("nektar:blob:v1")
 	TagTombstoneV1           = []byte("nektar:tombstone:v1")
 	TagRPrime                = []byte("nektar:rprime:v1")

@@ -125,80 +125,50 @@ type Provenance struct {
 	SignerEpoch        uint64           `json:"signerEpoch,omitempty"`        // §19 key rotation epoch e_i (0 = genesis)
 	NotBeforeHeight    uint32           `json:"notBeforeHeight,omitempty"`    // witnessed BSV tip height at creation (lower time bound)
 	NotBeforeBlockHash string           `json:"notBeforeBlockHash,omitempty"` // 64-hex witnessed BSV tip hash at creation
+	SegmentRoot        string           `json:"segmentRoot,omitempty"`        // optional 64-hex intra-fragment redactable Merkle root R_seg (CBOR odd key 1)
+	Extra              []cbor.Pair      `json:"-"`                            // preserved non-critical odd CBOR extension keys
 }
 
 // AutomatonPhase enumerates the finite control states Q of the Nektar Merkle Automaton (Paper §3).
 type AutomatonPhase string
 
 const (
-	AutomatonPhaseGenesis  AutomatonPhase = "genesis"
-	AutomatonPhaseIngested AutomatonPhase = "ingested"
-	AutomatonPhaseAnchored AutomatonPhase = "anchored"
-	AutomatonPhaseGrounded AutomatonPhase = "grounded"
-	AutomatonPhaseRevised  AutomatonPhase = "revised"
-	AutomatonPhaseHalted   AutomatonPhase = "halted"
+	AutomatonPhaseGenesis   AutomatonPhase = "genesis"
+	AutomatonPhaseIngested  AutomatonPhase = "ingested"
+	AutomatonPhaseAnchored  AutomatonPhase = "anchored"
+	AutomatonPhaseGrounded  AutomatonPhase = "grounded"
+	AutomatonPhaseRevised   AutomatonPhase = "revised"
+	AutomatonPhaseHalted    AutomatonPhase = "halted"
+	AutomatonPhaseForgotten AutomatonPhase = "forgotten"
 )
 
 // AutomatonSymbol enumerates the finite transition alphabet Sigma of the Nektar Merkle Automaton (Paper §3).
 type AutomatonSymbol string
 
 const (
-	AutomatonSymRemember AutomatonSymbol = "remember"
-	AutomatonSymSnapshot AutomatonSymbol = "snapshot"
-	AutomatonSymAnchor   AutomatonSymbol = "anchor"
-	AutomatonSymGround   AutomatonSymbol = "ground"
-	AutomatonSymRevise   AutomatonSymbol = "revise"
-	AutomatonSymForget   AutomatonSymbol = "forget"
-	AutomatonSymHalt     AutomatonSymbol = "halt"
+	AutomatonSymRemember  AutomatonSymbol = "remember"
+	AutomatonSymSnapshot  AutomatonSymbol = "snapshot"
+	AutomatonSymAnchor    AutomatonSymbol = "anchor"
+	AutomatonSymGround    AutomatonSymbol = "ground"
+	AutomatonSymRevise    AutomatonSymbol = "revise"
+	AutomatonSymForget    AutomatonSymbol = "forget"
+	AutomatonSymHalt      AutomatonSymbol = "halt"
+	AutomatonSymTombstone AutomatonSymbol = "tombstone"
 )
 
 // IsAcceptingAutomatonPhase reports whether phase p belongs to the accepting final state set F subseteq Q.
 func IsAcceptingAutomatonPhase(p AutomatonPhase) bool {
-	switch p {
-	case AutomatonPhaseAnchored, AutomatonPhaseGrounded, AutomatonPhaseHalted:
-		return true
-	default:
+	if strings.TrimSpace(string(p)) == "" {
 		return false
 	}
+	idx, ok := AutomatonPhaseIndex(p)
+	return ok && canonicalDFA.IsAcceptingStateIndex(idx)
 }
 
-// EvalAutomatonPhase evaluates the deterministic finite control transition delta(cur, sym) -> (next, ok).
-// Genesis only accepts ingestion symbols (remember/snapshot); halted is a terminal sink; halt is only
-// reachable from accepting states anchored/grounded.
+// EvalAutomatonPhase evaluates the deterministic finite control transition delta(cur, sym) -> (next, ok)
+// directly against the single compiled <= 256-byte matrix canonicalDFA (US12530205B2).
 func EvalAutomatonPhase(cur AutomatonPhase, sym AutomatonSymbol) (AutomatonPhase, bool) {
-	if cur == "" {
-		cur = AutomatonPhaseGenesis
-	}
-	if cur == AutomatonPhaseHalted {
-		return "", false
-	}
-	switch cur {
-	case AutomatonPhaseGenesis:
-		if sym == AutomatonSymRemember || sym == AutomatonSymSnapshot {
-			return AutomatonPhaseIngested, true
-		}
-		return "", false
-	case AutomatonPhaseIngested, AutomatonPhaseAnchored, AutomatonPhaseGrounded, AutomatonPhaseRevised:
-	default:
-		return "", false
-	}
-	switch sym {
-	case AutomatonSymRemember, AutomatonSymSnapshot:
-		return AutomatonPhaseIngested, true
-	case AutomatonSymAnchor:
-		return AutomatonPhaseAnchored, true
-	case AutomatonSymGround:
-		return AutomatonPhaseGrounded, true
-	case AutomatonSymRevise, AutomatonSymForget:
-		return AutomatonPhaseRevised, true
-	case AutomatonSymHalt:
-		if cur == AutomatonPhaseAnchored || cur == AutomatonPhaseGrounded {
-			return AutomatonPhaseHalted, true
-		}
-		return "", false
-	default:
-		return "", false
-	}
+	return canonicalDFA.EvalPhase(cur, sym)
 }
 
 // TransitionRecord encodes one deterministic step (q_i, sigma, q_j, t, h_i) of the extended

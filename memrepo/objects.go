@@ -14,6 +14,7 @@ import (
 
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/merkle"
 )
 
 const (
@@ -74,13 +75,16 @@ type TreeEntry struct {
 }
 
 // TreeObject is an immutable Merkle directory snapshot of all active paths in a Memory Repo.
-// Legacy/bucket trees store sorted Entries directly (TagTreeV1); sharded root trees store up to
-// 256 deterministic 2-hex-char bucket hashes in Subtrees (TagTreeV2) for O(1) sub-millisecond writes.
+// Legacy/bucket trees store sorted Entries directly (TagTreeV1); legacy v2 sharded roots store
+// 256 bucket hashes in Subtrees (TagTreeV2); v3 Super-Tree roots (TreeVersion=3, TagTreeV3) commit
+// a 2-tier binary Merkle SuperRoot with optional OpaqueShardSibs for partial packet witnesses.
 type TreeObject struct {
-	TreeHash string            `json:"treeHash"`
-	Entries  []TreeEntry       `json:"entries,omitempty"`
-	Subtrees map[string]string `json:"subtrees,omitempty"`
-	Extra    []cbor.Pair       `json:"-"` // preserved non-critical odd CBOR extension keys
+	TreeHash        string            `json:"treeHash"`
+	TreeVersion     int               `json:"treeVersion,omitempty"`
+	Entries         []TreeEntry       `json:"entries,omitempty"`
+	Subtrees        map[string]string `json:"subtrees,omitempty"`
+	OpaqueShardSibs []byte            `json:"opaqueShardSibs,omitempty"`
+	Extra           []cbor.Pair       `json:"-"` // preserved non-critical odd CBOR extension keys
 }
 
 // GitCommitMeta preserves the exact Git commit header fields for commits pushed from a real
@@ -360,38 +364,13 @@ func isValidBucketKey(k string) bool {
 	return isLowerHexByte(k[0]) && isLowerHexByte(k[1])
 }
 
-// BuildShardedRootTree constructs a v2 radix root TreeObject over up to 256 non-empty bucket TreeHashes.
+// BuildShardedRootTree constructs a 2-tier TagTreeV3 Super-Tree root over up to 256 non-empty shard TreeHashes.
 func BuildShardedRootTree(subtrees map[string]string) (*TreeObject, error) {
-	if len(subtrees) == 0 {
-		return BuildTree(nil)
-	}
-	clean := make(map[string]string, len(subtrees))
-	for k, h := range subtrees {
-		key := strings.ToLower(strings.TrimSpace(k))
-		val := strings.ToLower(strings.TrimSpace(h))
-		if val == "" {
-			continue
-		}
-		if !isValidBucketKey(key) || len(val) != 64 {
-			return nil, fmt.Errorf("memrepo: invalid subtree bucket %q -> %q", k, h)
-		}
-		clean[key] = val
-	}
-	if len(clean) == 0 {
-		return BuildTree(nil)
-	}
-	h, err := core.HashCBOR(core.TagTreeV2, core.CBORStringMapVal(clean))
-	if err != nil {
-		return nil, err
-	}
-	return &TreeObject{
-		TreeHash: core.ToHex(h),
-		Subtrees: clean,
-	}, nil
+	return BuildSuperShardedRootTreeV3(subtrees)
 }
 
-// BuildShardedTree partitions entries across 256 deterministic prefix buckets and returns the
-// v2 root TreeObject alongside a map[bucketTreeHash]TreeObject of all bucket leaf trees.
+// BuildShardedTree partitions entries across 256 deterministic shard buckets and returns the
+// TagTreeV3 Super-Tree root alongside a map[bucketTreeHash]TreeObject of all populated shard leaf trees.
 func BuildShardedTree(entries []TreeEntry) (*TreeObject, map[string]TreeObject, error) {
 	if len(entries) == 0 {
 		empty, err := BuildTree(nil)
@@ -411,7 +390,7 @@ func BuildShardedTree(entries []TreeEntry) (*TreeObject, map[string]TreeObject, 
 		seen[p] = e
 	}
 	for p, e := range seen {
-		bk := TreeBucketKey(p)
+		bk := TreeBucketKeyForVersion(TreeVersionV3, p)
 		byBucket[bk] = append(byBucket[bk], e)
 	}
 	subtrees := make(map[string]string, len(byBucket))
@@ -424,27 +403,56 @@ func BuildShardedTree(entries []TreeEntry) (*TreeObject, map[string]TreeObject, 
 		subtrees[bk] = bt.TreeHash
 		bucketObjs[bt.TreeHash] = *bt
 	}
-	root, err := BuildShardedRootTree(subtrees)
+	root, err := BuildSuperShardedRootTreeV3(subtrees)
 	if err != nil {
 		return nil, nil, err
 	}
 	return root, bucketObjs, nil
 }
 
-// VerifyTreeObject verifies the canonical TreeHash of either a v1 leaf/flat TreeObject or a v2 sharded root TreeObject.
+func verifySuperTreeV3Object(tr TreeObject) error {
+	if tr.TreeVersion != TreeVersionV3 {
+		return fmt.Errorf("memrepo: unsupported super-tree version %d", tr.TreeVersion)
+	}
+	clean, err := sanitizeShardedSubtreeMap(tr.Subtrees)
+	if err != nil {
+		return err
+	}
+	if len(tr.OpaqueShardSibs) > 0 {
+		return merkle.VerifySuperTreeProofV3(tr.TreeHash, clean, tr.OpaqueShardSibs)
+	}
+	rebuilt, err := BuildSuperShardedRootTreeV3(clean)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(rebuilt.TreeHash, tr.TreeHash) {
+		return fmt.Errorf("memrepo: TagTreeV3 SuperRoot mismatch (want %s got %s)", rebuilt.TreeHash, tr.TreeHash)
+	}
+	return nil
+}
+
+func verifyShardedTreeObject(tr TreeObject) error {
+	if len(tr.Entries) > 0 {
+		return errors.New("memrepo: sharded root tree must not carry inline entries")
+	}
+	if tr.TreeVersion >= TreeVersionV3 || len(tr.OpaqueShardSibs) > 0 {
+		return verifySuperTreeV3Object(tr)
+	}
+	rebuilt, err := BuildShardedRootTreeV2(tr.Subtrees)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(rebuilt.TreeHash, tr.TreeHash) {
+		return fmt.Errorf("memrepo: sharded tree hash mismatch (want %s got %s)", rebuilt.TreeHash, tr.TreeHash)
+	}
+	return nil
+}
+
+// VerifyTreeObject verifies the canonical TreeHash of a v1 leaf TreeObject, legacy v2 sharded TreeObject,
+// or v3 2-tier Super-Tree (full shard map or partial OpaqueShardSibs multiproof).
 func VerifyTreeObject(tr TreeObject) error {
-	if len(tr.Subtrees) > 0 {
-		if len(tr.Entries) > 0 {
-			return errors.New("memrepo: sharded root tree must not carry inline entries")
-		}
-		rebuilt, err := BuildShardedRootTree(tr.Subtrees)
-		if err != nil {
-			return err
-		}
-		if !strings.EqualFold(rebuilt.TreeHash, tr.TreeHash) {
-			return fmt.Errorf("memrepo: sharded tree hash mismatch (want %s got %s)", rebuilt.TreeHash, tr.TreeHash)
-		}
-		return nil
+	if len(tr.Subtrees) > 0 || tr.TreeVersion >= TreeVersionV3 || len(tr.OpaqueShardSibs) > 0 {
+		return verifyShardedTreeObject(tr)
 	}
 	rebuilt, err := BuildTree(tr.Entries)
 	if err != nil {

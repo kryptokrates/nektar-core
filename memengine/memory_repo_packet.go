@@ -110,16 +110,35 @@ func (s *Service) populatePacketOriginsAndHops(ctx context.Context, pkt *memrepo
 		signFn = func(d []byte) ([]byte, error) { return s.port.SignDigest(ctx, d) }
 	}
 	var shardTag string
+	parentNodeBySeq := make(map[int64]string)
 	if s.db != nil && pkt != nil && strings.TrimSpace(pkt.Repo) != "" {
-		if anchors, err := s.db.ListAnchors(strings.TrimSpace(pkt.Repo)); err == nil && len(anchors) > 0 {
+		repoName := strings.TrimSpace(pkt.Repo)
+		if anchors, err := s.db.ListAnchors(repoName); err == nil && len(anchors) > 0 {
 			if raw, dErr := hex.DecodeString(strings.TrimSpace(anchors[0].TxID)); dErr == nil && len(raw) == 32 {
 				shardTag = core.ComputeAnchorShardTag(raw)
+			}
+		}
+		if allFrags, fErr := s.db.ListFragments(repoName); fErr == nil {
+			for _, af := range allFrags {
+				if af.Seq <= 0 {
+					continue
+				}
+				if strings.TrimSpace(af.OriginJSON) != "" {
+					if rec, pErr := memrepo.ParsePacketOriginRecord(af.OriginJSON); pErr == nil && rec.Origin.NodePub != "" {
+						parentNodeBySeq[af.Seq] = strings.ToLower(strings.TrimSpace(rec.Origin.NodePub))
+						continue
+					}
+				}
+				if signPub != "" {
+					parentNodeBySeq[af.Seq] = signPub
+				}
 			}
 		}
 	}
 	return memrepo.PopulatePacketOriginsAndHops(pkt, memrepo.PacketOriginBuildOpts{
 		SignerPub:         signPub,
 		SignDigest:        signFn,
+		ParentNodeBySeq:   parentNodeBySeq,
 		RecipientPubHex:   opts.RecipientPubHex,
 		PaymentCommitment: opts.PaymentCommitment,
 		OriginShardTag:    shardTag,
@@ -150,4 +169,24 @@ func (s *Service) validateForeignPacketSafety(ctx context.Context, pkt *memrepo.
 		selfPub = strings.ToLower(strings.TrimSpace(s.commitAuthorPubHex(ctx)))
 	}
 	return memrepo.ValidateForeignPacketSafety(pkt, selfPub, LockedNoteLevel)
+}
+
+func (s *Service) collectExistingRepoNodeSeqs(targetRepo string) map[string]int64 {
+	out := make(map[string]int64)
+	if s == nil || s.db == nil {
+		return out
+	}
+	existingFrags, err := s.db.ListFragments(targetRepo)
+	if err != nil {
+		return out
+	}
+	for _, ef := range existingFrags {
+		if ef.Forgotten || strings.TrimSpace(ef.OriginJSON) == "" {
+			continue
+		}
+		if rec, pErr := memrepo.ParsePacketOriginRecord(ef.OriginJSON); pErr == nil && rec.Origin.NodePub != "" {
+			out[strings.ToLower(strings.TrimSpace(rec.Origin.NodePub))] = ef.Seq
+		}
+	}
+	return out
 }

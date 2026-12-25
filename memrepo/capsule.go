@@ -144,6 +144,9 @@ type CapsuleVerifyOpts struct {
 	PreverifiedAnchor *PreverifiedAnchorHint
 	// UnwrapDEK decrypts the ephemeral 32-byte DEK when reading an encrypted MemoryPacket envelope.
 	UnwrapDEK func(hdr CapsuleEnvelopeHeader) (dek []byte, err error)
+	// AllowLegacyUnsignedParentEdges permits historical pre-Metanet fixtures without Sig(P_parent).
+	// Default false fails closed (RC2) on unsigned authoritative "supersedes" or "refines" edges.
+	AllowLegacyUnsignedParentEdges bool
 }
 
 // CapsuleVerifyReport summarizes offline cryptographic, Automaton, and BSV SPV verification of a MemoryPacket.
@@ -271,6 +274,9 @@ func VerifyCapsuleWithOpts(
 			rep.Reason = err.Error()
 			return rep, nil //nolint:nilerr // verification failure is reported via CapsuleVerifyReport
 		}
+	}
+	if !verifyCapsuleMetanetEdges(cap, opts, rep) {
+		return rep, nil
 	}
 	if !verifyCapsuleTransitions(cap, rep) {
 		return rep, nil

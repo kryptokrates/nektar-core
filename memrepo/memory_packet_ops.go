@@ -10,19 +10,16 @@ import (
 	"github.com/kryptokrates/nektar-core/store"
 )
 
-var (
-	// ErrMemoryPacketLockedVaultForbidden blocks exporting or importing Locked Vault fragments in foreign MemoryPackets.
-	ErrMemoryPacketLockedVaultForbidden = errors.New("memory: Locked Vault fragments cannot be transferred in a foreign MemoryPacket")
-)
+// ErrMemoryPacketLockedVaultForbidden blocks exporting or importing Locked Vault fragments in foreign MemoryPackets.
+var ErrMemoryPacketLockedVaultForbidden = errors.New("memory: Locked Vault fragments cannot be transferred in a foreign MemoryPacket")
 
-// PacketOriginBuildOpts configures per-fragment origin & TransferHop stamping on MemoryPacket export.
+// PacketOriginBuildOpts configures per-fragment origin, Metanet NodePub/Sig(P_parent), & TransferHop stamping.
 type PacketOriginBuildOpts struct {
-	SignerPub         string
-	SignDigest        func([]byte) ([]byte, error)
-	RecipientPubHex   string
-	PaymentCommitment string
-	OriginShardTag    string
-	OwnerSync         bool
+	SignerPub, RecipientPubHex, PaymentCommitment, OriginShardTag string
+	SignDigest                                                    func([]byte) ([]byte, error)
+	NodePubBySeq, ParentNodeBySeq                                 map[int64]string
+	NodeSignDigest                                                func(nodePubHex string, digest []byte) ([]byte, error)
+	OwnerSync                                                     bool
 }
 
 func resolvePacketGenesisShardTag(pkt *MemoryPacket, explicitTag string) string {
@@ -33,25 +30,34 @@ func resolvePacketGenesisShardTag(pkt *MemoryPacket, explicitTag string) string 
 		return ""
 	}
 	for _, anc := range pkt.Anchors {
-		if anc.N != 0 {
-			continue
+		if anc.N == 0 {
+			if raw, err := hex.DecodeString(strings.TrimSpace(anc.TxID)); err == nil && len(raw) == 32 {
+				return core.ComputeAnchorShardTag(raw)
+			}
 		}
-		if raw, err := hex.DecodeString(strings.TrimSpace(anc.TxID)); err == nil && len(raw) == 32 {
+	}
+	if pkt.BaseAnchorN == 0 {
+		if raw, err := hex.DecodeString(strings.TrimSpace(pkt.BaseAnchorTxID)); err == nil && len(raw) == 32 {
 			return core.ComputeAnchorShardTag(raw)
 		}
 	}
-	if pkt.BaseAnchorN != 0 {
-		return ""
-	}
-	raw, err := hex.DecodeString(strings.TrimSpace(pkt.BaseAnchorTxID))
-	if err != nil || len(raw) != 32 {
-		return ""
-	}
-	return core.ComputeAnchorShardTag(raw)
+	return ""
 }
 
-// PopulatePacketOriginsAndHops extracts immutable per-fragment origins (re-verifying stored OriginJSON
-// and prior hop chains), collects unbundled parent refs, and appends one signed TransferHop per fragment.
+func signParentEdgeIfHeld(ref *PacketParentRef, selfPub string, opts PacketOriginBuildOpts) error {
+	sigHex, err := core.SignMetanetParentEdge(core.MetanetParentEdgePayload{
+		Kind: ref.Kind, OriginShard: ref.OriginShard, OriginSeq: ref.OriginSeq,
+		TargetHDP: ref.TargetHDP, TargetLeaf: ref.TargetLeaf,
+		ParentNodePub: ref.ParentNodePub, ChildNodePub: ref.ChildNodePub, ChildOriginHDP: ref.ChildOriginHDP,
+	}, selfPub, opts.SignDigest, opts.NodeSignDigest)
+	if err == nil && sigHex != "" {
+		ref.ParentEdgeSigHex = sigHex
+	}
+	return err
+}
+
+// PopulatePacketOriginsAndHops extracts immutable per-fragment origins, computes Metanet NodePub/MetanetNodeID,
+// signs Sig(P_parent) on authoritative parent edges where k_parent is held, and appends TransferHops.
 func PopulatePacketOriginsAndHops(pkt *MemoryPacket, opts PacketOriginBuildOpts) error {
 	selfPub := strings.ToLower(strings.TrimSpace(opts.SignerPub))
 	recipPub := strings.ToLower(strings.TrimSpace(opts.RecipientPubHex))
@@ -60,9 +66,15 @@ func PopulatePacketOriginsAndHops(pkt *MemoryPacket, opts PacketOriginBuildOpts)
 	origins := make([]PacketOriginEntry, 0, len(pkt.Fragments))
 	var parents []PacketParentRef
 	hdpBySeq := make(map[int64]string, len(pkt.Fragments))
+	leafBySeq := make(map[int64]string, len(pkt.Fragments))
+	nodePubBySeq := make(map[int64]string, len(pkt.Fragments)+len(opts.ParentNodeBySeq))
+	for k, v := range opts.ParentNodeBySeq {
+		nodePubBySeq[k] = strings.ToLower(strings.TrimSpace(v))
+	}
 	for _, f := range pkt.Fragments {
 		if f.Seq > 0 && f.HDP != "" {
 			hdpBySeq[f.Seq] = strings.ToLower(strings.TrimSpace(f.HDP))
+			leafBySeq[f.Seq] = strings.ToLower(strings.TrimSpace(f.Leaf))
 		}
 	}
 	for _, f := range pkt.Fragments {
@@ -79,7 +91,6 @@ func PopulatePacketOriginsAndHops(pkt *MemoryPacket, opts PacketOriginBuildOpts)
 			}
 		} else {
 			if selfPub != "" {
-				// Bind fresh origin entry to the node identity key signing hop[0].
 				orig.OriginSignerPub = selfPub
 			}
 			if orig.OriginShardTag == "" {
@@ -91,6 +102,21 @@ func PopulatePacketOriginsAndHops(pkt *MemoryPacket, opts PacketOriginBuildOpts)
 					}
 				}
 			}
+			if explicit := strings.ToLower(strings.TrimSpace(opts.NodePubBySeq[f.Seq])); explicit != "" {
+				orig.NodePub = explicit
+			} else if f.Supersedes > 0 && nodePubBySeq[f.Supersedes] != "" {
+				orig.NodePub = nodePubBySeq[f.Supersedes]
+			} else if orig.NodePub == "" {
+				orig.NodePub = strings.ToLower(strings.TrimSpace(orig.OriginSignerPub))
+			}
+		}
+		if orig.NodePub != "" {
+			nodePubBySeq[f.Seq] = orig.NodePub
+			if verHex := core.SelectMetanetVersionHex(orig.OriginAnchorTxID, orig.OriginLeaf, orig.OriginHDP); verHex != "" {
+				if nid, nErr := core.ComputeMetanetNodeID(orig.NodePub, verHex); nErr == nil {
+					orig.MetanetNodeID = nid
+				}
+			}
 		}
 		parents = append(parents, existingParents...)
 		if !opts.OwnerSync && selfPub != "" && opts.SignDigest != nil {
@@ -98,13 +124,7 @@ func PopulatePacketOriginsAndHops(pkt *MemoryPacket, opts PacketOriginBuildOpts)
 			if len(orig.Hops) > 0 {
 				prevHash = previousHopLinkHex(orig.Hops[len(orig.Hops)-1])
 			}
-			hop := TransferHop{
-				FromPub:           selfPub,
-				ToPub:             recipPub,
-				PrevPacketHash:    prevHash,
-				PaymentCommitment: payCommit,
-				Time:              pkt.ExportedAt,
-			}
+			hop := TransferHop{FromPub: selfPub, ToPub: recipPub, PrevPacketHash: prevHash, PaymentCommitment: payCommit, Time: pkt.ExportedAt}
 			if err := SignTransferHop(orig.OriginLeaf, orig.OriginHDP, &hop, opts.SignDigest); err != nil {
 				return err
 			}
@@ -113,18 +133,45 @@ func PopulatePacketOriginsAndHops(pkt *MemoryPacket, opts PacketOriginBuildOpts)
 		origins = append(origins, orig)
 		if len(existingParents) == 0 {
 			if f.Supersedes > 0 {
-				parents = append(parents, PacketParentRef{
-					ChildOriginHDP: orig.OriginHDP, OriginShard: orig.OriginShard, OriginSeq: f.Supersedes,
-					TargetHDP: hdpBySeq[f.Supersedes], Kind: "supersedes",
+				pNodePub := nodePubBySeq[f.Supersedes]
+				if pNodePub == "" {
+					pNodePub = orig.NodePub
+				}
+				supRef := PacketParentRef{
+					ChildOriginHDP: orig.OriginHDP, ChildNodePub: orig.NodePub,
+					OriginShard: orig.OriginShard, OriginSeq: f.Supersedes,
+					TargetHDP: hdpBySeq[f.Supersedes], TargetLeaf: leafBySeq[f.Supersedes],
+					ParentNodePub: pNodePub, Kind: "supersedes",
 					Bundled: hdpBySeq[f.Supersedes] != "", Redacted: hdpBySeq[f.Supersedes] == "",
-				})
+				}
+				if err := signParentEdgeIfHeld(&supRef, selfPub, opts); err != nil {
+					return err
+				}
+				parents = append(parents, supRef)
 			}
-			_, derivedRefs := RebindPacketParentRefs(orig.OriginHDP, f.DerivedFromIDs, pkt.Repo, pkt.Repo, nil, hdpBySeq)
+			_, derivedRefs := RebindPacketParentRefsWithNodes(orig.OriginHDP, f.DerivedFromIDs, pkt.Repo, pkt.Repo, ParentRebindNodeMap{
+				ChildNodePub: orig.NodePub, OriginHDPBySeq: hdpBySeq, ParentNodeBySeq: nodePubBySeq,
+			})
+			for i := range derivedRefs {
+				dr := &derivedRefs[i]
+				if dr.OriginSeq > 0 && dr.TargetLeaf == "" && strings.EqualFold(dr.OriginShard, pkt.Repo) {
+					dr.TargetLeaf = leafBySeq[dr.OriginSeq]
+				}
+				if dr.ParentNodePub == "" && strings.EqualFold(dr.OriginShard, pkt.Repo) && selfPub != "" {
+					dr.ParentNodePub = selfPub
+				}
+				dr.Kind = "refines"
+				if err := signParentEdgeIfHeld(dr, selfPub, opts); err != nil {
+					return err
+				}
+				if dr.ParentEdgeSigHex == "" {
+					dr.Kind = "cites"
+				}
+			}
 			parents = append(parents, derivedRefs...)
 		}
 	}
-	pkt.Origins = origins
-	pkt.Parents = parents
+	pkt.Origins, pkt.Parents = origins, parents
 	return nil
 }
 
@@ -136,8 +183,39 @@ func previousHopLinkHex(prev TransferHop) string {
 	return core.ToHex(core.SHA256(b))
 }
 
-// ValidateForeignPacketSafety enforces Locked Vault exclusion and per-fragment TransferHop
-// chain & final-recipient verification on foreign MemoryPacket import.
+// RedactMemoryPacketAboveZone strips segment plaintext & salts for Zone > maxZone inside SegmentedFragmentPayloads.
+func RedactMemoryPacketAboveZone(pkt *MemoryPacket, maxZone uint8) error {
+	if pkt == nil {
+		return nil
+	}
+	redactedByRoot := make(map[string][]byte)
+	for i := range pkt.Fragments {
+		f := &pkt.Fragments[i]
+		if f.Forgotten {
+			continue
+		}
+		enc, segRoot, ok, err := core.RedactFragmentDataAboveZone(f.Data, f.Provenance, maxZone)
+		if err != nil {
+			return fmt.Errorf("memrepo: redact segmented fragment seq=%d: %w", f.Seq, err)
+		}
+		if ok {
+			f.Data = enc
+			redactedByRoot[strings.ToLower(strings.TrimSpace(segRoot))] = enc
+		}
+	}
+	for bh, b := range pkt.Blobs {
+		if b.Redacted || b.Encrypted || len(b.Inline) == 0 {
+			continue
+		}
+		if enc, ok := redactedByRoot[strings.ToLower(strings.TrimSpace(b.ContentSHA256))]; ok {
+			b.Inline = enc
+			pkt.Blobs[bh] = b
+		}
+	}
+	return nil
+}
+
+// ValidateForeignPacketSafety enforces Locked Vault exclusion and per-fragment TransferHop verification.
 func ValidateForeignPacketSafety(pkt *MemoryPacket, recipientPubHex string, lockedLevel int) error {
 	if pkt == nil {
 		return nil
@@ -155,18 +233,26 @@ func ValidateForeignPacketSafety(pkt *MemoryPacket, recipientPubHex string, lock
 	return nil
 }
 
-// ImportOriginCtx bundles lookup tables for ApplyImportedFragmentOrigin.
 type ImportOriginCtx struct {
 	CapObj              *MemoryCapsule
 	TargetRepo          string
 	IsForeignImport     bool
 	OriginByHDP         map[string]PacketOriginEntry
 	LocalSeqByOriginSeq map[int64]int64
+	LocalSeqByNodePub   map[string]int64
 	OriginHDPBySeq      map[int64]string
 }
 
-// ApplyImportedFragmentOrigin attaches immutable OriginJSON (preserving unbundled/redacted parents
-// and per-fragment hops) onto f before local custody fields are cleared and Leaf is recomputed.
+func hasMatchingParentRef(refs []PacketParentRef, originShard string, originSeq int64, kind string) bool {
+	for _, r := range refs {
+		if r.OriginSeq == originSeq && strings.EqualFold(r.OriginShard, originShard) && (kind == "" || strings.EqualFold(r.Kind, kind)) {
+			return true
+		}
+	}
+	return false
+}
+
+// ApplyImportedFragmentOrigin attaches immutable OriginJSON onto f before local custody fields are cleared.
 func ApplyImportedFragmentOrigin(f *store.FragmentRecord, oc ImportOriginCtx) error {
 	origHDP := strings.ToLower(strings.TrimSpace(f.HDP))
 	origEntry, hasOrig := oc.OriginByHDP[origHDP]
@@ -174,30 +260,43 @@ func ApplyImportedFragmentOrigin(f *store.FragmentRecord, oc ImportOriginCtx) er
 		origEntry, _, _ = OriginEntryForFragment(*f, oc.CapObj.Repo)
 	}
 	var fragParents []PacketParentRef
+	parentNodeBySeq := make(map[int64]string)
 	for _, p := range oc.CapObj.Parents {
+		if p.OriginSeq > 0 && p.ParentNodePub != "" {
+			parentNodeBySeq[p.OriginSeq] = strings.ToLower(strings.TrimSpace(p.ParentNodePub))
+		}
 		if p.ChildOriginHDP == "" || strings.EqualFold(strings.TrimSpace(p.ChildOriginHDP), origHDP) {
 			fragParents = append(fragParents, p)
 		}
 	}
 	if f.Supersedes > 0 {
-		if mapped, ok := oc.LocalSeqByOriginSeq[f.Supersedes]; ok {
-			fragParents = append(fragParents, PacketParentRef{
-				ChildOriginHDP: origHDP, OriginShard: oc.CapObj.Repo, OriginSeq: f.Supersedes,
-				TargetHDP: oc.OriginHDPBySeq[f.Supersedes], Kind: "supersedes", Bundled: true,
-			})
+		mapped, ok := oc.LocalSeqByOriginSeq[f.Supersedes]
+		if (!ok || mapped <= 0) && oc.LocalSeqByNodePub != nil && origEntry.NodePub != "" {
+			mapped, ok = oc.LocalSeqByNodePub[strings.ToLower(strings.TrimSpace(origEntry.NodePub))]
+		}
+		if ok && mapped > 0 {
+			if !hasMatchingParentRef(fragParents, oc.CapObj.Repo, f.Supersedes, "supersedes") {
+				fragParents = append(fragParents, PacketParentRef{ChildOriginHDP: origHDP, ChildNodePub: origEntry.NodePub, OriginShard: oc.CapObj.Repo, OriginSeq: f.Supersedes, TargetHDP: oc.OriginHDPBySeq[f.Supersedes], ParentNodePub: origEntry.NodePub, Kind: "supersedes", Bundled: true})
+			}
 			f.Supersedes = mapped
 		} else if oc.IsForeignImport || !strings.EqualFold(oc.TargetRepo, oc.CapObj.Repo) {
-			fragParents = append(fragParents, PacketParentRef{
-				ChildOriginHDP: origHDP, OriginShard: oc.CapObj.Repo, OriginSeq: f.Supersedes,
-				TargetHDP: oc.OriginHDPBySeq[f.Supersedes], Kind: "supersedes", Bundled: false, Redacted: true,
-			})
+			if !hasMatchingParentRef(fragParents, oc.CapObj.Repo, f.Supersedes, "supersedes") {
+				fragParents = append(fragParents, PacketParentRef{ChildOriginHDP: origHDP, ChildNodePub: origEntry.NodePub, OriginShard: oc.CapObj.Repo, OriginSeq: f.Supersedes, TargetHDP: oc.OriginHDPBySeq[f.Supersedes], ParentNodePub: origEntry.NodePub, Kind: "supersedes", Redacted: true})
+			}
 			f.Supersedes = 0
 		}
 	}
 	if len(f.DerivedFromIDs) > 0 {
-		reboundIDs, derivedParents := RebindPacketParentRefs(origHDP, f.DerivedFromIDs, oc.CapObj.Repo, oc.TargetRepo, oc.LocalSeqByOriginSeq, oc.OriginHDPBySeq)
+		reboundIDs, derivedParents := RebindPacketParentRefsWithNodes(origHDP, f.DerivedFromIDs, oc.CapObj.Repo, oc.TargetRepo, ParentRebindNodeMap{
+			ChildNodePub: origEntry.NodePub, LocalSeqByOriginSeq: oc.LocalSeqByOriginSeq,
+			OriginHDPBySeq: oc.OriginHDPBySeq, ParentNodeBySeq: parentNodeBySeq, LocalSeqByNodePub: oc.LocalSeqByNodePub,
+		})
 		f.DerivedFromIDs = reboundIDs
-		fragParents = append(fragParents, derivedParents...)
+		for _, dp := range derivedParents {
+			if !hasMatchingParentRef(fragParents, dp.OriginShard, dp.OriginSeq, "") {
+				fragParents = append(fragParents, dp)
+			}
+		}
 	}
 	if !oc.IsForeignImport {
 		return nil
@@ -212,13 +311,12 @@ func ApplyImportedFragmentOrigin(f *store.FragmentRecord, oc ImportOriginCtx) er
 
 // IndexPacketOriginsAndHDPs indexes a capsule's Origins and fragment HDPs for fast import hydration.
 func IndexPacketOriginsAndHDPs(capObj *MemoryCapsule) (map[string]PacketOriginEntry, map[int64]string) {
-	originByHDP := make(map[string]PacketOriginEntry, len(capObj.Origins))
+	originByHDP, hdpBySeq := make(map[string]PacketOriginEntry, len(capObj.Origins)), make(map[int64]string, len(capObj.Fragments))
 	for _, o := range capObj.Origins {
 		if k := strings.ToLower(strings.TrimSpace(o.OriginHDP)); k != "" {
 			originByHDP[k] = o
 		}
 	}
-	hdpBySeq := make(map[int64]string, len(capObj.Fragments))
 	for _, f := range capObj.Fragments {
 		if f.Seq > 0 && f.HDP != "" {
 			hdpBySeq[f.Seq] = strings.ToLower(strings.TrimSpace(f.HDP))

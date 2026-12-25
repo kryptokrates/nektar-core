@@ -306,7 +306,8 @@ func decodeBlobObjectValue(v cbor.Value) (BlobObject, error) {
 	return b, nil
 }
 
-// EncodeTreeObjectCBOR encodes a flat or v2 sharded TreeObject into canonical RFC 8949 CDE CBOR.
+// EncodeTreeObjectCBOR encodes a flat v1, legacy v2 sharded, or v3 Super-Tree TreeObject into canonical RFC 8949 CDE CBOR.
+// TagTreeV3 metadata uses backward-compatible odd CBOR extension keys (5 = TreeVersion, 7 = OpaqueShardSibs).
 func EncodeTreeObjectCBOR(tr TreeObject) ([]byte, error) {
 	m := cbor.Map{
 		{Key: uint64(1), Val: tr.TreeHash},
@@ -319,6 +320,12 @@ func EncodeTreeObjectCBOR(tr TreeObject) ([]byte, error) {
 	if len(tr.Subtrees) > 0 {
 		m = append(m, cbor.Pair{Key: uint64(3), Val: core.CBORStringMapVal(tr.Subtrees)})
 	}
+	if tr.TreeVersion != 0 {
+		m = append(m, cbor.Pair{Key: uint64(5), Val: int64(tr.TreeVersion)})
+	}
+	if len(tr.OpaqueShardSibs) > 0 {
+		m = append(m, cbor.Pair{Key: uint64(7), Val: tr.OpaqueShardSibs})
+	}
 	var err error
 	m, err = core.AppendExtraPairs(m, treeObjectKnownKeys, tr.Extra)
 	if err != nil {
@@ -327,7 +334,7 @@ func EncodeTreeObjectCBOR(tr TreeObject) ([]byte, error) {
 	return core.EncodeCBOR(m)
 }
 
-var treeObjectKnownKeys = core.KnownKeyRange(1, 3)
+var treeObjectKnownKeys = map[uint64]struct{}{1: {}, 2: {}, 3: {}, 5: {}, 7: {}}
 
 // DecodeTreeObjectCBOR decodes a canonical CBOR TreeObject.
 func DecodeTreeObjectCBOR(raw []byte) (TreeObject, error) {
@@ -361,6 +368,14 @@ func decodeTreeObjectValue(v cbor.Value) (TreeObject, error) {
 		}
 	}
 	if tr.Subtrees, err = core.CBORStringMap(m, 3); err != nil {
+		return TreeObject{}, err
+	}
+	tv, err := core.CBORInt(m, 5)
+	if err != nil {
+		return TreeObject{}, err
+	}
+	tr.TreeVersion = int(tv)
+	if tr.OpaqueShardSibs, err = core.CBORBytes(m, 7); err != nil {
 		return TreeObject{}, err
 	}
 	return tr, nil

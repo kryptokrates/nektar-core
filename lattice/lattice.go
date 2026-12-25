@@ -85,6 +85,8 @@ type SealedEnvelope struct {
 	ContextTag      string `json:"contextTag,omitempty"`      // psi_i: contextual classifier bound into node key (§6 Eq. 316)
 	RefRoot         string `json:"refRoot,omitempty"`         // rho_i: prior anchored shard Merkle root bound into node key (§6 Eq. 316)
 	CounterpartyPub string `json:"counterpartyPub,omitempty"` // P_U / P_A: Two-Party BRC-42 ECDH counterparty pubkey hex
+	BranchPath      string `json:"branchPath,omitempty"`      // optional canonical Metanet DAG topic path ("projects/nektar/auth")
+	BranchNodePub   string `json:"branchNodePub,omitempty"`   // optional 33B compressed HD branch public key P_node
 	ContentID       string `json:"contentId"`                 // 32-byte hex HDP or blob digest
 	KeyCommitment   string `json:"keyCommitment"`             // 32-byte hex BRC-369 keyed.Commitment(k)
 	Salt            string `json:"salt"`                      // 4-byte hex BRC-369 segment salt
@@ -99,6 +101,8 @@ type SealContext struct {
 	ContextTag      string
 	RefRoot         string
 	CounterpartyPub string
+	BranchPath      string
+	BranchNodePub   string
 }
 
 // ShardState persists per-shard lattice epoch & domain DAG topology (never persisting raw keys!).
@@ -224,6 +228,8 @@ func ComputeManifestHash(m Manifest) (string, error) {
 type fragmentNodeKeyInput struct {
 	levelKey        [32]byte
 	domainKey       [32]byte
+	branchKey       [32]byte
+	hasBranchKey    bool
 	shard           string
 	epoch           uint64
 	level           int
@@ -233,11 +239,12 @@ type fragmentNodeKeyInput struct {
 	contextTag      string
 	refRoot         string
 	counterpartyPub string
+	branchPath      string
+	branchNodePub   string
 	contentID       [32]byte
 }
 
-// deriveFragmentNodeKey binds level key + domain secret + canonical CBOR fragment context
-// (shard, epoch, level, domain, policyHash pi_i, timestamp t_i, contextTag psi_i, refRoot rho_i, counterpartyPub, hdp).
+// deriveFragmentNodeKey binds level key + domain secret (+ optional HD sub-branch read secret) + canonical CBOR fragment context.
 func deriveFragmentNodeKey(in fragmentNodeKeyInput) ([32]byte, error) {
 	var out [32]byte
 	entries := cbor.Map{
@@ -261,13 +268,26 @@ func deriveFragmentNodeKey(in fragmentNodeKeyInput) ([32]byte, error) {
 	if cp := strings.ToLower(strings.TrimSpace(in.counterpartyPub)); cp != "" {
 		entries = append(entries, cbor.Pair{Key: uint64(8), Val: cp})
 	}
+	if in.hasBranchKey {
+		entries = append(entries, cbor.Pair{Key: uint64(9), Val: in.branchPath})
+		if bnp := strings.ToLower(strings.TrimSpace(in.branchNodePub)); bnp != "" {
+			entries = append(entries, cbor.Pair{Key: uint64(11), Val: bnp})
+		}
+	}
 	ctxCBOR, err := core.EncodeCBOR(entries)
 	if err != nil {
 		return out, err
 	}
-	ikm := make([]byte, 64)
+	ikmLen := 64
+	if in.hasBranchKey {
+		ikmLen = 96
+	}
+	ikm := make([]byte, ikmLen)
 	copy(ikm[:32], in.levelKey[:])
-	copy(ikm[32:], in.domainKey[:])
+	copy(ikm[32:64], in.domainKey[:])
+	if in.hasBranchKey {
+		copy(ikm[64:96], in.branchKey[:])
+	}
 	defer core.ZeroBytes(ikm)
 	b, err := hkdf.Key(sha256.New, ikm, in.contentID[:], "nektar:lattice:frag:"+hex.EncodeToString(ctxCBOR), 32)
 	if err != nil {
@@ -293,11 +313,34 @@ func SealWithKeysAndPolicy(shard string, epoch uint64, level int, domain, policy
 	return SealWithKeysAndContext(shard, epoch, level, domain, SealContext{PolicyHash: policyHash}, contentID, levelKey, domainKey, plaintext)
 }
 
+type branchSealInput struct {
+	shard        string
+	epoch        uint64
+	level        int
+	domain       string
+	sctx         SealContext
+	contentID    [32]byte
+	levelKey     [32]byte
+	domainKey    [32]byte
+	branchKey    [32]byte
+	hasBranchKey bool
+	plaintext    []byte
+}
+
 // SealWithKeysAndContext encrypts plaintext under a fresh BRC-369 content scalar k wrapped to the CLKA node key,
 // binding the full Paper §6 Eq. (316) & App A tuple (t_i, psi_i, rho_i, pi_i, l) + optional ECDH counterparty.
 //
 //nolint:revive // exported signature
 func SealWithKeysAndContext(shard string, epoch uint64, level int, domain string, sctx SealContext, contentID [32]byte, levelKey, domainKey [32]byte, plaintext []byte) (*SealedEnvelope, [32]byte, error) {
+	return sealWithOptionalBranchKey(branchSealInput{
+		shard: shard, epoch: epoch, level: level, domain: domain,
+		sctx: sctx, contentID: contentID, levelKey: levelKey, domainKey: domainKey, plaintext: plaintext,
+	})
+}
+
+func sealWithOptionalBranchKey(in branchSealInput) (*SealedEnvelope, [32]byte, error) {
+	shard, epoch, level, domain, sctx, contentID := in.shard, in.epoch, in.level, in.domain, in.sctx, in.contentID
+	levelKey, domainKey, branchKey, hasBranchKey, plaintext := in.levelKey, in.domainKey, in.branchKey, in.hasBranchKey, in.plaintext
 	if err := clampLevel(level); err != nil {
 		return nil, [32]byte{}, err
 	}
@@ -306,9 +349,13 @@ func SealWithKeysAndContext(shard string, epoch uint64, level int, domain string
 	ctag := strings.TrimSpace(sctx.ContextTag)
 	rroot := strings.ToLower(strings.TrimSpace(sctx.RefRoot))
 	cpub := strings.ToLower(strings.TrimSpace(sctx.CounterpartyPub))
+	bpath := strings.TrimSpace(sctx.BranchPath)
+	bpub := strings.ToLower(strings.TrimSpace(sctx.BranchNodePub))
 	nodeKey, err := deriveFragmentNodeKey(fragmentNodeKeyInput{
 		levelKey:        levelKey,
 		domainKey:       domainKey,
+		branchKey:       branchKey,
+		hasBranchKey:    hasBranchKey,
 		shard:           shard,
 		epoch:           epoch,
 		level:           level,
@@ -318,6 +365,8 @@ func SealWithKeysAndContext(shard string, epoch uint64, level int, domain string
 		contextTag:      ctag,
 		refRoot:         rroot,
 		counterpartyPub: cpub,
+		branchPath:      bpath,
+		branchNodePub:   bpub,
 		contentID:       contentID,
 	})
 	if err != nil {
@@ -356,6 +405,8 @@ func SealWithKeysAndContext(shard string, epoch uint64, level int, domain string
 		ContextTag:      ctag,
 		RefRoot:         rroot,
 		CounterpartyPub: cpub,
+		BranchPath:      bpath,
+		BranchNodePub:   bpub,
 		ContentID:       hex.EncodeToString(contentID[:]),
 		KeyCommitment:   hex.EncodeToString(commit[:]),
 		Salt:            hex.EncodeToString(salt[:]),
@@ -365,6 +416,10 @@ func SealWithKeysAndContext(shard string, epoch uint64, level int, domain string
 }
 
 func openWithNodeKeys(env *SealedEnvelope, levelKey, domainKey [32]byte) ([]byte, error) {
+	return openWithNodeAndBranchKeys(env, levelKey, domainKey, [32]byte{}, false)
+}
+
+func openWithNodeAndBranchKeys(env *SealedEnvelope, levelKey, domainKey, branchKey [32]byte, hasBranchKey bool) ([]byte, error) {
 	cidBytes, err := hex.DecodeString(env.ContentID)
 	if err != nil || len(cidBytes) != 32 {
 		return nil, errors.New("lattice: invalid contentId")
@@ -394,6 +449,8 @@ func openWithNodeKeys(env *SealedEnvelope, levelKey, domainKey [32]byte) ([]byte
 	nodeKey, err := deriveFragmentNodeKey(fragmentNodeKeyInput{
 		levelKey:        levelKey,
 		domainKey:       domainKey,
+		branchKey:       branchKey,
+		hasBranchKey:    hasBranchKey,
 		shard:           env.Shard,
 		epoch:           env.Epoch,
 		level:           env.Level,
@@ -403,6 +460,8 @@ func openWithNodeKeys(env *SealedEnvelope, levelKey, domainKey [32]byte) ([]byte
 		contextTag:      env.ContextTag,
 		refRoot:         env.RefRoot,
 		counterpartyPub: env.CounterpartyPub,
+		branchPath:      env.BranchPath,
+		branchNodePub:   env.BranchNodePub,
 		contentID:       cid,
 	})
 	if err != nil {

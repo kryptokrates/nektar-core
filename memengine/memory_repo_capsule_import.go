@@ -237,11 +237,16 @@ func persistCapsuleFragmentsAndCommitsTx(
 	capObj *memrepo.MemoryCapsule,
 	targetRepo, importBranch, branchGenPub, branchGenID string,
 	isForeignImport, ownerSync bool,
+	existingNodeSeqs map[string]int64,
 	now int64,
 ) (persistedCapsuleFragStats, error) {
 	localSeqByCommit := make(map[string]int64, len(capObj.Fragments))
 	localSeqByOriginSeq := make(map[int64]int64, len(capObj.Fragments))
 	localSeqByOriginHDP := make(map[string]int64, len(capObj.Fragments))
+	localSeqByNodePub := make(map[string]int64, len(existingNodeSeqs)+len(capObj.Fragments))
+	for k, v := range existingNodeSeqs {
+		localSeqByNodePub[k] = v
+	}
 	originByHDP, originHDPBySeq := memrepo.IndexPacketOriginsAndHDPs(capObj)
 	var out persistedCapsuleFragStats
 	for _, f := range capObj.Fragments {
@@ -251,7 +256,8 @@ func persistCapsuleFragmentsAndCommitsTx(
 		origSeq, origHDP := f.Seq, strings.ToLower(strings.TrimSpace(f.HDP))
 		if err := memrepo.ApplyImportedFragmentOrigin(&f, memrepo.ImportOriginCtx{
 			CapObj: capObj, TargetRepo: targetRepo, IsForeignImport: isForeignImport,
-			OriginByHDP: originByHDP, LocalSeqByOriginSeq: localSeqByOriginSeq, OriginHDPBySeq: originHDPBySeq,
+			OriginByHDP: originByHDP, LocalSeqByOriginSeq: localSeqByOriginSeq,
+			LocalSeqByNodePub: localSeqByNodePub, OriginHDPBySeq: originHDPBySeq,
 		}); err != nil {
 			return out, err
 		}
@@ -280,6 +286,9 @@ func persistCapsuleFragmentsAndCommitsTx(
 		}
 		if origHDP != "" {
 			localSeqByOriginHDP[origHDP] = storedF.Seq
+			if oe, ok := originByHDP[origHDP]; ok && oe.NodePub != "" {
+				localSeqByNodePub[strings.ToLower(strings.TrimSpace(oe.NodePub))] = storedF.Seq
+			}
 		}
 		if !dedup && !f.Forgotten {
 			out.importedFrags++
@@ -640,12 +649,13 @@ func (s *Service) importDecodedCapsule(ctx context.Context, req importCapsuleReq
 		mainAdvanced    bool
 	)
 
+	existingNodeSeqs := s.collectExistingRepoNodeSeqs(targetRepo)
 	if err := s.db.RunRepoTx(func(rtx *store.RepoTx) error {
 		if err := persistCapsuleObjectsTx(rtx, cap, now); err != nil {
 			return err
 		}
 		var fErr error
-		fragStats, fErr = persistCapsuleFragmentsAndCommitsTx(rtx, cap, targetRepo, importBranch, ffGenPub, ffGenID, isForeignImport, req.ownerSync, now)
+		fragStats, fErr = persistCapsuleFragmentsAndCommitsTx(rtx, cap, targetRepo, importBranch, ffGenPub, ffGenID, isForeignImport, req.ownerSync, existingNodeSeqs, now)
 		if fErr != nil {
 			return fErr
 		}

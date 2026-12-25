@@ -81,14 +81,15 @@ func (s *Service) BuildRepoGoGitProjection(ctx context.Context, repo string) (
 	return s.BuildRepoGoGitProjectionAuthorized(ctx, repo, ownerPrincipal(), false)
 }
 
-func (s *Service) emitShardedOrFallbackTree(rawTr, fallback *memrepo.TreeObject, trees map[string]memrepo.TreeObject) {
+func (s *Service) emitShardedOrFallbackTree(rawTr, fallback *memrepo.TreeObject, skipBlobs map[string]bool, trees map[string]memrepo.TreeObject) {
 	if len(rawTr.Subtrees) == 0 {
 		trees[fallback.TreeHash] = *fallback
 		return
 	}
 	loadedBuckets := make(map[string]memrepo.TreeObject, len(rawTr.Subtrees))
 	for _, bh := range rawTr.Subtrees {
-		if _, exists := trees[bh]; exists {
+		if existing, exists := trees[bh]; exists {
+			loadedBuckets[bh] = existing
 			continue
 		}
 		bt, bErr := s.loadRawTreeObject(bh)
@@ -98,10 +99,26 @@ func (s *Service) emitShardedOrFallbackTree(rawTr, fallback *memrepo.TreeObject,
 		}
 		loadedBuckets[bh] = *bt
 	}
+	if len(skipBlobs) > 0 && rawTr.TreeVersion >= memrepo.TreeVersionV3 && len(rawTr.OpaqueShardSibs) == 0 {
+		var keepPaths []string
+		for _, e := range fallback.Entries {
+			if !skipBlobs[e.BlobHash] {
+				keepPaths = append(keepPaths, e.Path)
+			}
+		}
+		if len(keepPaths) > 0 {
+			if _, prunedMap, pErr := memrepo.PruneSuperTreeV3(*rawTr, loadedBuckets, keepPaths); pErr == nil {
+				maps.Copy(trees, prunedMap)
+				return
+			}
+		}
+	}
 	maps.Copy(trees, loadedBuckets)
 	trees[rawTr.TreeHash] = memrepo.TreeObject{
-		TreeHash: rawTr.TreeHash,
-		Subtrees: rawTr.Subtrees,
+		TreeHash:        rawTr.TreeHash,
+		TreeVersion:     rawTr.TreeVersion,
+		Subtrees:        rawTr.Subtrees,
+		OpaqueShardSibs: rawTr.OpaqueShardSibs,
 	}
 }
 
@@ -221,7 +238,7 @@ func (s *Service) collectCapsuleDAGObjectsSkipping(
 			continue
 		}
 		if len(rawTr.Subtrees) > 0 {
-			s.emitShardedOrFallbackTree(rawTr, tr, trees)
+			s.emitShardedOrFallbackTree(rawTr, tr, skipBlobs, trees)
 		} else {
 			trees[rawTr.TreeHash] = *rawTr
 		}
@@ -279,7 +296,7 @@ func (s *Service) collectCommitDAGObjects(
 		}
 		filteredTree, filteredBlobs := s.filterTreeForPrincipal(repo, c.CommitHash, tr, rawBlobs, principal, disallowBorg)
 		if len(rawTr.Subtrees) > 0 && len(filteredTree.Entries) == len(tr.Entries) {
-			s.emitShardedOrFallbackTree(rawTr, filteredTree, trees)
+			s.emitShardedOrFallbackTree(rawTr, filteredTree, nil, trees)
 		} else {
 			trees[tr.TreeHash] = *filteredTree
 		}

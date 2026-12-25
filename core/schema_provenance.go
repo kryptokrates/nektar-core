@@ -225,7 +225,8 @@ func SerializeProvenance(p Provenance) []byte {
 // output is byte-identical to v0.1.
 func SerializeProvenanceChecked(p Provenance) ([]byte, error) {
 	parts := [][]byte{Field([]byte(p.Source)), U64LE(uint64(p.Time)), Field(p.Signature), Field([]byte(p.ModelID))} // #nosec G115 -- canonical wire serialization of signed unix timestamp
-	hasBounds := hasProvenanceNotBefore(p)
+	hasExt := hasProvenanceExt(p)
+	hasBounds := hasProvenanceNotBefore(p) || hasExt
 	hasTail := len(p.CodePins) > 0 || p.SignerPub != "" || p.SignerEpoch > 0 || hasBounds
 	hasRef := len(p.Refines) > 0 || hasTail
 	if p.Modality != nil || hasRef {
@@ -268,6 +269,13 @@ func SerializeProvenanceChecked(p Provenance) ([]byte, error) {
 	}
 	if hasBounds {
 		parts = append(parts, Field(encodeProvenanceNotBefore(p)))
+	}
+	if hasExt {
+		extBytes, err := encodeProvenanceExtCBOR(p)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, Field(extBytes))
 	}
 	return Concat(parts...), nil
 }
@@ -355,12 +363,41 @@ func ParseProvenance(b []byte) (Provenance, error) {
 	return p, nil
 }
 
+func resolveProvenanceDataField(data []byte, p Provenance) ([]byte, bool) {
+	if strings.TrimSpace(p.SegmentRoot) == "" {
+		return data, true
+	}
+	srBytes, ok := decodeNotBeforeHash32(p.SegmentRoot)
+	if !ok {
+		return nil, false
+	}
+	if len(data) == 32 && EqualBytes(data, srBytes) {
+		return srBytes, true
+	}
+	segP, err := DecodeSegmentedPayload(data)
+	if err != nil {
+		return nil, false
+	}
+	rebuilt, err := VerifySegmentedPayload(segP)
+	if err != nil || !EqualBytes(rebuilt[:], srBytes) {
+		return nil, false
+	}
+	return srBytes, true
+}
+
 // ProvenanceDigest is the COM-003 message signed by the originator:
 // DSHA256(TagProvSig || Field(d) || SerializeProvenance(p without sig)).
+// When p.SegmentRoot is set (WO2024194057A1), d binds to the verified 32-byte R_seg root.
 func ProvenanceDigest(data []byte, p Provenance) []byte {
+	dField := data
+	if strings.TrimSpace(p.SegmentRoot) != "" {
+		if srBytes, ok := decodeNotBeforeHash32(p.SegmentRoot); ok {
+			dField = srBytes
+		}
+	}
 	unsigned := p
 	unsigned.Signature = nil
-	return DSHA256(Concat(TagProvSig, Field(data), SerializeProvenance(unsigned)))
+	return DSHA256(Concat(TagProvSig, Field(dField), SerializeProvenance(unsigned)))
 }
 
 var verifiedHDPCache [64]struct {
@@ -394,16 +431,31 @@ func VerifyProvenanceSignature(data, provBytes []byte, fallbackPubHex string) bo
 // ComputeHDPV2 computes framed v2 H(d|p) = SHA256(TagProvV2 || Field(d) || SerializeProvenance(p))
 // eliminating boundary ambiguity between variable-length plaintext data and serialized provenance (F-10).
 func ComputeHDPV2(data []byte, p Provenance) []byte {
-	return SHA256(Concat(TagProvV2, Field(data), SerializeProvenance(p)))
+	dField := data
+	if strings.TrimSpace(p.SegmentRoot) != "" {
+		if srBytes, ok := decodeNotBeforeHash32(p.SegmentRoot); ok {
+			dField = srBytes
+		}
+	}
+	return SHA256(Concat(TagProvV2, Field(dField), SerializeProvenance(p)))
 }
 
 // VerifyHDP checks whether hdp matches canonical length-framed v2 H(d|p) over raw provBytes
-// AND verifies p.Signature against p.SignerPub whenever SignerPub is committed.
+// (reconstructing R_seg when Provenance commits a WO2024194057A1 SegmentRoot) AND verifies
+// p.Signature against p.SignerPub whenever SignerPub is committed.
 func VerifyHDP(data, provBytes, hdp []byte) bool {
 	if len(hdp) != 32 {
 		return false
 	}
-	if !EqualBytes(SHA256(Concat(TagProvV2, Field(data), provBytes)), hdp) {
+	p, pErr := ParseProvenance(provBytes)
+	if pErr != nil {
+		return false
+	}
+	dField, okD := resolveProvenanceDataField(data, p)
+	if !okD {
+		return false
+	}
+	if !EqualBytes(SHA256(Concat(TagProvV2, Field(dField), provBytes)), hdp) {
 		return false
 	}
 	var key [32]byte

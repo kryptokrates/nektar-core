@@ -25,7 +25,7 @@ import (
 func verifyPlaintextBlobContent(b BlobObject, opts CapsuleVerifyOpts, rep *CapsuleVerifyReport) bool {
 	if len(b.Inline) > 0 {
 		sum := sha256.Sum256(b.Inline)
-		if !strings.EqualFold(hex.EncodeToString(sum[:]), b.ContentSHA256) {
+		if !strings.EqualFold(hex.EncodeToString(sum[:]), b.ContentSHA256) && !core.VerifySegmentedBlobInline(b.Inline, b.ContentSHA256) {
 			rep.OK = false
 			rep.Reason = fmt.Sprintf("inline blob content sha256 mismatch for %q", b.Path)
 			return false
@@ -124,7 +124,7 @@ func verifyShardedSubtrees(treeHash string, tr TreeObject, allTrees map[string]T
 			return false
 		}
 		for _, se := range sub.Entries {
-			if TreeBucketKey(se.Path) != bk {
+			if TreeBucketKeyForVersion(tr.TreeVersion, se.Path) != bk {
 				rep.OK = false
 				rep.Reason = fmt.Sprintf("sharded tree %s entry %q placed in wrong bucket %s", treeHash, se.Path, bk)
 				return false
