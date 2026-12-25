@@ -206,6 +206,9 @@ func MapToolActionToVerb(rawToolOrClass, targetHint string) string {
 	case "deploy", "dplo", "publish":
 		return "DPLO"
 	default:
+		if t == "mcp" || strings.HasPrefix(t, "mcp__") || strings.HasPrefix(t, "mcp:") || strings.HasPrefix(t, "mcp.") {
+			return "EXEC"
+		}
 		if sym, ok := ResolveGovernanceVerb(rawToolOrClass); ok {
 			return sym
 		}

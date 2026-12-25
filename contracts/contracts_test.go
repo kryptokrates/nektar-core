@@ -18,8 +18,12 @@ import (
 )
 
 func TestAnchorEncodeDecodeAndSaleBRC369(t *testing.T) {
-	// 1. Verify all 7 active compiled Rúnar artifacts load cleanly from go:embed.
-	for _, name := range ListArtifacts() {
+	// 1. Verify all 2 active compiled Rúnar artifacts (NektarAnchor, NektarRelayBounty) load cleanly from go:embed.
+	arts := ListArtifacts()
+	if len(arts) != 2 {
+		t.Fatalf("expected 2 active compiled Rúnar artifacts, got %d (%v)", len(arts), arts)
+	}
+	for _, name := range arts {
 		a, err := LoadArtifact(name)
 		if err != nil || a.Script == "" {
 			t.Fatalf("LoadArtifact(%s) failed: err=%v", name, err)

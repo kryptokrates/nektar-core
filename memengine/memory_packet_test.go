@@ -3,6 +3,7 @@ package memengine
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/chain"
+	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/memrepo"
 	"github.com/kryptokrates/nektar-core/store"
 )
@@ -55,6 +57,12 @@ func TestMemoryPacketMultiHopMixedAuthorAndTamperProofOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("alice parent: %v", err)
 	}
+	genBatch, err := alice.AnchorShard(ctx, "alice/work")
+	if err != nil || genBatch == nil {
+		t.Fatalf("alice genesis anchor: %v", err)
+	}
+	genTxRaw, _ := hex.DecodeString(genBatch.TxID)
+	wantAliceShardTag := core.ComputeAnchorShardTag(genTxRaw)
 	alicePubRec, err := alice.Remember(ctx, RememberInput{
 		Shard: "alice/work", Path: "public-fix.md",
 		Text: "# Webhook Dedup\nUse idempotency keys before charging.", Public: true,
@@ -62,6 +70,9 @@ func TestMemoryPacketMultiHopMixedAuthorAndTamperProofOrigin(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("alice pub note: %v", err)
+	}
+	if _, err := alice.AnchorShard(ctx, "alice/work"); err != nil {
+		t.Fatalf("alice batch 1 anchor: %v", err)
 	}
 
 	// Dave writes an unrelated Public note.
@@ -144,6 +155,10 @@ func TestMemoryPacketMultiHopMixedAuthorAndTamperProofOrigin(t *testing.T) {
 	}
 	if aliceOrig.Origin.OriginSignerPub != alicePub || aliceOrig.Origin.OriginShard != "alice/work" || aliceOrig.Origin.OriginSeq != alicePubRec.Seq {
 		t.Fatalf("Alice origin mismatch: %+v", aliceOrig.Origin)
+	}
+	if aliceOrig.Origin.OriginBatchN != 1 || aliceOrig.Origin.OriginShardTag != wantAliceShardTag {
+		t.Fatalf("expected OriginBatchN=1 and OriginShardTag=%s preserved across Alice->Bob->Carol, got batch=%d tag=%q",
+			wantAliceShardTag, aliceOrig.Origin.OriginBatchN, aliceOrig.Origin.OriginShardTag)
 	}
 	if len(aliceOrig.Origin.Hops) != 2 || aliceOrig.Origin.Hops[0].FromPub != alicePub || aliceOrig.Origin.Hops[0].ToPub != bobPub || aliceOrig.Origin.Hops[1].FromPub != bobPub || aliceOrig.Origin.Hops[1].ToPub != carolPub {
 		t.Fatalf("expected Alice -> Bob -> Carol hop chain, got %+v", aliceOrig.Origin.Hops)

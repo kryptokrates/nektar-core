@@ -58,7 +58,7 @@ func (p *Port) BuildCovenantSpendTx(ctx context.Context, req CovenantSpendReques
 	seq := resolveCovenantSequence(req)
 	prevOut := req.InputTx.Outputs[req.InputVout]
 
-	// Mode A: Self-funded 1-input covenant tx (DisclosureSale.Buy/Refund, NektarAgentVault.*).
+	// Mode A: Self-funded 1-input covenant tx (NektarRelayBounty.Claim/Refund).
 	if !req.FuelFromWallet {
 		return buildSelfFundedCovenantSpend(ctx, req, prevOut, seq)
 	}

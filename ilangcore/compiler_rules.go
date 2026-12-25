@@ -83,9 +83,11 @@ func compileBoundaryBlock(lineNum int, blk *core.CanonicalProvenanceBlock, kv ma
 	if door := strings.TrimSpace(kv["door"]); door != "" {
 		normDoor := core.NormalizeDoorIdentifier(door)
 		if normDoor != "" {
-			baseConds = append(baseConds, fmt.Sprintf(`context_attr("door_name", %s)`, strconv.Quote(normDoor)))
+			qDoor := strconv.Quote(normDoor)
+			baseConds = append(baseConds, fmt.Sprintf(`context_attr("door_name", %s)`, qDoor))
 			unit.LawBookRulesL0 = append(unit.LawBookRulesL0,
-				fmt.Sprintf(`forbid_door(Actor, %s) :- door_request(Actor, %s, _).`, strconv.Quote(normDoor), strconv.Quote(normDoor)))
+				fmt.Sprintf(`forbid_door(Caller, Vault, %s) :- door_request_verified(Caller, Vault, %s).`, qDoor, qDoor),
+				fmt.Sprintf(`forbid_door(Caller, Vault, %s) :- req_door_unlock(Caller, Vault, %s).`, qDoor, qDoor))
 		}
 	}
 
@@ -146,6 +148,39 @@ func compileBoundaryBlock(lineNum int, blk *core.CanonicalProvenanceBlock, kv ma
 					fmt.Sprintf("forbid(P, %s, R) :- %s.", actQ, strings.Join(conds, ", ")))
 			}
 		}
+		unit.LawBookRulesL0 = append(unit.LawBookRulesL0,
+			fmt.Sprintf("forbid_zone_export(Actor, Space, Tier) :- req_zone_export(Actor, Space, Tier), :gt(Tier, %d).", maxTier))
+		return nil
+	}
+
+	if memOpRaw := strings.ToLower(strings.TrimSpace(kv["memory_op"])); memOpRaw != "" {
+		ops, mErr := expandBoundaryMemoryOps(lineNum, memOpRaw)
+		if mErr != nil {
+			return mErr
+		}
+		chanSpec := strings.ToLower(strings.TrimSpace(kv["channel"]))
+		if chanSpec != "" && chanSpec != "untrusted" && chanSpec != "any" && chanSpec != "*" {
+			return fmt.Errorf("ilangcore: line %d: invalid channel %q in ::BOUNDARY (expected untrusted|any)", lineNum, chanSpec)
+		}
+		untrustedOnly := chanSpec == "untrusted"
+		for _, op := range ops {
+			qOp := strconv.Quote(op)
+			pConds := append(append([]string(nil), baseConds...), fmt.Sprintf(`context_attr("memory_op", %s)`, qOp))
+			if untrustedOnly {
+				pConds = append(pConds, `context_attr("untrusted_channel", "true")`)
+			}
+			pConds = append(pConds, targetConds...)
+			unit.PolicyDAGRules = append(unit.PolicyDAGRules,
+				fmt.Sprintf("forbid(P, %s, R) :- %s.", actionExpr, strings.Join(pConds, ", ")))
+
+			lbPrem := []string{fmt.Sprintf("req_memory_op(%s, Actor, Space, Target)", qOp)}
+			if untrustedOnly {
+				lbPrem = append(lbPrem, "untrusted_channel(Actor)")
+			}
+			lbPrem = append(lbPrem, lawBookTargetConds...)
+			unit.LawBookRulesL0 = append(unit.LawBookRulesL0,
+				fmt.Sprintf("forbid_memory_op(%s, Actor, Space, Target) :- %s.", qOp, strings.Join(lbPrem, ", ")))
+		}
 		return nil
 	}
 
@@ -182,26 +217,37 @@ func compileBoundaryBlock(lineNum int, blk *core.CanonicalProvenanceBlock, kv ma
 		if !ok {
 			return fmt.Errorf("ilangcore: line %d: unknown iLang governance verb %q in ::BOUNDARY", lineNum, verbRaw)
 		}
-		conds := append(append([]string(nil), baseConds...), fmt.Sprintf(`context_attr("ilang_verb", %s)`, strconv.Quote(canonVerb)))
+		qVerb := strconv.Quote(canonVerb)
+		conds := append(append([]string(nil), baseConds...), fmt.Sprintf(`context_attr("ilang_verb", %s)`, qVerb))
 		conds = append(conds, targetConds...)
 		unit.PolicyDAGRules = append(unit.PolicyDAGRules,
 			fmt.Sprintf("forbid(P, %s, R) :- %s.", actionExpr, strings.Join(conds, ", ")))
 
-		lbPremises := []string{fmt.Sprintf("verb_request(Actor, %s, Target)", strconv.Quote(canonVerb))}
-		lbPremises = append(lbPremises, lawBookTargetConds...)
-		unit.LawBookRulesL0 = append(unit.LawBookRulesL0,
-			fmt.Sprintf("forbid_verb(Actor, %s, Target) :- %s.", strconv.Quote(canonVerb), strings.Join(lbPremises, ", ")))
+		for _, vPred := range []string{"verb_request", "req_verb"} {
+			lbPremises := append([]string{fmt.Sprintf("%s(Actor, %s, Target)", vPred, qVerb)}, lawBookTargetConds...)
+			unit.LawBookRulesL0 = append(unit.LawBookRulesL0,
+				fmt.Sprintf("forbid_verb(Actor, %s, Target) :- %s.", qVerb, strings.Join(lbPremises, ", ")))
+		}
 
 		if opts.EmitLegacyToolAliases && toolRaw == "" {
 			if legacyTC := VerbToLegacyGateToolClass(canonVerb); legacyTC != "" {
-				lConds := append(append([]string(nil), baseConds...), fmt.Sprintf(`context_attr("gate_tool_class", %s)`, strconv.Quote(legacyTC)))
+				qTC := strconv.Quote(legacyTC)
+				lConds := append(append([]string(nil), baseConds...), fmt.Sprintf(`context_attr("gate_tool_class", %s)`, qTC))
 				lConds = append(lConds, targetConds...)
 				unit.PolicyDAGRules = append(unit.PolicyDAGRules,
 					fmt.Sprintf("forbid(P, %s, R) :- %s.", actionExpr, strings.Join(lConds, ", ")))
-				tPremises := []string{fmt.Sprintf("tool_request(Actor, %s, Target)", strconv.Quote(legacyTC))}
-				tPremises = append(tPremises, lawBookTargetConds...)
+				for _, tPred := range []string{"tool_request", "req_tool"} {
+					tPremises := append([]string{fmt.Sprintf("%s(Actor, %s, Target)", tPred, qTC)}, lawBookTargetConds...)
+					unit.LawBookRulesL0 = append(unit.LawBookRulesL0,
+						fmt.Sprintf("forbid_tool(Actor, %s, Target) :- %s.", qTC, strings.Join(tPremises, ", ")))
+				}
+			} else {
+				bridgePrem := append([]string{
+					"req_tool(Actor, TC, Target)",
+					fmt.Sprintf("req_verb(Actor, %s, Target)", qVerb),
+				}, lawBookTargetConds...)
 				unit.LawBookRulesL0 = append(unit.LawBookRulesL0,
-					fmt.Sprintf("forbid_tool(Actor, %s, Target) :- %s.", strconv.Quote(legacyTC), strings.Join(tPremises, ", ")))
+					fmt.Sprintf("forbid_tool(Actor, TC, Target) :- %s.", strings.Join(bridgePrem, ", ")))
 			}
 		}
 		return nil
@@ -212,21 +258,25 @@ func compileBoundaryBlock(lineNum int, blk *core.CanonicalProvenanceBlock, kv ma
 		if !reStrictPredIdent.MatchString(tc) {
 			return fmt.Errorf("ilangcore: line %d: invalid tool class %q in ::BOUNDARY", lineNum, toolRaw)
 		}
-		conds := append(append([]string(nil), baseConds...), fmt.Sprintf(`context_attr("gate_tool_class", %s)`, strconv.Quote(tc)))
+		qTC := strconv.Quote(tc)
+		conds := append(append([]string(nil), baseConds...), fmt.Sprintf(`context_attr("gate_tool_class", %s)`, qTC))
 		conds = append(conds, targetConds...)
 		unit.PolicyDAGRules = append(unit.PolicyDAGRules,
 			fmt.Sprintf("forbid(P, %s, R) :- %s.", actionExpr, strings.Join(conds, ", ")))
 
-		tPremises := []string{fmt.Sprintf("tool_request(Actor, %s, Target)", strconv.Quote(tc))}
-		tPremises = append(tPremises, lawBookTargetConds...)
-		unit.LawBookRulesL0 = append(unit.LawBookRulesL0,
-			fmt.Sprintf("forbid_tool(Actor, %s, Target) :- %s.", strconv.Quote(tc), strings.Join(tPremises, ", ")))
+		for _, tPred := range []string{"tool_request", "req_tool"} {
+			tPremises := append([]string{fmt.Sprintf("%s(Actor, %s, Target)", tPred, qTC)}, lawBookTargetConds...)
+			unit.LawBookRulesL0 = append(unit.LawBookRulesL0,
+				fmt.Sprintf("forbid_tool(Actor, %s, Target) :- %s.", qTC, strings.Join(tPremises, ", ")))
+		}
 
-		canonVerb := MapToolActionToVerb(tc, kv["target_contains"])
-		vConds := append(append([]string(nil), baseConds...), fmt.Sprintf(`context_attr("ilang_verb", %s)`, strconv.Quote(canonVerb)))
-		vConds = append(vConds, targetConds...)
-		unit.PolicyDAGRules = append(unit.PolicyDAGRules,
-			fmt.Sprintf("forbid(P, %s, R) :- %s.", actionExpr, strings.Join(vConds, ", ")))
+		if tc != "mcp" {
+			canonVerb := MapToolActionToVerb(tc, kv["target_contains"])
+			vConds := append(append([]string(nil), baseConds...), fmt.Sprintf(`context_attr("ilang_verb", %s)`, strconv.Quote(canonVerb)))
+			vConds = append(vConds, targetConds...)
+			unit.PolicyDAGRules = append(unit.PolicyDAGRules,
+				fmt.Sprintf("forbid(P, %s, R) :- %s.", actionExpr, strings.Join(vConds, ", ")))
+		}
 		return nil
 	}
 

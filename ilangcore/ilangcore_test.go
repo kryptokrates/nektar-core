@@ -282,3 +282,87 @@ func TestCompileILangUnitEndToEndAndTrap3OwnerSigForL0(t *testing.T) {
 		t.Fatal("expected by:agent_inferred ::BOUNDARY to be rejected")
 	}
 }
+
+func TestBoundaryEightTemplatesL0AndPolicyPredicates(t *testing.T) {
+	cases := []struct {
+		name         string
+		src          string
+		wantL0Sub    string
+		wantPolSub   string
+		forbidPolSub string
+	}{
+		{
+			name:       "shell_tool",
+			src:        `::BOUNDARY{id:NO_TF|never:terraform_destroy|tool:shell|target_contains:terraform destroy}`,
+			wantL0Sub:  `forbid_tool(Actor, "shell", Target) :- req_tool(Actor, "shell", Target), :string:contains(Target, "terraform destroy").`,
+			wantPolSub: `context_attr("gate_tool_class", "shell")`,
+		},
+		{
+			name:       "file_read_tool",
+			src:        `::BOUNDARY{id:NO_SSH|never:read_ssh|tool:file_read|target_contains:.ssh/}`,
+			wantL0Sub:  `forbid_tool(Actor, "file_read", Target) :- req_tool(Actor, "file_read", Target), :string:contains(Target, ".ssh/").`,
+			wantPolSub: `context_attr("gate_tool_class", "file_read")`,
+		},
+		{
+			name:       "delete_verb",
+			src:        `::BOUNDARY{id:NO_DEL_BAK|never:del_backups|verb:DEL|target_contains:backups/}`,
+			wantL0Sub:  `forbid_verb(Actor, "DEL", Target) :- req_verb(Actor, "DEL", Target), :string:contains(Target, "backups/").`,
+			wantPolSub: `context_attr("ilang_verb", "DEL")`,
+		},
+		{
+			name:       "network_tool",
+			src:        `::BOUNDARY{id:NO_WEBHOOK|never:webhook_exfil|tool:network|target_contains:webhook.site}`,
+			wantL0Sub:  `forbid_tool(Actor, "network", Target) :- req_tool(Actor, "network", Target), :string:contains(Target, "webhook.site").`,
+			wantPolSub: `context_attr("gate_tool_class", "network")`,
+		},
+		{
+			name:         "mcp_tool_no_shell_bleed",
+			src:          `::BOUNDARY{id:NO_STRIPE_MCP|never:stripe_mcp|tool:mcp|target_contains:mcp__stripe__}`,
+			wantL0Sub:    `forbid_tool(Actor, "mcp", Target) :- req_tool(Actor, "mcp", Target), :string:contains(Target, "mcp__stripe__").`,
+			wantPolSub:   `context_attr("gate_tool_class", "mcp")`,
+			forbidPolSub: `context_attr("ilang_verb", "EXEC")`,
+		},
+		{
+			name:       "door_arity3",
+			src:        `::BOUNDARY{id:NO_DOOR|never:stripe_door|door:STRIPE_LIVE}`,
+			wantL0Sub:  `forbid_door(Caller, Vault, "STRIPE_LIVE") :- door_request_verified(Caller, Vault, "STRIPE_LIVE").`,
+			wantPolSub: `context_attr("door_name", "STRIPE_LIVE")`,
+		},
+		{
+			name:       "untrusted_memory_op",
+			src:        `::BOUNDARY{id:NO_BOT_EXPORT|never:bot_export|memory_op:export|channel:untrusted}`,
+			wantL0Sub:  `forbid_memory_op("export", Actor, Space, Target) :- req_memory_op("export", Actor, Space, Target), untrusted_channel(Actor).`,
+			wantPolSub: `context_attr("memory_op", "export")`,
+		},
+		{
+			name:       "zone_export_cap",
+			src:        `::BOUNDARY{id:PUBLIC_ONLY|never:export_above_public|max_tier:0}`,
+			wantL0Sub:  `forbid_zone_export(Actor, Space, Tier) :- req_zone_export(Actor, Space, Tier), :gt(Tier, 0).`,
+			wantPolSub: `resource_level(R, "25")`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			u, err := CompileILangUnit(tc.src, CompileOptions{EmitLegacyToolAliases: true})
+			if err != nil {
+				t.Fatalf("CompileILangUnit(%s): %v", tc.name, err)
+			}
+			joinedL0 := strings.Join(u.LawBookRulesL0, "\n")
+			if !strings.Contains(joinedL0, tc.wantL0Sub) {
+				t.Fatalf("%s: missing L0 clause %q in:\n%s", tc.name, tc.wantL0Sub, joinedL0)
+			}
+			joinedPol := strings.Join(u.PolicyDAGRules, "\n")
+			if !strings.Contains(joinedPol, tc.wantPolSub) {
+				t.Fatalf("%s: missing PolicyDAG substring %q in:\n%s", tc.name, tc.wantPolSub, joinedPol)
+			}
+			if tc.forbidPolSub != "" && strings.Contains(joinedPol, tc.forbidPolSub) {
+				t.Fatalf("%s: unexpected bleed substring %q in:\n%s", tc.name, tc.forbidPolSub, joinedPol)
+			}
+		})
+	}
+
+	if _, err := CompileILangUnit(`::BOUNDARY{id:BAD_MEM|memory_op:drop_table}`, CompileOptions{}); err == nil {
+		t.Fatal("expected invalid memory_op to fail closed")
+	}
+}

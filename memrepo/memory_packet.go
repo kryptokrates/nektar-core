@@ -50,6 +50,7 @@ type PacketOriginEntry struct {
 	OriginBatchN     int64         `json:"originBatchN"`
 	OriginLeafIndex  int           `json:"originLeafIndex"`
 	OriginAnchorTxID string        `json:"originAnchorTxid,omitempty"`
+	OriginShardTag   string        `json:"originShardTag,omitempty"`
 	Bundled          bool          `json:"bundled"`
 	Hops             []TransferHop `json:"hops,omitempty"`
 }

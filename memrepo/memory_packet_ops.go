@@ -21,7 +21,33 @@ type PacketOriginBuildOpts struct {
 	SignDigest        func([]byte) ([]byte, error)
 	RecipientPubHex   string
 	PaymentCommitment string
+	OriginShardTag    string
 	OwnerSync         bool
+}
+
+func resolvePacketGenesisShardTag(pkt *MemoryPacket, explicitTag string) string {
+	if tag := strings.ToLower(strings.TrimSpace(explicitTag)); len(tag) == 64 {
+		return tag
+	}
+	if pkt == nil {
+		return ""
+	}
+	for _, anc := range pkt.Anchors {
+		if anc.N != 0 {
+			continue
+		}
+		if raw, err := hex.DecodeString(strings.TrimSpace(anc.TxID)); err == nil && len(raw) == 32 {
+			return core.ComputeAnchorShardTag(raw)
+		}
+	}
+	if pkt.BaseAnchorN != 0 {
+		return ""
+	}
+	raw, err := hex.DecodeString(strings.TrimSpace(pkt.BaseAnchorTxID))
+	if err != nil || len(raw) != 32 {
+		return ""
+	}
+	return core.ComputeAnchorShardTag(raw)
 }
 
 // PopulatePacketOriginsAndHops extracts immutable per-fragment origins (re-verifying stored OriginJSON
@@ -30,6 +56,7 @@ func PopulatePacketOriginsAndHops(pkt *MemoryPacket, opts PacketOriginBuildOpts)
 	selfPub := strings.ToLower(strings.TrimSpace(opts.SignerPub))
 	recipPub := strings.ToLower(strings.TrimSpace(opts.RecipientPubHex))
 	payCommit := strings.ToLower(strings.TrimSpace(opts.PaymentCommitment))
+	genShardTag := resolvePacketGenesisShardTag(pkt, opts.OriginShardTag)
 	origins := make([]PacketOriginEntry, 0, len(pkt.Fragments))
 	var parents []PacketParentRef
 	hdpBySeq := make(map[int64]string, len(pkt.Fragments))
@@ -50,9 +77,20 @@ func PopulatePacketOriginsAndHops(pkt *MemoryPacket, opts PacketOriginBuildOpts)
 			if err := VerifyTransferHopChain(orig, "", false); err != nil {
 				return fmt.Errorf("memory: fragment seq=%d %w", f.Seq, err)
 			}
-		} else if selfPub != "" {
-			// Bind fresh origin entry to the node identity key signing hop[0].
-			orig.OriginSignerPub = selfPub
+		} else {
+			if selfPub != "" {
+				// Bind fresh origin entry to the node identity key signing hop[0].
+				orig.OriginSignerPub = selfPub
+			}
+			if orig.OriginShardTag == "" {
+				if genShardTag != "" {
+					orig.OriginShardTag = genShardTag
+				} else if orig.OriginBatchN == 0 {
+					if raw, dErr := hex.DecodeString(strings.TrimSpace(orig.OriginAnchorTxID)); dErr == nil && len(raw) == 32 {
+						orig.OriginShardTag = core.ComputeAnchorShardTag(raw)
+					}
+				}
+			}
 		}
 		parents = append(parents, existingParents...)
 		if !opts.OwnerSync && selfPub != "" && opts.SignDigest != nil {

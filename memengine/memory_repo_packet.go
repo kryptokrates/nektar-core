@@ -109,7 +109,22 @@ func (s *Service) populatePacketOriginsAndHops(ctx context.Context, pkt *memrepo
 		signPub = strings.ToLower(strings.TrimSpace(s.commitAuthorPubHex(ctx)))
 		signFn = func(d []byte) ([]byte, error) { return s.port.SignDigest(ctx, d) }
 	}
-	return memrepo.PopulatePacketOriginsAndHops(pkt, memrepo.PacketOriginBuildOpts{SignerPub: signPub, SignDigest: signFn, RecipientPubHex: opts.RecipientPubHex, PaymentCommitment: opts.PaymentCommitment, OwnerSync: opts.OwnerSync})
+	var shardTag string
+	if s.db != nil && pkt != nil && strings.TrimSpace(pkt.Repo) != "" {
+		if anchors, err := s.db.ListAnchors(strings.TrimSpace(pkt.Repo)); err == nil && len(anchors) > 0 {
+			if raw, dErr := hex.DecodeString(strings.TrimSpace(anchors[0].TxID)); dErr == nil && len(raw) == 32 {
+				shardTag = core.ComputeAnchorShardTag(raw)
+			}
+		}
+	}
+	return memrepo.PopulatePacketOriginsAndHops(pkt, memrepo.PacketOriginBuildOpts{
+		SignerPub:         signPub,
+		SignDigest:        signFn,
+		RecipientPubHex:   opts.RecipientPubHex,
+		PaymentCommitment: opts.PaymentCommitment,
+		OriginShardTag:    shardTag,
+		OwnerSync:         opts.OwnerSync,
+	})
 }
 
 func originHashOrNil(originJSON string) []byte {

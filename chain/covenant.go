@@ -85,7 +85,7 @@ func (p *Port) SignCovenantSighash(ctx context.Context, targetPKH []byte, sighas
 		return nil, nil, fmt.Errorf("chain: sighash must be 32 bytes, got %d", len(sighash32))
 	}
 
-	// 1. Match BRC-43 funding key (default for DisclosureSale.DepositorPkh, NektarAgentVault.AgentPkh, new NektarAnchor.OwnerPKH).
+	// 1. Match BRC-43 funding key (default for NektarRelayBounty.DepositorPKH and new NektarAnchor.OwnerPKH).
 	if sigFlag, comp, matched, err := p.trySignCovenantWithFundKey(ctx, targetPKH, sighash32); matched {
 		return sigFlag, comp, err
 	}
@@ -184,7 +184,7 @@ func (p *Port) trySignCovenantWithIdentityKey(targetPKH, sighash32 []byte) ([]by
 }
 
 // SubmitCovenantTx submits an already-verified self-funded covenant transaction (such as
-// DisclosureSale.Buy, DisclosureSale.Refund, or NektarAgentVault.AgentSpend/OperatorControl/OperatorSweep)
+// NektarRelayBounty.Claim or NektarRelayBounty.Refund)
 // to testchain (memory mode) or the configured live settler, attaches any instant BUMP proof,
 // and caches the tx in the local wallet engine without double-counting SpendGuard on incoming claims/refunds.
 func (p *Port) SubmitCovenantTx(ctx context.Context, tx *transaction.Transaction) (string, error) {

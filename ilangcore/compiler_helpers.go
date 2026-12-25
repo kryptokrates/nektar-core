@@ -342,6 +342,17 @@ func isProhibitionPred(symbol string) bool {
 	}
 }
 
+func expandBoundaryMemoryOps(lineNum int, raw string) ([]string, error) {
+	switch raw {
+	case "write", "unseal", "export":
+		return []string{raw}, nil
+	case "all", "*":
+		return []string{"write", "unseal", "export"}, nil
+	default:
+		return nil, fmt.Errorf("ilangcore: line %d: invalid memory_op %q in ::BOUNDARY (expected write|unseal|export|all)", lineNum, raw)
+	}
+}
+
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if s := strings.TrimSpace(v); s != "" {

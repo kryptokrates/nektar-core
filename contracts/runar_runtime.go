@@ -278,7 +278,7 @@ func BuildCodePart(art *FullArtifact, ctorArgs []any) ([]byte, error) {
 	return out, nil
 }
 
-// BuildStatelessLockingScript builds the locking script for a stateless SmartContract (e.g. DisclosureSale).
+// BuildStatelessLockingScript builds the locking script for a stateless SmartContract (e.g. NektarRelayBounty).
 func BuildStatelessLockingScript(art *FullArtifact, ctorArgs []any) (*script.Script, error) {
 	code, err := BuildCodePart(art, ctorArgs)
 	if err != nil {

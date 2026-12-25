@@ -7,7 +7,6 @@ import (
 	"crypto/cipher"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -671,63 +670,15 @@ func PutBsecretVaultSecret(
 	vaultName, secretName string,
 	value []byte,
 ) (*BsecretRecord, error) {
-	if kv == nil || ownerWallet == nil {
-		return nil, errors.New("bsecret: kv store and wallet required")
-	}
-	vClean := strings.ToLower(strings.TrimSpace(vaultName))
-	sClean := strings.TrimSpace(secretName)
-	if vClean == "" || sClean == "" {
-		return nil, errors.New("bsecret: vault and secret name required")
-	}
-	vaultID := sha256.Sum256([]byte(DomainBsecretVaultID + ":" + vClean))
-	hmacRes, err := ownerWallet.CreateHMAC(ctx, sdkwallet.CreateHMACArgs{
-		ProtocolID:   BsecretSelfProtocol,
-		KeyID:        "local-epoch:" + hex.EncodeToString(vaultID[:]),
-		Counterparty: sdkwallet.Counterparty{Type: sdkwallet.CounterpartyTypeSelf},
-		Data:         vaultID[:],
-	}, Originator)
-	if err != nil {
-		return nil, fmt.Errorf("bsecret: derive owner-keyed local epoch secret: %w", err)
-	}
-	epochSym := hmacRes.HMAC
-	defer core.Zero32Array(&epochSym)
-
-	var prevCID [32]byte
-	ver := uint64(1)
-	kvKey := "bsecret_rec:" + vClean + ":" + sClean
-	if existingB64, ok, _ := kv.GetKV(kvKey); ok && existingB64 != "" {
-		if rawPrev, dErr := base64.StdEncoding.DecodeString(existingB64); dErr == nil {
-			if prevRec, pErr := DecodeBsecretRecord(rawPrev); pErr == nil {
-				ver = prevRec.Version + 1
-				prevCID, _ = prevRec.ContentID()
-			}
-		}
-	}
-
-	rec, _, err := SealBsecretRecord(ctx, ownerWallet, SealBsecretInput{
-		Crypt:         NormalizeBsecretCrypt("nektar"),
-		OrgPub:        orgPub,
-		VaultID:       vaultID,
-		Epoch:         1,
-		EpochID:       vaultID,
-		EpochSymKey:   epochSym,
-		Version:       ver,
-		PrevContentID: prevCID,
-		Label:         "agent",
-		Name:          sClean,
-		Value:         value,
+	return PutBsecretVaultSecretAtEpoch(ctx, PutBsecretEpochInput{
+		KV:          kv,
+		OwnerWallet: ownerWallet,
+		OrgPub:      orgPub,
+		VaultName:   vaultName,
+		SecretName:  secretName,
+		Epoch:       1,
+		Value:       value,
 	})
-	if err != nil {
-		return nil, err
-	}
-	encoded, err := rec.Encode()
-	if err != nil {
-		return nil, err
-	}
-	if err := kv.SetKV(kvKey, base64.StdEncoding.EncodeToString(encoded)); err != nil {
-		return nil, err
-	}
-	return rec, nil
 }
 
 // ParseBsecretURI parses `bsecret://<vault>/<name>` (allowing nested slashes in `<name>`).
