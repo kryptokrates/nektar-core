@@ -180,6 +180,8 @@ type Service struct {
 	spvBatchCacheMu     sync.RWMutex
 	spvBatchCache       map[string]*cachedVerifiedRecallBatch
 	spvBatchSF          singleflight.Group
+	anchorRootsMu       sync.Mutex
+	anchorRoots         any
 	unattendedMode      bool
 	custodyMode         CustodyMode
 	activeKeyRing       *lattice.KeyRing

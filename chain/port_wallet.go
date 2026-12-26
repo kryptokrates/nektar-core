@@ -188,6 +188,14 @@ func (p *Port) ProveBRC29PaymentOwnership(_ context.Context, sellerPubHex, prefi
 	return p.engine.ProveBRC29PaymentOwnership(sellerPubHex, prefix, suffix)
 }
 
+// DeriveSigningBRC29PayeePubKey derives the BRC-29 payee public key when addressed to SigningPubKeyHex.
+func (p *Port) DeriveSigningBRC29PayeePubKey(senderPubHex, keyID string) (*ec.PublicKey, error) {
+	if p == nil || p.engine == nil {
+		return nil, errors.New("chain: embedded wallet unavailable")
+	}
+	return p.engine.DeriveSigningBRC29PayeePubKey(senderPubHex, keyID)
+}
+
 // InspectLegacyTables inspects the embedded wallet.sqlite for orphaned legacy GORM bsv_* tables
 // without modifying the database.
 func (p *Port) InspectLegacyTables(ctx context.Context) (nwallet.LegacyTablesReport, error) {

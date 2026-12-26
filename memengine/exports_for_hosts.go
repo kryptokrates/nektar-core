@@ -235,7 +235,3 @@ func CollectDerivationRuleRefs(step *reasoning.DerivationStep, seen map[reasonin
 	collectDerivationRuleRefs(step, seen, out)
 }
 
-// IsInsufficientFundsAnchorErr reports whether err indicates an unfunded wallet during anchor/deploy funding.
-func IsInsufficientFundsAnchorErr(err error) bool {
-	return isInsufficientFundsAnchorErr(err)
-}

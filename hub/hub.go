@@ -27,7 +27,6 @@ import (
 	bwebmod "github.com/lightwebinc/bweb/module"
 	"github.com/lightwebinc/overlay-bridge/pkg/secpverify"
 	oespv "github.com/lightwebinc/overlay-bridge/pkg/spv"
-	oemodule "github.com/lightwebinc/overlay-engine/pkg/module"
 	"github.com/prometheus/client_golang/prometheus"
 	"io"
 	"log"
@@ -45,20 +44,6 @@ import (
 	"github.com/kryptokrates/nektar-core/protocol"
 	"github.com/kryptokrates/nektar-core/sysutil"
 )
-
-func init() {
-	oemodule.Register(nektarmod.Name, func(h oemodule.Host) (oemodule.Module, error) {
-		m, err := nektarmod.New(h.Contract(), h.Env())
-		if err != nil {
-			return oemodule.Module{}, err
-		}
-		h.Go(func(ctx context.Context) { _ = m.Start(ctx) })
-		return oemodule.Module{
-			Topics:  m.Module.Topics,
-			Lookups: m.Module.Lookups,
-		}, nil
-	})
-}
 
 const maxDynamicMarketTopics = 4096
 
@@ -213,7 +198,7 @@ type Node struct {
 	defaultBsecretCrypt string
 	defaultBlogsStream  string
 	topics              map[string]bmodule.TopicManager
-	prechecks           map[string]oemodule.Prechecker
+	prechecks           map[string]bmodule.Prechecker
 	lookups             map[string]bmodule.LookupService
 	restoreTopics       map[string][]string
 	replayers           map[string]bmodule.Replayer
@@ -432,7 +417,7 @@ func NewNode(cfg Config) (*Node, error) {
 		handleRegistrar:  cfg.HandleRegistrar,
 		operatorPubKeys:  opPubs,
 		topics:           make(map[string]bmodule.TopicManager),
-		prechecks:        make(map[string]oemodule.Prechecker),
+		prechecks:        make(map[string]bmodule.Prechecker),
 		lookups:          make(map[string]bmodule.LookupService),
 		sseTopics:        newSSETopicHub(getenv),
 		dynTopicSeen:     make(map[string]time.Time),

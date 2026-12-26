@@ -2,7 +2,6 @@ package core
 
 import (
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -82,13 +81,6 @@ func IsOwnerProvenanceSource(by string) bool {
 	default:
 		return false
 	}
-}
-
-// QuoteEvidenceKey computes Mem-Forever's 8-hex SHA-256 evidence quote key `q` over whitespace-normalized text.
-func QuoteEvidenceKey(text string) string {
-	norm := strings.Join(strings.Fields(strings.TrimSpace(text)), " ")
-	sum := sha256.Sum256([]byte(norm))
-	return hex.EncodeToString(sum[:4])
 }
 
 var (
@@ -517,26 +509,31 @@ func VerifyFreshSignedHandoffProgress(
 }
 
 // ProgressNextNamesDoor reports whether at least one active `next` item explicitly names `doorName`
-// on strict identifier boundaries (`@DOOR`, `{{DOOR}}`, or standalone identifier token `DOOR`),
-// preventing prefix-substring spoofing (e.g. `@PROD_DB_READONLY` will NOT match `@PROD_DB`).
+// on strict identifier/path boundaries (`@DOOR`, `{{DOOR}}`, `@subpath/DOOR`, or standalone token),
+// preventing prefix-substring spoofing (e.g. `@PROD_DB_READONLY` or `@other/aws/KEY` will NOT spoof `@PROD_DB` or `@aws/KEY`).
 func ProgressNextNamesDoor(nextItems []string, doorName string) bool {
-	target := NormalizeDoorIdentifier(doorName)
+	target := NormalizeDoorPath(doorName)
 	if target == "" {
 		return false
 	}
+	upTarget := strings.ToUpper(target)
+	hasSlash := strings.Contains(upTarget, "/")
 	isIdentChar := func(b byte) bool {
-		return (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+		if (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' {
+			return true
+		}
+		return hasSlash && (b == '/' || b == '-' || b == '.')
 	}
 	for _, item := range nextItems {
 		up := strings.ToUpper(item)
 		idx := 0
 		for idx < len(up) {
-			pos := strings.Index(up[idx:], target)
+			pos := strings.Index(up[idx:], upTarget)
 			if pos < 0 {
 				break
 			}
 			abs := idx + pos
-			end := abs + len(target)
+			end := abs + len(upTarget)
 			leftOK := abs == 0 || !isIdentChar(up[abs-1])
 			rightOK := end == len(up) || !isIdentChar(up[end])
 			if leftOK && rightOK {

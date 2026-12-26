@@ -453,18 +453,6 @@ func VerifyABoxTierInclusion(proof *ABoxTierInclusionProof, expectedTopRootHex s
 	return nil
 }
 
-// VerifyABoxMembershipProof verifies offline that an ABoxEntry is in expectedTierRootHex.
-func VerifyABoxMembershipProof(proof *ABoxMembershipProof, expectedTierRootHex string) error {
-	if proof == nil {
-		return errors.New("abox: nil membership proof")
-	}
-	ordRoot, _, _, err := verifyTierCommitmentHeader(proof.TierCommitment, expectedTierRootHex)
-	if err != nil {
-		return err
-	}
-	return verifyOrderedLeafOpening(&proof.Opening, proof.TierCommitment.Tier, proof.TierCommitment.OrderedCount, ordRoot)
-}
-
 func verifyAdjacentOrderedBounds(tc ABoxTierCommitment, ordRoot []byte, left, right *ABoxLeafOpening) error {
 	count := tc.OrderedCount
 	if count == 0 {

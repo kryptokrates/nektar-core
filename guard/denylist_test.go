@@ -14,7 +14,15 @@ func TestDenyListExactBlindHotReloadAnd451(t *testing.T) {
 
 	txid := strings.Repeat("a1", 32)
 	blob := strings.Repeat("b2", 32)
-	pub := "02" + strings.Repeat("c3", 32)
+	pub := "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+
+	// Off-curve 66-hex point (X >= field prime p) MUST fail closed (F-06).
+	if _, err := dl.AddRule("owner:02"+strings.Repeat("ff", 32), "bad curve point", false); err == nil {
+		t.Fatal("expected off-curve owner pubkey to be rejected")
+	}
+	if _, err := dl.AddRule("domain:evil.example.org", "phishing domain", false); err != nil {
+		t.Fatalf("AddRule domain failed: %v", err)
+	}
 
 	if _, err := dl.AddRule("txid:"+txid, "DMCA notice #42", false); err != nil {
 		t.Fatalf("AddRule txid failed: %v", err)

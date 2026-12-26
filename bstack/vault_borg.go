@@ -2,15 +2,21 @@ package bstack
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
+	"github.com/lightwebinc/bcommon/hostset"
 	"github.com/lightwebinc/borg/borgrec"
 	"github.com/lightwebinc/borg/enforce"
+	"github.com/lightwebinc/borg/hostclient"
 	"github.com/lightwebinc/borg/reader"
 
 	"github.com/kryptokrates/nektar-core/core"
@@ -18,12 +24,13 @@ import (
 
 // ErrBorgOnChainRequired is returned on live networks (testnet/main) when a caller attempts
 // local-only unverified BorgGroup membership mutations or accesses a group without a bound
-// on-chain Lightweb borg/enforce.Enforcer (RFC-005 Phase 2).
+// on-chain Lightweb borg/enforce.Enforcer (Frozen Borg v2).
 var ErrBorgOnChainRequired = errors.New("borg: live networks require on-chain borg hall binding via BindBorgHall (local-only BorgGroup mutations disabled)")
 
-// BorgHallBinding configures a real on-chain Lightweb borg organization hall for a shared Memory group.
+// BorgHallBinding configures an on-chain Lightweb Borg v2 `[hall, origin]` organization for a shared Memory group.
 type BorgHallBinding struct {
 	Hall       string
+	OriginHex  string // 72-hex 36-byte Borg v2 origin outpoint (optional fallback derives deterministic origin from OrgPubHex)
 	OrgPubHex  string
 	Hosts      []string
 	Headers    chaintracker.ChainTracker
@@ -32,6 +39,46 @@ type BorgHallBinding struct {
 	Originator string
 	HTTPClient *http.Client
 	Freshness  time.Duration
+	Strict     bool
+}
+
+type borgHeadersAdapter struct {
+	chaintracker.ChainTracker
+}
+
+func (a borgHeadersAdapter) HashAt(_ context.Context, _ uint32) (chainhash.Hash, error) {
+	return chainhash.Hash{}, errors.New("borg: ChainTracker does not implement reader.Headers.HashAt")
+}
+
+func asBorgHeaders(ct chaintracker.ChainTracker) reader.Headers {
+	if h, ok := ct.(reader.Headers); ok {
+		return h
+	}
+	return borgHeadersAdapter{ChainTracker: ct}
+}
+
+// ResolveBorgOriginV2 parses a 72-hex 36-byte Borg v2 origin outpoint or derives a deterministic
+// 36-byte origin identifier from a canonical 33-byte compressed identity public key.
+func ResolveBorgOriginV2(originHex, orgPubHex string) ([borgrec.OriginLen]byte, error) {
+	var origin [borgrec.OriginLen]byte
+	if cleanOrigin := strings.ToLower(strings.TrimSpace(originHex)); cleanOrigin != "" {
+		raw, err := hex.DecodeString(cleanOrigin)
+		if err != nil || len(raw) != borgrec.OriginLen {
+			return origin, fmt.Errorf("borg: originHex must be %d hex chars (%d bytes)", borgrec.OriginLen*2, borgrec.OriginLen)
+		}
+		copy(origin[:], raw)
+		return origin, nil
+	}
+	_, orgBytes, err := core.ParseStrictCompressedPubKey(orgPubHex)
+	if err != nil {
+		return origin, fmt.Errorf("borg: invalid org pubkey: %w", err)
+	}
+	if err := borgrec.CheckIdentity(orgBytes); err != nil {
+		return origin, fmt.Errorf("borg: org identity check: %w", err)
+	}
+	sum := sha256.Sum256(append([]byte("nektar:borg:v2-origin:"), orgBytes...))
+	copy(origin[:32], sum[:])
+	return origin, nil
 }
 
 // SetRequireOnChainBorg toggles fail-closed on-chain borg/enforce enforcement (enabled on testnet/main).
@@ -54,8 +101,8 @@ func (r *GroupRegistry) RequireOnChainBorg() bool {
 	return r.requireOnChain
 }
 
-// BindBorgHall validates hall & org identity via stock `borg/borgrec`, constructs a rollback-guarded
-// `borg/reader.Client` (with `reader.MemFloor`) and `borg/enforce.Enforcer`, and binds it to groupID.
+// BindBorgHall validates `[hall, origin]` via stock `borg v0.17.0` (`borg/borgrec`), constructs a
+// rollback-guarded `borg/reader.Reader` (`reader.NewMemMemory`) and `borg/enforce.Enforcer`, and binds it to groupID.
 func (r *GroupRegistry) BindBorgHall(groupID string, b BorgHallBinding) (*enforce.Enforcer, error) {
 	if r == nil {
 		return nil, errors.New("borg: nil GroupRegistry")
@@ -63,12 +110,9 @@ func (r *GroupRegistry) BindBorgHall(groupID string, b BorgHallBinding) (*enforc
 	if err := borgrec.CheckHall(b.Hall); err != nil {
 		return nil, fmt.Errorf("borg: invalid hall %q: %w", b.Hall, err)
 	}
-	_, orgBytes, err := core.ParseStrictCompressedPubKey(b.OrgPubHex)
+	origin, err := ResolveBorgOriginV2(b.OriginHex, b.OrgPubHex)
 	if err != nil {
-		return nil, fmt.Errorf("borg: invalid org pubkey: %w", err)
-	}
-	if err := borgrec.CheckIdentity(orgBytes); err != nil {
-		return nil, fmt.Errorf("borg: org identity check: %w", err)
+		return nil, err
 	}
 	if b.Headers == nil {
 		return nil, errors.New("borg: ChainTracker headers required for on-chain verification")
@@ -77,32 +121,34 @@ func (r *GroupRegistry) BindBorgHall(groupID string, b BorgHallBinding) (*enforc
 	if orig == "" {
 		orig = Originator
 	}
-	freshness := b.Freshness
-	if freshness <= 0 {
-		freshness = enforce.DefaultFreshness
+	var hosts []reader.Host
+	if len(b.Hosts) > 0 {
+		hs := &hostset.Client{HTTP: b.HTTPClient, Timeout: 10 * time.Second}
+		hList, hErr := hostclient.Hosts(b.Hall, b.Hosts, hostclient.Options{HTTP: hs, Min: 1})
+		if hErr != nil {
+			return nil, fmt.Errorf("borg: configure hosts: %w", hErr)
+		}
+		hosts = hList
 	}
-	rc := &reader.Client{
-		Hosts:    append([]string(nil), b.Hosts...),
-		Headers:  b.Headers,
-		HTTP:     b.HTTPClient,
-		Timeout:  10 * time.Second,
-		MaxPages: 8,
-		Floor:    &reader.MemFloor{},
+	rc := &reader.Reader{
+		Hosts:   hosts,
+		Spends:  b.Spends,
+		Headers: asBorgHeaders(b.Headers),
+		Memory:  reader.NewMemMemory(),
 	}
 	enf := &enforce.Enforcer{
 		Reader:     rc,
-		Spends:     b.Spends,
+		Hall:       b.Hall,
+		Origin:     origin,
+		Strict:     b.Strict,
 		Wallet:     b.Wallet,
 		Originator: orig,
-		Hall:       b.Hall,
-		Org:        orgBytes,
-		Freshness:  freshness,
 	}
 	r.AttachBorgEnforcer(groupID, enf)
 	return enf, nil
 }
 
-// EnsureEnforcerReady checks that an attached enforcer for groupID can evaluate subject/permission.
+// CheckBorgPermission checks that an attached Borg v2 enforcer for groupID permits subject/permission.
 func (r *GroupRegistry) CheckBorgPermission(ctx context.Context, groupID, pubHex, permission string) (*enforce.Verdict, error) {
 	r.mu.RLock()
 	enf := r.enforcers[groupID]
@@ -124,8 +170,8 @@ func (r *GroupRegistry) CheckBorgPermission(ctx context.Context, groupID, pubHex
 	return r.EpochGuard().CheckPermissionGuarded(ctx, groupID, pubHex, permission, func(liveCtx context.Context) (*enforce.Verdict, error) {
 		verdict, err := enf.Allow(liveCtx, pubBytes, permission)
 		if err != nil {
-			return &verdict, fmt.Errorf("borg enforce %q: %w", groupID, err)
+			return verdict, fmt.Errorf("borg enforce %q: %w", groupID, err)
 		}
-		return &verdict, nil
+		return verdict, nil
 	})
 }

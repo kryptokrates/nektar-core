@@ -19,8 +19,8 @@ func TestOwnerSyncFilteredExcludesTier80ByDefaultAndRejectsForcedInboundL80(t *t
 		text  string
 	}{
 		{0, "notes/public.md", "Public standing rule: use pure Go without CGO."},
-		{25, "notes/working.md", "Working Memory fix: HandleStripeWebhook deduplicates event.id."},
-		{80, "notes/locked.md", "Locked Vault secret: private payroll escrow routing instructions."},
+		{25, "notes/working.md", "Context fix: HandleStripeWebhook deduplicates event.id."},
+		{80, "notes/locked.md", "Vault secret: private payroll escrow routing instructions."},
 	} {
 		if _, err := svcA.Remember(ctx, RememberInput{
 			Shard:     shard,
@@ -36,7 +36,7 @@ func TestOwnerSyncFilteredExcludesTier80ByDefaultAndRejectsForcedInboundL80(t *t
 		}
 	}
 
-	// 1. Default maxLevel=79 exports Public (0) + Working Memory (25) only; Level-80 Locked Vault stays local!
+	// 1. Default maxLevel=79 exports Public (0) + Context (25) only; Level-80 Vault stays local!
 	expDefault, domDefault, rawDefault, err := svcA.ExportOwnerSyncCapsuleFiltered(ctx, shard, "main", "", 79)
 	if err != nil {
 		t.Fatalf("ExportOwnerSyncCapsuleFiltered(79): %v", err)
@@ -45,7 +45,7 @@ func TestOwnerSyncFilteredExcludesTier80ByDefaultAndRejectsForcedInboundL80(t *t
 		t.Fatalf("unexpected filtered export summary: %+v", expDefault)
 	}
 	if strings.Contains(string(rawDefault), "payroll escrow") {
-		t.Fatal("Locked Vault L80 plaintext leaked into maxLevel=79 sync capsule!")
+		t.Fatal("Vault L80 plaintext leaked into maxLevel=79 sync capsule!")
 	}
 
 	impDefault, err := svcB.ImportOwnerSyncCapsuleFiltered(ctx, rawDefault, shard, domDefault, 79)

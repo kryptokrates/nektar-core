@@ -49,7 +49,7 @@ func TestMemoryPacketMultiHopMixedAuthorAndTamperProofOrigin(t *testing.T) {
 	bobPub := strings.ToLower(bob.commitAuthorPubHex(ctx))
 	carolPub := strings.ToLower(carol.commitAuthorPubHex(ctx))
 
-	// Alice writes a private parent (Working Memory) and a public derived note referencing it.
+	// Alice writes a private parent (Context Access Level) and a public derived fragment referencing it.
 	parentRec, err := alice.Remember(ctx, RememberInput{
 		Shard: "alice/work", Path: "private-parent.md",
 		Text: "Internal root cause note", Level: DefaultPrivateNoteLevel,

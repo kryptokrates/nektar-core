@@ -320,11 +320,6 @@ func (h *peerPushHub) Offer(topics []string, atomicBEEF []byte) {
 	h.OfferWithHopAndRelay(topics, atomicBEEF, defaultMaxPushHops-1, nil, "", "")
 }
 
-// OfferWithHop enqueues an admitted carrier non-blockingly for bounded multi-hop cross-Hub push replication.
-func (h *peerPushHub) OfferWithHop(topics []string, atomicBEEF []byte, nextTTL int, visited []string, excludePeer string) {
-	h.OfferWithHopAndRelay(topics, atomicBEEF, nextTTL, visited, excludePeer, "")
-}
-
 // OfferWithHopAndRelay enqueues an admitted carrier plus any sender-funded X-Nektar-Relay-Bounty sidecar header.
 func (h *peerPushHub) OfferWithHopAndRelay(topics []string, atomicBEEF []byte, nextTTL int, visited []string, excludePeer, relayBountyHdr string) {
 	if h == nil || len(topics) == 0 || len(atomicBEEF) == 0 || nextTTL < 0 {

@@ -796,7 +796,7 @@ func finalizeReceiptVerificationVerdict(rcp *reasoning.Receipt, out *ReceiptVeri
 			out.LatencyNote = "Anchor transaction is broadcast to the network; awaiting block confirmation."
 		default:
 			out.Finality = "local_signed"
-			out.LatencyNote = "Locally signed only; awaiting 5-minute undo grace window and/or 20-second Hub timestamping batch (not yet settled on BSV)."
+			out.LatencyNote = "Locally signed only; awaiting 5-minute undo grace window and/or 20-second Hub Clock Anchoring batch (not yet settled on BSV)."
 		}
 	}
 	if !out.OK && out.Finality == "" && strings.Contains(strings.ToLower(out.Reason), "pow") {

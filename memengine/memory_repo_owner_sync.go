@@ -40,8 +40,8 @@ func (s *Service) ExportOwnerSyncCapsule(
 }
 
 // ExportOwnerSyncCapsuleFiltered packages a full or incremental (`sinceCommit..head`) personal sync archive (.zip)
-// capped at `maxLevel` (e.g. `maxLevel = 79` syncs Public + Working Memory while emitting hash-preserving BlobStubs
-// and excluding Level >= 80 Locked Vault fragments; `maxLevel >= 100` includes Locked Vault notes).
+// capped at `maxLevel` (e.g. `maxLevel = 79` syncs Public + Context while emitting hash-preserving BlobStubs
+// and excluding Level >= 80 Vault fragments; `maxLevel >= 100` includes Vault fragments).
 func (s *Service) ExportOwnerSyncCapsuleFiltered(
 	ctx context.Context,
 	repo, branch, sinceCommit string,
@@ -200,7 +200,7 @@ func (s *Service) resealSyncedFragment(
 }
 
 // ImportOwnerSyncCapsuleFiltered verifies and imports a peer-device sync capsule while enforcing `maxLevel`
-// fail-closed on inbound fragments (so a device that did not opt into Locked Vault sync rejects Level >= 80 items).
+// fail-closed on inbound fragments (so a device that did not opt into Vault sync rejects Level >= 80 items).
 func (s *Service) ImportOwnerSyncCapsuleFiltered(
 	ctx context.Context,
 	raw []byte,

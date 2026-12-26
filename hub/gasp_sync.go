@@ -181,29 +181,6 @@ func (n *Node) SyncFromPeer(ctx context.Context, peerOrigin string) (SyncResult,
 	return res, firstErr
 }
 
-// SyncTopicFromPeerSince runs a targeted BRC-88 GASP catch-up round for a single independent-UTXO
-// topic (e.g. `tm_bbox_<office>`) from peerOrigin, advancing the stored cursor to at least minSince
-// first when no prior cursor exists so newly spawned edge replicas avoid backfilling months of history.
-func (n *Node) SyncTopicFromPeerSince(ctx context.Context, peerOrigin, topic string, minSince float64) (SyncResult, error) {
-	peer := strings.TrimRight(strings.TrimSpace(peerOrigin), "/")
-	topic = strings.TrimSpace(topic)
-	res := SyncResult{Peer: peer}
-	if n == nil || peer == "" || topic == "" || isReplayOnlyTopic(topic) || n.oeStore == nil || n.oeEngine == nil {
-		return res, nil
-	}
-	if minSince > 0 {
-		cur, err := n.oeStore.GetLastInteraction(ctx, peer, topic)
-		if err != nil || cur < minSince {
-			_ = n.oeStore.UpdateLastInteraction(ctx, peer, topic, minSince)
-		}
-	}
-	_, err := n.pullTopicGASP(ctx, peer, topic, &res)
-	if err == nil {
-		n.lastGASPSyncUnix.Store(time.Now().Unix())
-	}
-	return res, err
-}
-
 func (n *Node) loadReplayCursors(path string) {
 	raw, err := os.ReadFile(path)
 	if err != nil || len(raw) == 0 {

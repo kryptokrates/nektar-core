@@ -2,7 +2,6 @@ package hub
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -16,19 +15,13 @@ import (
 	bmodule "github.com/lightwebinc/bcommon/module"
 	bdnsmod "github.com/lightwebinc/bdns/module"
 	"github.com/lightwebinc/bdns/zonerec"
-	bstoremod "github.com/lightwebinc/bstore/module"
-	"github.com/lightwebinc/bstore/storerec"
 	bwebmod "github.com/lightwebinc/bweb/module"
 	"github.com/lightwebinc/bweb/siterec"
 	oespv "github.com/lightwebinc/overlay-bridge/pkg/spv"
-	oemodule "github.com/lightwebinc/overlay-engine/pkg/module"
 	"github.com/lightwebinc/shard-common/interest"
 	"github.com/lightwebinc/teranode-bridge/registry"
 	"log"
 	"net/netip"
-	"os"
-	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -120,7 +113,7 @@ func (n *Node) submit(ctx context.Context, rawBEEF []byte, topics []string, skip
 	ectx = bmodule.WithSubmission(ectx, rawBEEF)
 	ectx = bstack.WithParsedMarketTx(ectx, linked, txid)
 
-	var pcs [4]oemodule.Prechecker
+	var pcs [4]bmodule.Prechecker
 	pcSlice := pcs[:0]
 	n.mu.RLock()
 	for _, t := range cleanTopics {
@@ -186,7 +179,7 @@ func (n *Node) submit(ctx context.Context, rawBEEF []byte, topics []string, skip
 		if errors.Is(err, bstack.ErrMarketTakedown) {
 			return nil, fmt.Errorf("%w: %w", ErrHubTakedown, err)
 		}
-		var rf oemodule.Refusal
+		var rf bmodule.Refusal
 		switch {
 		case errors.Is(err, engine.ErrUnknownTopic):
 			return nil, fmt.Errorf("%w: %w", ErrHubRefused, err)
@@ -345,7 +338,7 @@ func (n *Node) resolveTopicManager(topic string) (bmodule.TopicManager, bool) {
 			n.dynTopicSeen[topic] = time.Now()
 		}
 		if n.oeEngine != nil {
-			n.oeEngine.RegisterTopicManager(topic, oemodule.TopicManager(dyn))
+			n.oeEngine.RegisterTopicManager(topic, oeTopicManager(dyn))
 		}
 	}
 	return dyn, true
@@ -409,7 +402,7 @@ func (n *Node) RegisterBdnsZone(ctx context.Context, zone [32]byte) (string, err
 	}
 	n.topics[topic] = tm
 	n.restoreTopics[zonerec.LookupService] = append(n.restoreTopics[zonerec.LookupService], topic)
-	n.oeEngine.RegisterTopicManager(topic, oemodule.TopicManager(tm))
+	n.oeEngine.RegisterTopicManager(topic, oeTopicManager(tm))
 	ls := n.bdnsMounted.LS
 	n.mu.Unlock()
 
@@ -443,10 +436,10 @@ func (n *Node) RegisterBwebSite(ctx context.Context, site [32]byte) (string, err
 	n.bwebSites = nextSites
 	n.mountModule(m.Module)
 	for t, tm := range m.Module.Topics {
-		n.oeEngine.RegisterTopicManager(t, oemodule.TopicManager(tm))
+		n.oeEngine.RegisterTopicManager(t, oeTopicManager(tm))
 	}
 	for name, ls := range m.Module.Lookups {
-		n.oeEngine.RegisterLookupService(name, wrapTopicScopedLookup(name, oemodule.LookupService(ls)))
+		n.oeEngine.RegisterLookupService(name, wrapTopicScopedLookup(name, oeLookupService(ls)))
 	}
 	topicsToRestore := append([]string(nil), n.restoreTopics[siterec.LookupService]...)
 	ls := m.LS
@@ -464,91 +457,6 @@ func (n *Node) RegisterBwebSite(ctx context.Context, site [32]byte) (string, err
 		}
 	}
 	return topic, nil
-}
-
-// RegisterBstoreBucket dynamically mounts a bstore bucket and served chain (<bucket>|<owner>|<id>)
-// onto tm_bstore_<bucket>, ls_bstore, and Engine so object/list queries return verifiable proofs.
-func (n *Node) RegisterBstoreBucket(ctx context.Context, bucket string, ownerPub []byte, bucketID [32]byte) error {
-	if n == nil {
-		return errors.New("hub: nil node")
-	}
-	bucket = strings.TrimSpace(bucket)
-	if err := storerec.CheckBucket(bucket); err != nil {
-		return fmt.Errorf("hub: invalid bstore bucket %q: %w", bucket, err)
-	}
-	if len(ownerPub) != 33 {
-		return errors.New("hub: RegisterBstoreBucket requires 33-byte compressed owner pubkey")
-	}
-	servedKey := bucket + "|" + hex.EncodeToString(ownerPub) + "|" + hex.EncodeToString(bucketID[:])
-
-	n.mu.Lock()
-	hasBucket := slices.Contains(n.bstoreBuckets, bucket)
-	hasServed := slices.Contains(n.bstoreServed, servedKey)
-	if hasBucket && hasServed {
-		n.mu.Unlock()
-		return nil
-	}
-	nextBuckets := append([]string(nil), n.bstoreBuckets...)
-	if !hasBucket {
-		nextBuckets = append(nextBuckets, bucket)
-	}
-	nextServed := append([]string(nil), n.bstoreServed...)
-	if !hasServed {
-		nextServed = append(nextServed, servedKey)
-	}
-	stDir := n.bstoreStateDir
-	if stDir == "" {
-		stDir = filepath.Join(n.dataDir, "state", "bstore")
-		_ = os.MkdirAll(stDir, 0o700)
-		n.bstoreStateDir = stDir
-	}
-	oldMod := n.bstoreMounted
-	if oldMod != nil {
-		_ = oldMod.Close()
-	}
-	bsCfg := &bstoremod.Config{
-		Buckets:        nextBuckets,
-		Served:         nextServed,
-		StateDir:       stDir,
-		KeepDays:       bstoremod.FloorKeepDays,
-		PendingDays:    bstoremod.FloorPendingDays,
-		OtherHours:     bstoremod.FloorOtherHours,
-		MaxBEEF:        storerec.DefaultMaxBEEF,
-		MaxSweepInputs: storerec.DefaultMaxSweepInputs,
-		JournalSync:    bstoremod.DefaultJournalSyncMs * time.Millisecond,
-	}
-	m, err := bstoremod.Mount(n.host, bsCfg, nil, nil, n.tracker, nil)
-	if err != nil {
-		n.mu.Unlock()
-		return fmt.Errorf("hub: remount bstore for %s: %w", bucket, err)
-	}
-	n.bstoreMounted = m
-	n.bstoreBuckets = nextBuckets
-	n.bstoreServed = nextServed
-	n.mountModule(m.Module)
-	n.modClosers = append(n.modClosers, m)
-	for t, tm := range m.Module.Topics {
-		n.oeEngine.RegisterTopicManager(t, oemodule.TopicManager(tm))
-	}
-	for name, ls := range m.Module.Lookups {
-		n.oeEngine.RegisterLookupService(name, wrapTopicScopedLookup(name, oemodule.LookupService(ls)))
-	}
-	topicsToRestore := append([]string(nil), n.restoreTopics[storerec.LookupService]...)
-	ls := m.LS
-	n.mu.Unlock()
-
-	var rows []bmodule.Output
-	for _, tp := range topicsToRestore {
-		if tpRows, rErr := n.loadOverlayTopicRows(ctx, tp); rErr == nil {
-			rows = append(rows, tpRows...)
-		}
-	}
-	if ls != nil {
-		if _, rErr := ls.Restore(ctx, rows, &oeRestoreSeam{st: n.oeStore}); rErr != nil {
-			log.Printf("hub: restore ls_bstore after RegisterBstoreBucket(%s): %v", bucket, rErr)
-		}
-	}
-	return nil
 }
 
 func (n *Node) initFabricServer(cfg Config, getenv func(string) string) error {

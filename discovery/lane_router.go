@@ -20,6 +20,7 @@ const maxLaneRouterEntries = 512
 type hubTopicCacheEntry struct {
 	topics        map[string]bool
 	etag          string
+	manifestETag  string
 	udpAddr       string
 	publishAddr   string
 	transportMode string
@@ -204,25 +205,41 @@ func (r *hubLaneRouter) fetchHostMetadata(ctx context.Context, client *http.Clie
 			out.etag = etag
 		}
 	}
-	if mfTopics, udpAddr, pubAddr, tMode, bsURL, ok := fetchManifestCapabilities(ctx, client, hostURL); ok {
+	if mc, ok := fetchManifestCapabilities(ctx, client, hostURL, prev.manifestETag); ok {
 		gotAny = true
-		if len(out.topics) == 0 && len(mfTopics) > 0 {
-			out.topics = mfTopics
-		}
-		if udpAddr != "" {
-			out.udpAddr = udpAddr
-		}
-		if pubAddr != "" {
-			out.publishAddr = pubAddr
-		}
-		if tMode != "" {
-			out.transportMode = tMode
-		}
-		if bsURL != "" {
-			out.bstoreURL = bsURL
-		}
+		applyManifestCaps(&out, mc)
 	}
 	return out, gotAny
+}
+
+type manifestCaps struct {
+	topics        map[string]bool
+	etag          string
+	udpAddr       string
+	publishAddr   string
+	transportMode string
+	bstoreURL     string
+}
+
+func applyManifestCaps(out *hubTopicCacheEntry, mc manifestCaps) {
+	if mc.etag != "" {
+		out.manifestETag = mc.etag
+	}
+	if len(out.topics) == 0 && len(mc.topics) > 0 {
+		out.topics = mc.topics
+	}
+	if mc.udpAddr != "" {
+		out.udpAddr = mc.udpAddr
+	}
+	if mc.publishAddr != "" {
+		out.publishAddr = mc.publishAddr
+	}
+	if mc.transportMode != "" {
+		out.transportMode = mc.transportMode
+	}
+	if mc.bstoreURL != "" {
+		out.bstoreURL = mc.bstoreURL
+	}
 }
 
 func fetchTopicManagersETag(ctx context.Context, client *http.Client, hostURL, prevETag string) (map[string]bool, string, bool) {
@@ -262,30 +279,44 @@ func fetchTopicManagersETag(ctx context.Context, client *http.Client, hostURL, p
 	return topics, resp.Header.Get("ETag"), len(topics) > 0
 }
 
-func fetchManifestCapabilities(ctx context.Context, client *http.Client, hostURL string) (topics map[string]bool, udpAddr, publishAddr, transportMode, bstoreURL string, ok bool) {
+func fetchManifestCapabilities(ctx context.Context, client *http.Client, hostURL, prevETag string) (manifestCaps, bool) {
 	fCtx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 	defer cancel()
 	req, err := http.NewRequestWithContext(fCtx, http.MethodGet, strings.TrimRight(hostURL, "/")+"/manifest.json", nil)
 	if err != nil {
-		return nil, "", "", "", "", false
+		return manifestCaps{}, false
+	}
+	if prevETag != "" {
+		req.Header.Set("If-None-Match", prevETag)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, "", "", "", "", false
+		return manifestCaps{}, false
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified {
+		return manifestCaps{etag: prevETag}, true
+	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", "", "", "", false
+		return manifestCaps{}, false
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
 	if err != nil {
-		return nil, "", "", "", "", false
+		return manifestCaps{}, false
 	}
+	mc, ok := parseManifestCapsBody(body, hostURL)
+	mc.etag = resp.Header.Get("ETag")
+	return mc, ok
+}
+
+func parseManifestCapsBody(body []byte, hostURL string) (manifestCaps, bool) {
+	var mc manifestCaps
+	var ok bool
 	if mf, pErr := resolve.ParseManifest(body); pErr == nil && mf != nil && len(mf.Overlays) > 0 {
-		topics = make(map[string]bool, len(mf.Overlays))
+		mc.topics = make(map[string]bool, len(mf.Overlays))
 		for k := range mf.Overlays {
 			if strings.HasPrefix(k, "tm_") {
-				topics[k] = true
+				mc.topics[k] = true
 			}
 		}
 		ok = true
@@ -305,28 +336,25 @@ func fetchManifestCapabilities(ctx context.Context, client *http.Client, hostURL
 			} `json:"nektar"`
 		} `json:"metanet"`
 	}
-	if json.Unmarshal(body, &ext) == nil {
-		if ext.Metanet.BRC223 != nil {
-			udpAddr = strings.TrimSpace(ext.Metanet.BRC223.UDPAddr)
-			publishAddr = strings.TrimSpace(ext.Metanet.BRC223.PublishAddr)
-			if udpAddr != "" || publishAddr != "" {
-				ok = true
-			}
-		}
-		if ext.Metanet.Bstore != nil {
-			bstoreURL = strings.TrimSpace(ext.Metanet.Bstore.URL)
-			if bstoreURL == "" && strings.TrimSpace(ext.Metanet.Bstore.DefaultBucket) != "" {
-				bstoreURL = strings.TrimRight(hostURL, "/")
-			}
-			if bstoreURL != "" {
-				ok = true
-			}
-		}
-		if ext.Metanet.Nektar != nil {
-			transportMode = strings.TrimSpace(ext.Metanet.Nektar.TransportMode)
-		}
+	if json.Unmarshal(body, &ext) != nil {
+		return mc, ok
 	}
-	return topics, udpAddr, publishAddr, transportMode, bstoreURL, ok
+	if ext.Metanet.BRC223 != nil {
+		mc.udpAddr = strings.TrimSpace(ext.Metanet.BRC223.UDPAddr)
+		mc.publishAddr = strings.TrimSpace(ext.Metanet.BRC223.PublishAddr)
+		ok = ok || mc.udpAddr != "" || mc.publishAddr != ""
+	}
+	if ext.Metanet.Bstore != nil {
+		mc.bstoreURL = strings.TrimSpace(ext.Metanet.Bstore.URL)
+		if mc.bstoreURL == "" && strings.TrimSpace(ext.Metanet.Bstore.DefaultBucket) != "" {
+			mc.bstoreURL = strings.TrimRight(hostURL, "/")
+		}
+		ok = ok || mc.bstoreURL != ""
+	}
+	if ext.Metanet.Nektar != nil {
+		mc.transportMode = strings.TrimSpace(ext.Metanet.Nektar.TransportMode)
+	}
+	return mc, ok
 }
 
 // DiscoverBstoreProviders inspects active Hubs' BRC-180 /manifest.json (cached) and returns all advertised metanet.bstore URLs.

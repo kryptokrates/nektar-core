@@ -7,7 +7,6 @@ import (
 	"github.com/lightwebinc/bcommon/cbor"
 
 	"github.com/kryptokrates/nektar-core/core"
-
 	"github.com/kryptokrates/nektar-core/protocol"
 )
 

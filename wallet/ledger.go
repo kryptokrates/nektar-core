@@ -110,7 +110,7 @@ func (e *Engine) ExportLedger(ctx context.Context, metaByTx map[string]LedgerTxC
 			continue
 		}
 
-		direction := "in"
+		var direction string
 		var gross uint64
 		var fee uint64
 		var netSats int64

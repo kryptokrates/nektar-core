@@ -127,6 +127,7 @@ type HubConfig struct {
 	MaxTopicsPerSender int             // default 512
 	MaxSenders         int             // default 4096
 	Logger             *slog.Logger
+	Authorizer         interest.Authorizer // optional BRC-223 v1 BRC-77 signature + proof authorizer
 	OnTopicInterest    func(topic interest.TopicID, live bool)
 }
 
@@ -294,6 +295,7 @@ func StartHubInterestServer(parentCtx context.Context, cfg HubConfig) (*HubInter
 	}
 	rcv := interest.NewReceiver(interest.ReceiverConfig{
 		Policy:             pol,
+		Authorizer:         cfg.Authorizer,
 		OnDelivery:         dist.Route,
 		Lifetimes:          interest.DefaultLifetimes,
 		MaxTopicsPerSender: cfg.MaxTopicsPerSender,
@@ -382,6 +384,7 @@ type SubscriberConfig struct {
 	AdvertiseAddr  netip.Addr
 	Bus            *eventbus.Bus
 	OnObject       func(ctx context.Context, ev DeliveryEvent)
+	Sign           func(signed []byte) ([]byte, error) // optional BRC-223 Wire v1 BRC-77 signer (`bcommon/interestsig.Signer`)
 	Logger         *slog.Logger
 }
 
@@ -477,6 +480,7 @@ func StartSubscriber(parentCtx context.Context, cfg SubscriberConfig) (*Subscrib
 	cli := interest.NewClient(interest.ClientConfig{
 		SenderID:  interest.NewSenderID(label),
 		Upstreams: cfg.Upstreams,
+		Sign:      cfg.Sign,
 	})
 
 	ctx, cancel := context.WithCancel(parentCtx)
@@ -503,9 +507,6 @@ func StartSubscriber(parentCtx context.Context, cfg SubscriberConfig) (*Subscrib
 	}()
 	return sub, nil
 }
-
-// DeliveryAddr returns the local TCP `AddrPort` advertised in BRC-223 `ExtDelivery`.
-func (s *Subscriber) DeliveryAddr() netip.AddrPort { return s.deliverAddr }
 
 // Client returns the underlying BRC-223 `interest.Client` for status/sync telemetry.
 func (s *Subscriber) Client() *interest.Client { return s.cli }
@@ -850,14 +851,6 @@ func (s *LanRelayServer) PublishAddr() netip.AddrPort { return s.pubAddr }
 // Relay returns the underlying Lightweb `interest-relay/relay.Relay`.
 func (s *LanRelayServer) Relay() *relay.Relay { return s.rel }
 
-// PublishStats returns publish server telemetry (zero value if disabled).
-func (s *LanRelayServer) PublishStats() publish.Stats {
-	if s == nil || s.pub == nil {
-		return publish.Stats{}
-	}
-	return s.pub.Stats()
-}
-
 // Fanout copies a BRC-149 delivery record to downstream hosts routed for any of topics, skipping skip.
 func (s *LanRelayServer) Fanout(topics []string, beef []byte, skip netip.Addr) int {
 	if s == nil || s.rel == nil || s.rel.Distributor() == nil {
@@ -894,23 +887,8 @@ func (s *LanRelayServer) Close() error {
 }
 
 // PublishRecordToAddr writes a single BRC-149 submission record (objfmt.EncodeBEEFRecord)
-// over TCP to an `interest-relay/publish` or edge ingress endpoint.
+// over a pooled persistent TCP connection to an `interest-relay/publish` or edge ingress endpoint,
+// automatically redialing once if an idle socket closed.
 func PublishRecordToAddr(ctx context.Context, addr string, topics []string, beef []byte) error {
-	rec, _, err := EncodeSubmissionRecord(topics, beef)
-	if err != nil {
-		return err
-	}
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "tcp", strings.TrimSpace(addr))
-	if err != nil {
-		return fmt.Errorf("fabric: dial publish %s: %w", addr, err)
-	}
-	defer func() { _ = conn.Close() }()
-	if dl, ok := ctx.Deadline(); ok {
-		_ = conn.SetWriteDeadline(dl)
-	}
-	if _, err := conn.Write(rec); err != nil {
-		return fmt.Errorf("fabric: write BRC-149 submission record: %w", err)
-	}
-	return nil
+	return defaultPublishPool.Publish(ctx, addr, topics, beef)
 }

@@ -718,6 +718,130 @@ func TestMigrateLegacyWalletJSON(t *testing.T) {
 	}
 }
 
+func TestBalanceBreakdownInternalizedVsFundingAndCustomBaskets(t *testing.T) {
+	ctx := context.Background()
+	tc := testchain.New(1)
+	var tcMu sync.Mutex
+
+	sender := newTestEngine(t, tc, &tcMu, t.TempDir(), nil)
+	defer sender.Close()
+	seedTestEngine(t, tc, &tcMu, sender, 3)
+
+	recv := newTestEngine(t, tc, &tcMu, t.TempDir(), nil)
+	defer recv.Close()
+
+	// 1. External P2PKH funding deposit imported via ImportBEEF.
+	p2pkhSend, err := sender.Send(ctx, SendArgs{
+		ToAddress:   recv.FundAddress(),
+		Satoshis:    12_000,
+		Description: "direct P2PKH deposit",
+	})
+	if err != nil {
+		t.Fatalf("sender P2PKH send: %v", err)
+	}
+	if _, err := recv.ImportBEEF(ctx, p2pkhSend.BEEF); err != nil {
+		t.Fatalf("recv ImportBEEF: %v", err)
+	}
+	bal1, err := recv.Balance(ctx)
+	if err != nil {
+		t.Fatalf("recv Balance 1: %v", err)
+	}
+	if bal1.FundingSats != 12_000 || bal1.FundingCount != 1 || bal1.ImportedLifetimeSats != 12_000 || bal1.InternalizedSats != 0 {
+		t.Fatalf("unexpected P2PKH funding balance breakdown: %+v", bal1)
+	}
+
+	// 2. Two BRC-29 InternalizeAction payments (4,000 + 2,500 sats).
+	for _, amt := range []uint64{4_000, 2_500} {
+		brcSend, sErr := sender.Send(ctx, SendArgs{
+			ToIdentityKey: recv.IdentityPubHex(),
+			Satoshis:      amt,
+			Description:   "brc29 payment",
+		})
+		if sErr != nil {
+			t.Fatalf("sender BRC-29 send(%d): %v", amt, sErr)
+		}
+		if _, iErr := recv.InternalizeAction(ctx, sdkwallet.InternalizeActionArgs{
+			Tx: brcSend.BEEF,
+			Outputs: []sdkwallet.InternalizeOutput{{
+				OutputIndex: brcSend.OutputIndex,
+				Protocol:    sdkwallet.InternalizeProtocolWalletPayment,
+				PaymentRemittance: &sdkwallet.Payment{
+					DerivationPrefix:  mustB64Decode(t, brcSend.DerivationPrefix),
+					DerivationSuffix:  mustB64Decode(t, brcSend.DerivationSuffix),
+					SenderIdentityKey: mustParsePubKey(t, brcSend.SenderIdentityKey),
+				},
+			}},
+			Description: "internalize brc29",
+		}, "nektar-test"); iErr != nil {
+			t.Fatalf("recv InternalizeAction(%d): %v", amt, iErr)
+		}
+	}
+
+	// 3. One custom non-spending basket insertion (700 sats into "badges").
+	_, customLock := randomTestAddress(t)
+	customAct, err := sender.CreateAction(ctx, sdkwallet.CreateActionArgs{
+		Description: "mint badge",
+		Outputs: []sdkwallet.CreateActionOutput{{
+			LockingScript:     *customLock,
+			Satoshis:          700,
+			OutputDescription: "badge output",
+		}},
+	}, "nektar-test")
+	if err != nil {
+		t.Fatalf("sender CreateAction custom: %v", err)
+	}
+	if _, err := recv.InternalizeAction(ctx, sdkwallet.InternalizeActionArgs{
+		Tx: customAct.Tx,
+		Outputs: []sdkwallet.InternalizeOutput{{
+			OutputIndex: 0,
+			Protocol:    sdkwallet.InternalizeProtocolBasketInsertion,
+			InsertionRemittance: &sdkwallet.BasketInsertion{
+				Basket: "badges",
+				Tags:   []string{"vip"},
+			},
+		}},
+		Description: "insert badge",
+	}, "nektar-test"); err != nil {
+		t.Fatalf("recv InternalizeAction basket insertion: %v", err)
+	}
+
+	bal2, err := recv.Balance(ctx)
+	if err != nil {
+		t.Fatalf("recv Balance 2: %v", err)
+	}
+	if bal2.InternalizedSats != 6_500 || bal2.InternalizedCount != 2 {
+		t.Fatalf("expected unspent InternalizedSats=6500 (2 coins), got %+v", bal2)
+	}
+	if bal2.InternalizedLifetimeSats != 6_500 || bal2.InternalizedActionCount != 3 {
+		t.Fatalf("expected InternalizedLifetimeSats=6500 across 3 InternalizeAction calls, got %+v", bal2)
+	}
+	if bal2.CustomCount != 1 || bal2.CustomSats != 700 {
+		t.Fatalf("expected CustomCount=1 CustomSats=700, got %+v", bal2)
+	}
+	if bal2.SpendableSats != 18_500 {
+		t.Fatalf("expected SpendableSats=18500 (12000 P2PKH + 6500 BRC-29), got %+v", bal2)
+	}
+
+	// 4. Sweep all spendable funds: unspent InternalizedSats drops to 0 while lifetime internalized history persists!
+	extAddr, _ := randomTestAddress(t)
+	if _, err := recv.Sweep(ctx, SweepArgs{ToAddress: extAddr}); err != nil {
+		t.Fatalf("recv Sweep: %v", err)
+	}
+	bal3, err := recv.Balance(ctx)
+	if err != nil {
+		t.Fatalf("recv Balance 3: %v", err)
+	}
+	if bal3.SpendableSats != 0 || bal3.InternalizedSats != 0 || bal3.InternalizedCount != 0 {
+		t.Fatalf("expected 0 unspent InternalizedSats after sweep, got %+v", bal3)
+	}
+	if bal3.InternalizedLifetimeSats != 6_500 || bal3.InternalizedActionCount != 3 || bal3.ImportedLifetimeSats != 12_000 {
+		t.Fatalf("expected lifetime internalized/imported totals preserved after sweep, got %+v", bal3)
+	}
+	if bal3.CustomCount != 1 || bal3.CustomSats != 700 {
+		t.Fatalf("expected custom basket output preserved across spending sweep, got %+v", bal3)
+	}
+}
+
 func BenchmarkWalletCreateActionParallel(b *testing.B) {
 	ctx := context.Background()
 	tc := testchain.New(1)

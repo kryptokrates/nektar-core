@@ -24,7 +24,7 @@ type Fragment struct {
 	CommitHash     []byte     `json:"commitHash,omitempty"`     // 32B Git CommitObject hash bound into LeafV3
 	TransitionHash []byte     `json:"transitionHash,omitempty"` // 32B Automaton TransitionRecord hash bound into LeafV3
 	RecordClass    string     `json:"recordClass,omitempty"`    // fragment | trace (bound in Leaf v3)
-	Level          int        `json:"level,omitempty"`          // Access Zone 0..100 (bound in Leaf v3)
+	Level          int        `json:"level,omitempty"`          // Access Level 0..100 in Access Lattice (bound in Leaf v3)
 	Public         bool       `json:"public,omitempty"`         // explicit public flag (bound in Leaf v3)
 	Tainted        bool       `json:"tainted,omitempty"`        // taint flag (bound in Leaf v3)
 	Distilled      bool       `json:"distilled,omitempty"`      // distilled flag (bound in Leaf v3)

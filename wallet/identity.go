@@ -28,12 +28,6 @@ type identityFile struct {
 	IdentityPub string `json:"identityPub,omitempty"`
 }
 
-// LoadOrCreateIdentity loads or atomically creates identity.json under dir.
-// When dir is empty, an ephemeral in-memory root key is returned.
-func LoadOrCreateIdentity(dir string) (*ec.PrivateKey, error) {
-	return LoadOrCreateIdentityForNetwork(dir, false)
-}
-
 // LoadOrCreateIdentityForNetwork loads an existing identity.json or atomically creates a new one
 // encoded with the canonical network WIF prefix (0x80 Mainnet vs 0xef Testnet/Regtest).
 func LoadOrCreateIdentityForNetwork(dir string, mainnet bool) (*ec.PrivateKey, error) {

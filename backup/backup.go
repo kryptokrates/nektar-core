@@ -318,12 +318,12 @@ func (m *Manager) ConfigureLocalDir(ctx context.Context, dir string, interval ti
 	return stCopy, nil
 }
 
-// DefaultOnlyMeBackupDebounce is the coalesced delay after a Locked Vault (wire >= 80) commit
+// DefaultOnlyMeBackupDebounce is the coalesced delay after a Vault Access Level (wire >= 80) commit
 // before running an automated WAL-safe encrypted tar.zst backup when a Sink is configured.
 const DefaultOnlyMeBackupDebounce = 60 * time.Second
 
 // NotifyUrgentCommit schedules a debounced encrypted backup snapshot after high-value commits
-// (such as Locked Vault fragments siphoned off disk) when a backup Sink is configured.
+// (such as Vault Access Level fragments siphoned off disk) when a backup Sink is configured.
 func (m *Manager) NotifyUrgentCommit(ctx context.Context, debounce time.Duration) {
 	if m == nil {
 		return

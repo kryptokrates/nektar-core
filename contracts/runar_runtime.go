@@ -288,20 +288,3 @@ func BuildStatelessLockingScript(art *FullArtifact, ctorArgs []any) (*script.Scr
 	return &s, nil
 }
 
-// BuildStatefulLockingScript builds <patchedCodePart> OP_RETURN <serializedState> for a StatefulSmartContract.
-func BuildStatefulLockingScript(art *FullArtifact, ctorArgs []any, state map[string]any) (*script.Script, error) {
-	code, err := BuildCodePart(art, ctorArgs)
-	if err != nil {
-		return nil, err
-	}
-	stateBytes, err := SerializeStateFields(art.StateFields, state)
-	if err != nil {
-		return nil, err
-	}
-	full := make([]byte, 0, len(code)+1+len(stateBytes))
-	full = append(full, code...)
-	full = append(full, 0x6a) // OP_RETURN
-	full = append(full, stateBytes...)
-	s := script.Script(full)
-	return &s, nil
-}

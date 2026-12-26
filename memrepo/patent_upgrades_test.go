@@ -309,7 +309,7 @@ func TestPatentItem2SubFragmentLockRedactionInMemoryPacket(t *testing.T) {
 		t.Fatalf("PopulatePacketOriginsAndHops: %v", err)
 	}
 
-	// Export with maxZone = 25 (Working Memory): strip [!LOCK] (zone 80) plaintext & salt!
+	// Export with maxZone = 25 (Context Access Level): strip [!LOCK] (Vault level 80) plaintext & salt!
 	if err := RedactMemoryPacketAboveZone(pkt, core.AccessZoneWorkingMemory); err != nil {
 		t.Fatalf("RedactMemoryPacketAboveZone: %v", err)
 	}

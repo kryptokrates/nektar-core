@@ -403,11 +403,22 @@ func (t *WitnessedTracker) IsValidRootForHeight(ctx context.Context, root *chain
 	entry, err := t.fetchAndLinkHeaderShared(ctx, height)
 	if err != nil {
 		if errors.Is(err, headers.ErrUnknownHeight) {
-			return false, nil
+			return t.classifyUnknownHeight(ctx, height)
 		}
 		return false, err
 	}
 	return entry.hdr.MerkleRoot == *root, nil
+}
+
+func (t *WitnessedTracker) classifyUnknownHeight(ctx context.Context, height uint32) (bool, error) {
+	tip, err := t.CurrentHeight(ctx)
+	if err != nil {
+		return false, fmt.Errorf("%w: unknown height %d and tip unavailable: %w", ErrTrackerUnavailable, height, err)
+	}
+	if height > tip {
+		return false, fmt.Errorf("%w: block height %d ahead of witnessed tip %d", ErrTrackerUnavailable, height, tip)
+	}
+	return false, nil
 }
 
 func (t *WitnessedTracker) verifyRootAgainstCached(ctx context.Context, hit cachedHeader, root *chainhash.Hash, height uint32) (bool, error) {
@@ -422,7 +433,7 @@ func (t *WitnessedTracker) verifyRootAgainstCached(ctx context.Context, hit cach
 	fresh, reorgHandled, err := t.fetchAndLinkHeader(ctx, height, false)
 	if err != nil {
 		if errors.Is(err, headers.ErrUnknownHeight) {
-			return false, nil
+			return t.classifyUnknownHeight(ctx, height)
 		}
 		return false, err
 	}

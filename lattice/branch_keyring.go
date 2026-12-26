@@ -15,7 +15,7 @@ import (
 
 // BranchSubtreeGrant delegates keyless HD public-lineage verification and symmetric HKDF read
 // decryption strictly at or below a single DAG topic branch (US20220027905A1 + US10652014B2).
-// Ancestors, sibling branches, and Locked Vault (level >= 80) remain cryptographically unreachable.
+// Ancestors, sibling branches, and Vault Access Level (level >= 80) remain cryptographically unreachable.
 type BranchSubtreeGrant struct {
 	BranchPath     string `json:"branchPath"`
 	RootNodePubHex string `json:"rootNodePubHex"`

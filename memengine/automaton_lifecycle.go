@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/kryptokrates/nektar-core/core"
-	"github.com/kryptokrates/nektar-core/merkle"
 	"github.com/kryptokrates/nektar-core/protocol"
 	reasoning "github.com/kryptokrates/nektar-core/receipt"
 	"github.com/kryptokrates/nektar-core/store"
@@ -44,10 +43,10 @@ func (s *Service) verifyShardTransitionsAccepting(shard string, records []core.T
 	return nil
 }
 
-func (s *Service) computeShardTransitionMerkleRoot(shard string) string {
+func (s *Service) loadShardTransitions(shard string) []core.TransitionRecord {
 	rows, err := s.db.ListAllTransitions(shard)
 	if err != nil || len(rows) == 0 {
-		return ""
+		return nil
 	}
 	recs := make([]core.TransitionRecord, 0, len(rows))
 	for _, r := range rows {
@@ -55,11 +54,7 @@ func (s *Service) computeShardTransitionMerkleRoot(shard string) string {
 			recs = append(recs, dec)
 		}
 	}
-	root, err := merkle.ComputeTransitionMerkleRoot(recs)
-	if err != nil {
-		return ""
-	}
-	return core.ToHex(root)
+	return recs
 }
 
 func (s *Service) emitLifecycleTransition(ctx context.Context, shard string, sym core.AutomatonSymbol, inputDigest []byte, now int64, requireExisting bool) error {

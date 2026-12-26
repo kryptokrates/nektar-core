@@ -11,8 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bsv-blockchain/go-sdk/transaction"
-	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/lightwebinc/bbox/boxrec"
 	"github.com/lightwebinc/bcommon/carrier"
 
@@ -317,30 +315,3 @@ func EncodeNativeBboxReceipt(office, byPubHex string, envelopeTxIDs []string, cr
 	return rec.Encode()
 }
 
-// MintNativeBboxReceipt mints an unmineable LightBSV receipt carrier (`bbr\x01`) spending `(fundTx, vout)`.
-func MintNativeBboxReceipt(
-	ctx context.Context,
-	w sdkwallet.Interface,
-	office, byPubHex string,
-	envelopeTxIDs []string,
-	created uint64,
-	fundTx *transaction.Transaction,
-	vout uint32,
-) ([]byte, string, error) {
-	receiptCBOR, err := EncodeNativeBboxReceipt(office, byPubHex, envelopeTxIDs, created)
-	if err != nil {
-		return nil, "", err
-	}
-	carrierTx, err := carrier.Mint(ctx, w, Originator, boxrec.Params(), receiptCBOR, fundTx, vout)
-	if err != nil {
-		return nil, "", fmt.Errorf("bbox receipt carrier.Mint: %w", err)
-	}
-	if len(carrierTx.Inputs) > 0 && carrierTx.Inputs[0].SourceTransaction == nil {
-		carrierTx.Inputs[0].SourceTransaction = fundTx
-	}
-	beef, err := carrierTx.AtomicBEEF(false)
-	if err != nil {
-		return nil, "", err
-	}
-	return beef, carrierTx.TxID().String(), nil
-}

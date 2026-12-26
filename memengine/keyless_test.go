@@ -34,17 +34,17 @@ func TestNewKeylessRejectsLockedVaultAndHoldsNoMasterKey(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 
-	// 1. KeyRing carrying tier 80 (Locked Vault) MUST be rejected.
+	// 1. KeyRing carrying tier 80 (Vault Access Level) MUST be rejected.
 	lvKR := &lattice.KeyRing{
 		Scope: lattice.KeyRingScope{
 			Grants: []lattice.ClearanceGrantScope{{Shard: "main", AllowedTiers: []int{0, 25, 80}}},
 		},
 	}
 	if _, err := NewKeyless(db, nil, lvKR, stubRemoteSigner{}, Config{}); err == nil {
-		t.Fatal("SECURITY FAILURE: NewKeyless accepted a Locked Vault (tier 80) grant!")
+		t.Fatal("SECURITY FAILURE: NewKeyless accepted a Vault Access Level (tier 80) grant!")
 	}
 
-	// 2. Bounded Public + Working Memory KeyRing succeeds with zero master key.
+	// 2. Bounded Public + Context KeyRing succeeds with zero master key.
 	wmKR := &lattice.KeyRing{
 		Scope: lattice.KeyRingScope{
 			Grants: []lattice.ClearanceGrantScope{{Shard: "main", AllowedTiers: []int{0, 25}}},
@@ -52,7 +52,7 @@ func TestNewKeylessRejectsLockedVaultAndHoldsNoMasterKey(t *testing.T) {
 	}
 	svc, err := NewKeyless(db, nil, wmKR, stubRemoteSigner{}, Config{})
 	if err != nil {
-		t.Fatalf("NewKeyless Working Memory: %v", err)
+		t.Fatalf("NewKeyless Context: %v", err)
 	}
 	if svc.HasMasterKey() {
 		t.Fatal("keyless Service must report HasMasterKey() == false")
@@ -64,10 +64,10 @@ func TestNewKeylessRejectsLockedVaultAndHoldsNoMasterKey(t *testing.T) {
 		t.Fatal("keyless Service must hold nil port and nil master lattice manager")
 	}
 
-	// 3. openLatticeEnvelope refuses Locked Vault (tier 80) unconditionally in keyless mode.
+	// 3. openLatticeEnvelope refuses Vault Access Level (tier 80) unconditionally in keyless mode.
 	if _, err := svc.openLatticeEnvelope(context.Background(), &lattice.SealedEnvelope{Shard: "main", Epoch: 1, Level: 80}, openPlaintextOpts{
 		principal: ownerPrincipal(),
 	}); err == nil {
-		t.Fatal("SECURITY FAILURE: keyless openLatticeEnvelope allowed Locked Vault level 80!")
+		t.Fatal("SECURITY FAILURE: keyless openLatticeEnvelope allowed Vault Access Level 80!")
 	}
 }

@@ -548,27 +548,6 @@ func (w *Watchdog) ExecuteAutonomousSpend(fn func() error) error {
 	return err
 }
 
-// RecordSpendOutcome feeds an external autonomous spend or settlement result into the spend circuit breaker.
-func (w *Watchdog) RecordSpendOutcome(err error) {
-	if w == nil {
-		return
-	}
-	w.mu.Lock()
-	cb := w.spendBreaker
-	if err != nil {
-		w.consecutiveSpendErrs++
-	} else {
-		w.consecutiveSpendErrs = 0
-	}
-	w.mu.Unlock()
-	if cb == nil {
-		return
-	}
-	_, _ = cb.Execute(func() (struct{}, error) {
-		return struct{}{}, err
-	})
-}
-
 // RecordSlash records a dead-feed slashing or settlement dispute event.
 // When SlashBurstThreshold events accumulate inside BreakerWindow, autonomous spend pauses automatically.
 func (w *Watchdog) RecordSlash(sellerPub, reason string) {

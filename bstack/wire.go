@@ -450,22 +450,6 @@ func OntologyTopic(net, ontologyID string) string {
 	return fmt.Sprintf("tm_nektar_%s_ont_%s", NetTopicToken(net), alpha16)
 }
 
-// FeedTopic returns the BRC-87/BRC-148/149 encrypted broadcast topic `tm_nektar_<net>_feed_<alpha16>`
-// for a seller's live Grade S shard feed (1BSV Paper 006 §6, DEV-08: O(1) emit-once broadcast instead of O(N) SSE).
-func FeedTopic(net, sellerPubHex, shard string) string {
-	seller := strings.ToLower(strings.TrimSpace(sellerPubHex))
-	sh := strings.TrimSpace(shard)
-	if seller == "" || sh == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte("nektar:feed:v1:" + seller + ":" + sh))
-	alpha16, ok := encodeHexToAlpha16(hex.EncodeToString(sum[:8]))
-	if !ok {
-		return ""
-	}
-	return fmt.Sprintf("tm_nektar_%s_feed_%s", NetTopicToken(net), alpha16)
-}
-
 // TopicsForMarketAd returns the deduplicated static 16-shard BRC-87 market topics
 // (`tm_nektar_<main|test|reg>_<a..p>`) for a market artifact, placing the primary domain's
 // shard lane at index 0 so Hub restarts restore 100% of ls_nektar state from the 16 static lanes.

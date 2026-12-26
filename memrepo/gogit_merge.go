@@ -303,35 +303,6 @@ func mergePlaintextPath(res *ThreeWayMergeResult, p, normStrategy string, base, 
 	})
 }
 
-// ThreeWayMergeWithBase performs a line-level 3-way merge given an explicit base commit hash.
-// Shared by ThreeWayMergeTrees (LCA merge), RevertCommit (base=target, ours=head, theirs=parent),
-// and CherryPickCommit (base=parent, ours=head, theirs=target).
-// Encrypted files are preserved by TreeEntry (BlobHash + KeyedMeta) and never replaced with
-// ResolveBlobBytes placeholder JSON.
-//
-//nolint:revive // exported API signature
-func ThreeWayMergeWithBase(
-	proj *GoGitProjection,
-	baseCommitHash, oursCommitHash, theirsCommitHash string,
-	trees map[string]TreeObject,
-	blobs map[string]BlobObject,
-	objects bstack.ObjectStore,
-	resolutions map[string]string,
-	strategy string,
-) (*ThreeWayMergeResult, error) {
-	return threeWayMergeWithBaseAndRedacted(threeWayMergeArgs{
-		proj:             proj,
-		baseCommitHash:   baseCommitHash,
-		oursCommitHash:   oursCommitHash,
-		theirsCommitHash: theirsCommitHash,
-		trees:            trees,
-		blobs:            blobs,
-		objects:          objects,
-		resolutions:      resolutions,
-		strategy:         strategy,
-	})
-}
-
 type threeWayMergeArgs struct {
 	proj              *GoGitProjection
 	baseCommitHash    string

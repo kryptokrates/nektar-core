@@ -1,10 +1,14 @@
 package store
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kryptokrates/nektar-core/sqliteutil"
 )
 
 func TestRCA_StoreReceiptChainAndAtomicAnchorBinding(t *testing.T) {
@@ -172,8 +176,10 @@ func TestRCA_MigrateMarketDoesNotAdvanceVersionOnError(t *testing.T) {
 	if _, err := db.sql.Exec(`INSERT INTO payment_claims (txid, inputs_json, claimed_at) VALUES ('badtx', '{not-json-array', 1)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.migrateMarket(); err == nil {
-		t.Fatal("expected migrateMarket to fail closed on corrupt legacy payment_claims row")
+	if err := sqliteutil.RunAtomicMigrationTx(context.Background(), db.sql, "nektar.sqlite", latestStoreUserVersion, func(tx *sql.Tx) error {
+		return migrateMarketTx(tx, 0)
+	}); err == nil {
+		t.Fatal("expected migrateMarketTx to fail closed on corrupt legacy payment_claims row")
 	}
 	var ver int
 	if err := db.sql.QueryRow(`PRAGMA user_version`).Scan(&ver); err != nil {

@@ -84,13 +84,6 @@ type ctxKeyPreverifiedTx struct{}
 type ctxKeyAsyncBroadcast struct{}
 type ctxKeyAlreadyRelayed struct{}
 
-// WithAlreadyRelayed marks a context as carrying an incoming transaction already synchronously
-// relayed to the BSV network (e.g., via Payee-Broadcasts-Once RelayExternalTx), so InternalizeAction
-// skips firing a duplicate asynchronous Arcade POST.
-func WithAlreadyRelayed(ctx context.Context) context.Context {
-	return context.WithValue(ctx, ctxKeyAlreadyRelayed{}, true)
-}
-
 func isAlreadyRelayed(ctx context.Context) bool {
 	if ctx == nil {
 		return false
@@ -342,31 +335,37 @@ type OutputRecord struct {
 	ParentStatus       string   `json:"parentStatus,omitempty"`
 }
 
-// BalanceBreakdown gives full visibility into confirmed, unproven, reserved, and basketed UTXOs.
+// BalanceBreakdown gives full visibility into confirmed, unproven, reserved, internalized, and basketed UTXOs.
 type BalanceBreakdown struct {
-	ConfirmedSats     uint64 `json:"confirmedSats"`
-	UnprovenSats      uint64 `json:"unprovenSats"`
-	ReservedSats      uint64 `json:"reservedSats"`
-	TotalSats         uint64 `json:"totalSats"`
-	SpendableSats     uint64 `json:"spendableSats"`
-	DepthCappedSats   uint64 `json:"depthCappedSats"`
-	UTXOCount         int    `json:"utxoCount"`
-	SpendableCount    int    `json:"spendableCount"`
-	DepthCappedCount  int    `json:"depthCappedCount"`
-	FuelCount         int    `json:"fuelCount"`
-	FuelSats          uint64 `json:"fuelSats"`
-	ProvenFuelCount   int    `json:"provenFuelCount"`
-	UnprovenFuelCount int    `json:"unprovenFuelCount"`
-	ProvenFuelSats    uint64 `json:"provenFuelSats"`
-	ReserveCount      int    `json:"reserveCount"`
-	ReserveSats       uint64 `json:"reserveSats"`
-	DefaultCount      int    `json:"defaultCount"`
-	DefaultSats       uint64 `json:"defaultSats"`
-	FundingCount      int    `json:"fundingCount,omitempty"`
-	FundingSats       uint64 `json:"fundingSats,omitempty"`
-	CustomCount       int    `json:"customCount"`
-	MaxUnprovenDepth  int    `json:"maxUnprovenDepth"`
-	PendingTxCount    int    `json:"pendingTxCount"`
+	ConfirmedSats            uint64 `json:"confirmedSats"`
+	UnprovenSats             uint64 `json:"unprovenSats"`
+	ReservedSats             uint64 `json:"reservedSats"`
+	TotalSats                uint64 `json:"totalSats"`
+	SpendableSats            uint64 `json:"spendableSats"`
+	DepthCappedSats          uint64 `json:"depthCappedSats"`
+	InternalizedSats         uint64 `json:"internalizedSats"`
+	InternalizedCount        int    `json:"internalizedCount"`
+	InternalizedLifetimeSats uint64 `json:"internalizedLifetimeSats"`
+	InternalizedActionCount  int    `json:"internalizedActionCount"`
+	ImportedLifetimeSats     uint64 `json:"importedLifetimeSats"`
+	CustomSats               uint64 `json:"customSats"`
+	UTXOCount                int    `json:"utxoCount"`
+	SpendableCount           int    `json:"spendableCount"`
+	DepthCappedCount         int    `json:"depthCappedCount"`
+	FuelCount                int    `json:"fuelCount"`
+	FuelSats                 uint64 `json:"fuelSats"`
+	ProvenFuelCount          int    `json:"provenFuelCount"`
+	UnprovenFuelCount        int    `json:"unprovenFuelCount"`
+	ProvenFuelSats           uint64 `json:"provenFuelSats"`
+	ReserveCount             int    `json:"reserveCount"`
+	ReserveSats              uint64 `json:"reserveSats"`
+	DefaultCount             int    `json:"defaultCount"`
+	DefaultSats              uint64 `json:"defaultSats"`
+	FundingCount             int    `json:"fundingCount,omitempty"`
+	FundingSats              uint64 `json:"fundingSats,omitempty"`
+	CustomCount              int    `json:"customCount"`
+	MaxUnprovenDepth         int    `json:"maxUnprovenDepth"`
+	PendingTxCount           int    `json:"pendingTxCount"`
 }
 
 // SendArgs sends BSV to either a P2PKH address OR a BRC-100 identity public key (BRC-29).

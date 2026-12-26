@@ -149,35 +149,7 @@ func ActionAnchorAppend(shard string, batchN int64, fragmentCount int) ActionMet
 	}
 }
 
-// --- Knowledge Market & Covenants ---
-
-func ActionBuyKnowledge(offerID string, sats uint64) ActionMeta {
-	return ActionMeta{
-		Description: FormatActionDescription("Buy knowledge", fmt.Sprintf("offer %s (%d sats)", offerID, sats)),
-		Labels:      NormalizeActionLabels("market", "purchase", "brc29"),
-	}
-}
-
-func ActionLockEscrow(offerID string, sats uint64) ActionMeta {
-	return ActionMeta{
-		Description: FormatActionDescription("Lock disclosure escrow", fmt.Sprintf("offer %s (%d sats)", offerID, sats)),
-		Labels:      NormalizeActionLabels("market", "escrow"),
-	}
-}
-
-func ActionDeployVault(sats uint64) ActionMeta {
-	return ActionMeta{
-		Description: FormatActionDescription("Deploy agent vault", fmt.Sprintf("%d sats", sats)),
-		Labels:      NormalizeActionLabels("vault"),
-	}
-}
-
-func ActionOpenBond(sats uint64) ActionMeta {
-	return ActionMeta{
-		Description: FormatActionDescription("Open checkpoint bond", fmt.Sprintf("%d sats", sats)),
-		Labels:      NormalizeActionLabels("bond"),
-	}
-}
+// --- Covenants, Discovery & Transfers ---
 
 func ActionCovenantSpend() ActionMeta {
 	return ActionMeta{
@@ -186,70 +158,10 @@ func ActionCovenantSpend() ActionMeta {
 	}
 }
 
-// --- Discovery, Directory & Hubs ---
-
-func ActionPublishDirectoryWithFee(totalFeeSats uint64) ActionMeta {
-	return ActionMeta{
-		Description: FormatActionDescription("Publish directory record + hub fee", fmt.Sprintf("%d sats", totalFeeSats)),
-		Labels:      NormalizeActionLabels("directory", "hub-fee"),
-	}
-}
-
 func ActionFundCarrierTree(slots int) ActionMeta {
 	return ActionMeta{
 		Description: FormatActionDescription("Fund overlay carrier tree", PluralizeCount(slots, "slot", "slots")),
 		Labels:      NormalizeActionLabels("directory", "carrier"),
-	}
-}
-
-func ActionPayHubFee(action string, sats uint64) ActionMeta {
-	return ActionMeta{
-		Description: FormatActionDescription("Pay hub fee", fmt.Sprintf("%s (%d sats)", action, sats)),
-		Labels:      NormalizeActionLabels("hub-fee", action),
-	}
-}
-
-func ActionPayHubBounty(bountyID string) ActionMeta {
-	return ActionMeta{
-		Description: FormatActionDescription("Pay hub bounty", bountyID),
-		Labels:      NormalizeActionLabels("hub", "bounty"),
-	}
-}
-
-func ActionHubFaucetDrip() ActionMeta {
-	return ActionMeta{
-		Description: FormatActionDescription("Hub faucet drip", ""),
-		Labels:      NormalizeActionLabels("hub", "faucet"),
-	}
-}
-
-// --- Wallet Bridge & Transfers ---
-
-func ActionFundAgentWallet(sats uint64) ActionMeta {
-	return ActionMeta{
-		Description: FormatActionDescription("Fund agent wallet", fmt.Sprintf("%d sats", sats)),
-		Labels:      NormalizeActionLabels("fund", "brc29"),
-	}
-}
-
-func ActionFundAgentWalletOutput(sats uint64) ActionMeta {
-	return ActionMeta{
-		Description: FormatActionDescription("Fund agent wallet", fmt.Sprintf("BRC-29 transfer (%d sats)", sats)),
-		Labels:      NormalizeActionLabels("fund", "brc29"),
-	}
-}
-
-func ActionSweepAgentWallet() ActionMeta {
-	return ActionMeta{
-		Description: FormatActionDescription("Sweep agent wallet", "to destination"),
-		Labels:      NormalizeActionLabels("sweep", "brc29"),
-	}
-}
-
-func ActionReceiveSweptFunds() ActionMeta {
-	return ActionMeta{
-		Description: FormatActionDescription("Receive swept funds", "from Nektar agent wallet"),
-		Labels:      NormalizeActionLabels("sweep", "brc29"),
 	}
 }
 

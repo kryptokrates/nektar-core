@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -14,7 +15,25 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	dsecp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	decdsa "github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
+	"github.com/lightwebinc/bcommon/sigbackend"
 )
+
+const DecredSigBackend sigbackend.Backend = "decred-secp256k1-v4" // #nosec G101 -- verifier backend identifier, not a credential
+
+func verifySDKHookWithDecred(hash, sigDER, pub []byte) bool {
+	if len(hash) == 0 {
+		return false
+	}
+	s, err := decdsa.ParseDERSignature(sigDER)
+	if err != nil {
+		return false
+	}
+	k, err := dsecp.ParsePubKey(pub)
+	if err != nil {
+		return false
+	}
+	return s.Verify(hash, k)
+}
 
 var (
 	halfSecp256k1N = new(big.Int).Rsh(ec.S256().N, 1)
@@ -54,6 +73,10 @@ func init() {
 	}
 	for i := range verifiedSigCache {
 		verifiedSigCache[i].m = make(map[[32]byte]struct{}, 64)
+	}
+	_ = sigbackend.Register(DecredSigBackend, verifySDKHookWithDecred)
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("OVERLAY_SIG_VERIFIER")), "sdk") {
+		_ = sigbackend.Install(DecredSigBackend)
 	}
 }
 
@@ -361,24 +384,6 @@ func FastDeriveBRC29LockingScript(senderRoot *dsecp.PrivateKey, recipPubHex, pre
 	}
 	defer ZeroBytes(shared[:])
 	return BRC29LockScriptFromShared(recipPub, shared[:], prefix, suffix)
-}
-
-// FastDeriveBRC29LockingScriptForRecipient computes the recipient's expected 25-byte P2PKH locking script
-// for an incoming BRC-29 payment from senderPubHex.
-func FastDeriveBRC29LockingScriptForRecipient(recipRoot *dsecp.PrivateKey, senderPubHex, prefix, suffix string) ([]byte, error) {
-	if recipRoot == nil {
-		return nil, errors.New("crypto: nil recipRoot")
-	}
-	senderPub, _, err := ParseFastStrictPubKey(strings.ToLower(strings.TrimSpace(senderPubHex)))
-	if err != nil {
-		return nil, err
-	}
-	shared, err := FastECDHSharedFromPub(recipRoot, senderPub)
-	if err != nil {
-		return nil, err
-	}
-	defer ZeroBytes(shared[:])
-	return BRC29LockScriptFromShared(recipRoot.PubKey(), shared[:], prefix, suffix)
 }
 
 // FastDeriveBRC29PrivKey derives the spending private key for a BRC-29 output received from senderPubHex.

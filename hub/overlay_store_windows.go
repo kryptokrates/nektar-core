@@ -118,10 +118,6 @@ type OverlayStore struct {
 
 var _ engine.Storage = (*OverlayStore)(nil)
 
-func OpenOverlayStore(ctx context.Context, idxPath, blobsDir string) (*OverlayStore, error) {
-	return OpenOverlayStoreWithEnv(ctx, idxPath, blobsDir, nil)
-}
-
 func OpenOverlayStoreWithEnv(ctx context.Context, defaultIdxPath, defaultBlobsDir string, getenv func(string) string) (*OverlayStore, error) {
 	get := func(k string) string {
 		if getenv == nil {

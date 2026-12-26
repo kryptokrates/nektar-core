@@ -15,8 +15,8 @@ import (
 	"strings"
 )
 
-// MaxShareableCapsuleLevel caps external Public-zone MemoryPacket exports at Level 19
-// (Public zone 0..19), automatically redacting Working Memory (25) and Locked Vault (80)
+// MaxShareableCapsuleLevel caps external Public-level MemoryPacket exports at Level 19
+// (Public level 0..19), automatically redacting Context (25) and Vault (80)
 // blobs into hash-preserving BlobStubs so they stay strictly on your own devices (Self sync / ExportVaultCapsule).
 const MaxShareableCapsuleLevel = 19
 
@@ -70,7 +70,7 @@ func (s *Service) SelfUnwrapCapsuleDEK(ctx context.Context) func(hdr memrepo.Cap
 	}
 }
 
-// ExportVaultCapsule packages repo (including Locked Vault personal fragments) inside a
+// ExportVaultCapsule packages repo (including Vault Access Level personal fragments) inside a
 // mandatory outer BRC-42/AES-256-GCM CapsuleModeAEAD (0x01) envelope for safe cross-machine recovery.
 func (s *Service) ExportVaultCapsule(ctx context.Context, repo, branch, sinceCommit string) (*CapsuleExportResult, *memrepo.MemoryCapsule, []byte, error) {
 	op := ownerPrincipal()

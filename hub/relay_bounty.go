@@ -31,6 +31,7 @@ import (
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/contracts"
 	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 const (
@@ -92,13 +93,7 @@ func DecodeRelayBountyHeader(hdr string) (RelayBountyWire, error) {
 
 // HubRelayDescriptor advertises a Hub's zero-credit L1 relay bounty policy on
 // GET /.well-known/nektar/relay, /manifest.json (metanet.nektar.relay), and HTTP 402 challenges.
-type HubRelayDescriptor struct {
-	HubPubKey       string   `json:"hubPubKey"`
-	HubPKHHex       string   `json:"hubPkhHex"`
-	MinRelayFeeSats uint64   `json:"minRelayFeeSats"`
-	Fastlane        bool     `json:"fastlane,omitempty"`
-	Peers           []string `json:"peers,omitempty"`
-}
+type HubRelayDescriptor = protocol.HubRelayDescriptor
 
 // RelayBountyStats snapshots cumulative L1 relay bounty counters on this Hub.
 type RelayBountyStats struct {

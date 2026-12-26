@@ -84,26 +84,7 @@ func BuildSupersessionSMT(shard string, frags []SupersessionFragInput, maxBatchN
 	for _, f := range frags {
 		bySeq[f.Seq] = f
 	}
-	mark := func(target SupersessionFragInput, bit uint8, rep SupersessionFragInput) {
-		leafBytes, dErr := hex.DecodeString(strings.TrimSpace(target.Leaf))
-		if dErr != nil || len(leafBytes) != 32 {
-			return
-		}
-		key := core.ComputeSupersessionKey(leafBytes)
-		kHex := hex.EncodeToString(key[:])
-		st := states[kHex]
-		st.status |= bit
-		if rep.Leaf != "" && (bit == merkle.SupersessionStatusSuperseded || st.replacementLeaf == "") {
-			st.replacementSeq = rep.Seq
-			st.replacementLeaf = strings.ToLower(strings.TrimSpace(rep.Leaf))
-		}
-		states[kHex] = st
-		var repBytes []byte
-		if st.replacementLeaf != "" && bit != merkle.SupersessionStatusForgotten {
-			repBytes, _ = hex.DecodeString(st.replacementLeaf)
-		}
-		tree.Update(key, core.ComputeSupersessionValue(st.status, repBytes))
-	}
+	mark := makeSupersessionMarker(tree, states)
 	for _, f := range frags {
 		if maxBatchN >= 0 && (f.BatchN < 0 || f.BatchN > maxBatchN) {
 			continue

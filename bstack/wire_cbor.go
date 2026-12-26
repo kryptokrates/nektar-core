@@ -744,23 +744,6 @@ func DecodeOfferPayload(body []byte) (SignedOffer, error) {
 	return SignedOffer{Offer: o, Sig: sigHex, RawCBOR: rawAd, Extra: envExtra}, nil
 }
 
-// NewAttestationPayload encodes a SignedAttestation into a pure RFC 8949 CDE CBOR MarketPayload.
-func NewAttestationPayload(sat SignedAttestation) (MarketPayload, error) {
-	raw := sat.RawCBOR
-	if len(raw) == 0 {
-		var err error
-		raw, err = sat.Attestation.EncodeCanonicalCBOR()
-		if err != nil {
-			return MarketPayload{}, err
-		}
-	}
-	body, err := encodeSignedEnvelope(raw, sat.Sig, sat.Extra)
-	if err != nil {
-		return MarketPayload{}, err
-	}
-	return MarketPayload{Kind: KindAttestation, KindNum: 4, Body: body}, nil
-}
-
 // DecodeAttestationPayload decodes a pure CBOR SignedAttestation body (preserving RawCBOR & odd Extra keys).
 func DecodeAttestationPayload(body []byte) (SignedAttestation, error) {
 	rawAd, sigHex, envExtra, err := decodeSignedEnvelope(body)

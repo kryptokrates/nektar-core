@@ -353,22 +353,6 @@ func TreeBucketKey(normPath string) string {
 	return hex.EncodeToString(sum[:1])
 }
 
-func isLowerHexByte(c byte) bool {
-	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
-}
-
-func isValidBucketKey(k string) bool {
-	if len(k) != 2 {
-		return false
-	}
-	return isLowerHexByte(k[0]) && isLowerHexByte(k[1])
-}
-
-// BuildShardedRootTree constructs a 2-tier TagTreeV3 Super-Tree root over up to 256 non-empty shard TreeHashes.
-func BuildShardedRootTree(subtrees map[string]string) (*TreeObject, error) {
-	return BuildSuperShardedRootTreeV3(subtrees)
-}
-
 // BuildShardedTree partitions entries across 256 deterministic shard buckets and returns the
 // TagTreeV3 Super-Tree root alongside a map[bucketTreeHash]TreeObject of all populated shard leaf trees.
 func BuildShardedTree(entries []TreeEntry) (*TreeObject, map[string]TreeObject, error) {

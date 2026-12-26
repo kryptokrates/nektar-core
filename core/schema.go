@@ -396,16 +396,6 @@ func VerifyTransitionChain(baseQ []byte, records []TransitionRecord) ([]byte, er
 	return res.FinalQ, nil
 }
 
-// VerifyTransitionChainForSigner is like VerifyTransitionChain and additionally pins every
-// record's SignerPub to expectedSignerPub when non-empty.
-func VerifyTransitionChainForSigner(baseQ []byte, records []TransitionRecord, expectedSignerPub string) ([]byte, error) {
-	res, err := VerifyTransitionChainWithOptions(baseQ, records, TransitionVerifyOptions{ExpectedSignerPub: expectedSignerPub})
-	if err != nil {
-		return nil, err
-	}
-	return res.FinalQ, nil
-}
-
 // Fragment is the canonical unit of Nektar verifiable memory: (d, p, H(d|p), E(d)),
 // optionally enriched with a tree path, volumetric CHIRP content commitment, L1-bound MPE root,
 // and v3 bidirectional Git CommitHash + Automaton TransitionHash commitments.

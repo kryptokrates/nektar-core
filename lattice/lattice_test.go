@@ -42,13 +42,6 @@ func TestGGMKeyRingNoUpwardOrLateralTraversal(t *testing.T) {
 	issuerKey, _ := ec.NewPrivateKey()
 	agentKey, _ := ec.NewPrivateKey()
 	otherKey, _ := ec.NewPrivateKey()
-	issuerPW, _ := sdkwallet.NewProtoWallet(sdkwallet.ProtoWalletArgs{Type: sdkwallet.ProtoWalletArgsTypePrivateKey, PrivateKey: issuerKey})
-	agentPW, _ := sdkwallet.NewProtoWallet(sdkwallet.ProtoWalletArgs{Type: sdkwallet.ProtoWalletArgsTypePrivateKey, PrivateKey: agentKey})
-	otherPW, _ := sdkwallet.NewProtoWallet(sdkwallet.ProtoWalletArgs{Type: sdkwallet.ProtoWalletArgsTypePrivateKey, PrivateKey: otherKey})
-	issuerW := &bwallet.Embedded{ProtoWallet: issuerPW}
-	agentW := &bwallet.Embedded{ProtoWallet: agentPW}
-	otherW := &bwallet.Embedded{ProtoWallet: otherPW}
-	issuerPub := hex.EncodeToString(issuerKey.PubKey().Compressed())
 	agentPub := hex.EncodeToString(agentKey.PubKey().Compressed())
 	otherPub := hex.EncodeToString(otherKey.PubKey().Compressed())
 
@@ -140,20 +133,9 @@ func TestGGMKeyRingNoUpwardOrLateralTraversal(t *testing.T) {
 		t.Fatalf("expected epoch-1 KeyRing unable to decrypt epoch-2: ok=%v err=%v", ok, err)
 	}
 
-	// BRC-169 + BRC-78 boxrec-sealed KeyRing transport round-trip & wrong-recipient denial.
-	sealedKR, err := SealKeyRingForRecipient(ctx, issuerW, issuerPub, agentPub, kr)
-	if err != nil {
-		t.Fatalf("SealKeyRingForRecipient: %v", err)
-	}
-	openedKR, err := OpenSealedKeyRing(ctx, agentW, issuerPub, agentPub, sealedKR)
-	if err != nil || openedKR.ClearanceRoot != kr.ClearanceRoot {
-		t.Fatalf("OpenSealedKeyRing mismatch: err=%v", err)
-	}
-	if _, err := OpenSealedKeyRing(ctx, otherW, issuerPub, otherPub, sealedKR); err == nil {
-		t.Fatal("wrong recipient opened sealed KeyRing")
-	}
-	if pt, ok, err := OpenWithKeyRing(envL0General, openedKR, manifests); err != nil || !ok || !bytes.Equal(pt, []byte("level-0-general-secret")) {
-		t.Fatalf("opened KeyRing decrypt failed: ok=%v pt=%q err=%v", ok, pt, err)
+	// Owner decrypt of both epoch-1 and epoch-2 envelopes via memoized GGM leaves.
+	if ptOwner, oErr := mgr.OpenFragmentGGMForOwner(ctx, envEp2); oErr != nil || !bytes.Equal(ptOwner, []byte("post-rotation-secret")) {
+		t.Fatalf("OpenFragmentGGMForOwner epoch 2 failed: pt=%q err=%v", ptOwner, oErr)
 	}
 
 	// Tampered manifest must fail with ErrManifestTampered.
@@ -163,7 +145,7 @@ func TestGGMKeyRingNoUpwardOrLateralTraversal(t *testing.T) {
 		t.Fatalf("expected ErrManifestTampered, got %v", err)
 	}
 
-	// Strict Locked Vault export prohibition.
+	// Strict Vault Access Level export prohibition.
 	if _, err := mgr.IssueKeyRing(ctx, KeyRingRequest{
 		PrincipalPubHex: agentPub,
 		IssuedAt:        time.Now().Unix(),
@@ -172,7 +154,7 @@ func TestGGMKeyRingNoUpwardOrLateralTraversal(t *testing.T) {
 			AllowedTiers: []int{80}, AllowedDomains: []string{"general"},
 		}},
 	}, testKeyRingSigner(issuerKey)); err == nil {
-		t.Fatal("expected Locked Vault tier 80 export refusal")
+		t.Fatal("expected Vault Access Level tier 80 export refusal")
 	}
 }
 
@@ -320,4 +302,116 @@ func FuzzGGMCoverBounds(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestGGMMemoizedSealMatchesKeyRingAndScrubsOnRotate(t *testing.T) {
+	ctx := context.Background()
+	var rootCalls int
+	mgr := NewManager(func(_ context.Context, shard string, epoch uint64) ([32]byte, error) {
+		rootCalls++
+		var out [32]byte
+		h := core.DSHA256(core.Concat([]byte("memo-seed"), core.Field([]byte(shard)), core.U64LE(epoch)))
+		copy(out[:], h)
+		return out, nil
+	})
+	defer mgr.Close()
+
+	issuerKey, _ := ec.NewPrivateKey()
+	agentKey, _ := ec.NewPrivateKey()
+	agentPub := hex.EncodeToString(agentKey.PubKey().Compressed())
+
+	var cid [32]byte
+	copy(cid[:], core.SHA256([]byte("frag-memo-1")))
+	var firstEnv *SealedEnvelope
+	for i := range 8 {
+		env, ck, err := mgr.SealFragmentGGM(ctx, GGMSealInput{
+			Shard: "memo", Level: 25, Domain: "general", ContentID: cid, Plaintext: []byte("memoized-fragment"),
+		})
+		core.Zero32Array(&ck)
+		if err != nil {
+			t.Fatalf("SealFragmentGGM iter %d: %v", i, err)
+		}
+		if i == 0 {
+			firstEnv = env
+		}
+	}
+	if rootCalls != 1 {
+		t.Fatalf("expected active-epoch GGM leaf cache to invoke rootFn once across 8 seals, got %d", rootCalls)
+	}
+	if pt, err := mgr.OpenFragmentGGMForOwner(ctx, firstEnv); err != nil || string(pt) != "memoized-fragment" {
+		t.Fatalf("OpenFragmentGGMForOwner cache hit failed: pt=%q err=%v", pt, err)
+	}
+	if rootCalls != 1 {
+		t.Fatalf("expected OpenFragmentGGMForOwner to hit cached epoch keys, rootCalls=%d", rootCalls)
+	}
+	mac1, err := mgr.ComputeTierContentHMAC(ctx, "memo", 1, 25, []byte("memoized-fragment"))
+	if err != nil || mac1 == "" || rootCalls != 1 {
+		t.Fatalf("ComputeTierContentHMAC cache check: mac=%q rootCalls=%d err=%v", mac1, rootCalls, err)
+	}
+
+	kr, err := mgr.IssueKeyRing(ctx, KeyRingRequest{
+		PrincipalPubHex: agentPub,
+		IssuedAt:        time.Now().Unix(),
+		Grants: []KeyRingGrantRequest{{
+			Shard: "memo", MinEpoch: 1, MaxEpoch: 1, AllowedTiers: []int{25}, AllowedDomains: []string{"general"},
+		}},
+	}, testKeyRingSigner(issuerKey))
+	if err != nil {
+		t.Fatalf("IssueKeyRing: %v", err)
+	}
+	if pt, ok, err := OpenWithKeyRing(firstEnv, kr, nil); err != nil || !ok || string(pt) != "memoized-fragment" {
+		t.Fatalf("OpenWithKeyRing mismatch against memoized seal: ok=%v pt=%q err=%v", ok, pt, err)
+	}
+
+	mgr.mu.RLock()
+	var cachedPtr *[32]byte
+	for _, ptr := range mgr.tierEpochKeys {
+		cachedPtr = ptr
+		break
+	}
+	mgr.mu.RUnlock()
+	if cachedPtr == nil {
+		t.Fatal("expected non-nil cached tier epoch key before RotateEpoch")
+	}
+
+	if _, err := mgr.RotateEpoch("memo"); err != nil {
+		t.Fatalf("RotateEpoch: %v", err)
+	}
+	if *cachedPtr != ([32]byte{}) {
+		t.Fatal("expected RotateEpoch to zero evicted epoch key array in place")
+	}
+	mgr.mu.RLock()
+	remTier, remDom := len(mgr.tierEpochKeys), len(mgr.domEpochKeys)
+	mgr.mu.RUnlock()
+	if remTier != 0 || remDom != 0 {
+		t.Fatalf("expected RotateEpoch to purge shard keys, got tier=%d dom=%d", remTier, remDom)
+	}
+}
+
+func BenchmarkSealFragmentGGM(b *testing.B) {
+	ctx := context.Background()
+	mgr := NewManager(testRootProvider("bench-seed"))
+	defer mgr.Close()
+	var cid [32]byte
+	copy(cid[:], core.SHA256([]byte("bench-payload")))
+	payload := bytes.Repeat([]byte("nektar-fragment-payload-"), 16)
+	// Warm active-epoch leaf cache once.
+	if _, ck, err := mgr.SealFragmentGGM(ctx, GGMSealInput{
+		Shard: "bench", Level: 25, Domain: "general", ContentID: cid, Plaintext: payload,
+	}); err != nil {
+		b.Fatal(err)
+	} else {
+		core.Zero32Array(&ck)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_, ck, err := mgr.SealFragmentGGM(ctx, GGMSealInput{
+			Shard: "bench", Level: 25, Domain: "general", ContentID: cid, Plaintext: payload,
+		})
+		if err != nil {
+			b.Fatal(err)
+		}
+		core.Zero32Array(&ck)
+	}
 }

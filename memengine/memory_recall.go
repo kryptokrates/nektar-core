@@ -97,7 +97,7 @@ func (s *Service) openLatticeEnvelope(ctx context.Context, env *lattice.SealedEn
 			if env != nil {
 				lvl = env.Level
 			}
-			return nil, fmt.Errorf("%w: keyless mode refuses Locked Vault level %d", lattice.ErrUpwardTraversal, lvl)
+			return nil, fmt.Errorf("%w: keyless mode refuses Vault Access Level %d", lattice.ErrUpwardTraversal, lvl)
 		}
 		kr = s.activeKeyRing
 	}
@@ -461,15 +461,6 @@ func (s *Service) normalizeRecallDefaults(in *RecallInput) (policy.Principal, st
 // Recall returns active, Cedar-authorized, CLKA/Borg-decrypted fragments from shard/repo.
 // When AtCommit (or a non-main Branch) is specified, performs epistemic time-travel recall
 // against the exact immutable TreeObject at that commit/branch.
-func firstNonEmptyStr(vals ...string) string {
-	for _, v := range vals {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
 func (s *Service) Recall(ctx context.Context, in RecallInput) ([]RecalledFragment, error) {
 	if target := strings.TrimSpace(firstNonEmptyStr(in.Shard, in.Memory, in.Repo)); target != "" {
 		if in.AllowShard != nil && !in.AllowShard(target) {

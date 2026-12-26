@@ -17,22 +17,86 @@ import (
 // GGMShardMasterProvider derives a disjoint GGM shard master root inside wallet custody.
 type GGMShardMasterProvider func(ctx context.Context, shard, counterpartyPub string) ([32]byte, error)
 
+const maxManagerEpochCacheEntries = 256
+
+type managerTierEpochKey struct {
+	shard           string
+	counterpartyPub string
+	epoch           uint64
+	level           int
+}
+
+type managerDomainEpochKey struct {
+	shard           string
+	counterpartyPub string
+	epoch           uint64
+	domain          string
+}
+
 // Manager coordinates per-shard CLKA epochs, domain privilege DAGs, sealing/opening, and clearance provisioning.
 type Manager struct {
-	mu          sync.RWMutex
-	rootFn      RootProvider
-	cpRootFn    CounterpartyRootProvider
-	ggmMasterFn GGMShardMasterProvider
-	defaultCPFn DefaultCounterpartyProvider
-	persist     Persistence
-	states      map[string]*ShardState
+	mu            sync.RWMutex
+	rootFn        RootProvider
+	cpRootFn      CounterpartyRootProvider
+	ggmMasterFn   GGMShardMasterProvider
+	defaultCPFn   DefaultCounterpartyProvider
+	persist       Persistence
+	states        map[string]*ShardState
+	tierEpochKeys map[managerTierEpochKey]*[32]byte
+	domEpochKeys  map[managerDomainEpochKey]*[32]byte
 }
 
 // NewManager creates a CLKA Manager backed by a BRC-43 RootProvider.
 func NewManager(rootFn RootProvider) *Manager {
 	return &Manager{
-		rootFn: rootFn,
-		states: make(map[string]*ShardState),
+		rootFn:        rootFn,
+		states:        make(map[string]*ShardState),
+		tierEpochKeys: make(map[managerTierEpochKey]*[32]byte),
+		domEpochKeys:  make(map[managerDomainEpochKey]*[32]byte),
+	}
+}
+
+// Close scrubs all memoized active-epoch GGM leaf keys in place from heap memory.
+func (m *Manager) Close() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.scrubAllKeysLocked()
+	m.mu.Unlock()
+}
+
+func (m *Manager) scrubAllKeysLocked() {
+	for k, v := range m.tierEpochKeys {
+		if v != nil {
+			core.Zero32Array(v)
+		}
+		delete(m.tierEpochKeys, k)
+	}
+	for k, v := range m.domEpochKeys {
+		if v != nil {
+			core.Zero32Array(v)
+		}
+		delete(m.domEpochKeys, k)
+	}
+}
+
+func (m *Manager) scrubShardKeysLocked(shard string) {
+	for k, v := range m.tierEpochKeys {
+		if k.shard == shard {
+			if v != nil {
+				core.Zero32Array(v)
+			}
+			delete(m.tierEpochKeys, k)
+		}
+	}
+	for k, v := range m.domEpochKeys {
+		if k.shard == shard {
+			if v != nil {
+				core.Zero32Array(v)
+			}
+			delete(m.domEpochKeys, k)
+		}
 	}
 }
 
@@ -45,6 +109,7 @@ func (m *Manager) AttachTwoPartyECDH(cpRootFn CounterpartyRootProvider, defaultC
 	m.mu.Lock()
 	m.cpRootFn = cpRootFn
 	m.defaultCPFn = defaultCPFn
+	m.scrubAllKeysLocked()
 	m.mu.Unlock()
 }
 
@@ -55,6 +120,7 @@ func (m *Manager) AttachGGMShardMaster(fn GGMShardMasterProvider) {
 	}
 	m.mu.Lock()
 	m.ggmMasterFn = fn
+	m.scrubAllKeysLocked()
 	m.mu.Unlock()
 }
 
@@ -100,6 +166,7 @@ func (m *Manager) SetCounterpartyPub(shard, pubHex string) error {
 		}
 	}
 	m.states[shard] = &next
+	m.scrubShardKeysLocked(shard)
 	return nil
 }
 
@@ -141,6 +208,142 @@ func (m *Manager) resolveRoot(ctx context.Context, shard string, epoch uint64, c
 	return rFn(ctx, shard, epoch)
 }
 
+func (m *Manager) resolveOwnerTierEpochKey(ctx context.Context, shard, counterpartyPub string, epoch uint64, level int) ([32]byte, error) {
+	normCP := strings.ToLower(strings.TrimSpace(counterpartyPub))
+	tk := managerTierEpochKey{shard: shard, counterpartyPub: normCP, epoch: epoch, level: level}
+	m.mu.RLock()
+	if cached, ok := m.tierEpochKeys[tk]; ok && cached != nil {
+		out := *cached
+		m.mu.RUnlock()
+		return out, nil
+	}
+	m.mu.RUnlock()
+
+	shardMaster, err := m.resolveGGMShardMaster(ctx, shard, normCP)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	defer core.Zero32Array(&shardMaster)
+	tierMaster, err := DeriveGGMShardTierMaster(shardMaster, shard, level)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	defer core.Zero32Array(&tierMaster)
+	lk, err := DeriveGGMEpochKey(tierMaster, shard, epoch)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	m.storeTierEpochKey(tk, lk)
+	return lk, nil
+}
+
+func (m *Manager) resolveOwnerEpochKeys(ctx context.Context, shard, counterpartyPub string, epoch uint64, level int, domain string) ([32]byte, [32]byte, error) {
+	normCP := strings.ToLower(strings.TrimSpace(counterpartyPub))
+	normDom := normDomain(domain)
+	tk := managerTierEpochKey{shard: shard, counterpartyPub: normCP, epoch: epoch, level: level}
+	dk := managerDomainEpochKey{shard: shard, counterpartyPub: normCP, epoch: epoch, domain: normDom}
+
+	var lvlKey, domKey [32]byte
+	var haveLvl, haveDom bool
+	m.mu.RLock()
+	if c, ok := m.tierEpochKeys[tk]; ok && c != nil {
+		lvlKey = *c
+		haveLvl = true
+	}
+	if c, ok := m.domEpochKeys[dk]; ok && c != nil {
+		domKey = *c
+		haveDom = true
+	}
+	m.mu.RUnlock()
+	if haveLvl && haveDom {
+		return lvlKey, domKey, nil
+	}
+
+	shardMaster, err := m.resolveGGMShardMaster(ctx, shard, normCP)
+	if err != nil {
+		core.Zero32Array(&lvlKey)
+		core.Zero32Array(&domKey)
+		return [32]byte{}, [32]byte{}, err
+	}
+	defer core.Zero32Array(&shardMaster)
+
+	if !haveLvl {
+		tierMaster, tErr := DeriveGGMShardTierMaster(shardMaster, shard, level)
+		if tErr != nil {
+			core.Zero32Array(&domKey)
+			return [32]byte{}, [32]byte{}, tErr
+		}
+		lvlKey, err = DeriveGGMEpochKey(tierMaster, shard, epoch)
+		core.Zero32Array(&tierMaster)
+		if err != nil {
+			core.Zero32Array(&domKey)
+			return [32]byte{}, [32]byte{}, err
+		}
+		m.storeTierEpochKey(tk, lvlKey)
+	}
+	if !haveDom {
+		domMaster, dErr := DeriveGGMShardDomainMaster(shardMaster, shard, normDom)
+		if dErr != nil {
+			core.Zero32Array(&lvlKey)
+			return [32]byte{}, [32]byte{}, dErr
+		}
+		domKey, err = DeriveGGMEpochKey(domMaster, shard, epoch)
+		core.Zero32Array(&domMaster)
+		if err != nil {
+			core.Zero32Array(&lvlKey)
+			return [32]byte{}, [32]byte{}, err
+		}
+		m.storeDomEpochKey(dk, domKey)
+	}
+	return lvlKey, domKey, nil
+}
+
+func (m *Manager) storeTierEpochKey(tk managerTierEpochKey, lk [32]byte) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.tierEpochKeys == nil {
+		m.tierEpochKeys = make(map[managerTierEpochKey]*[32]byte)
+	}
+	if existing, ok := m.tierEpochKeys[tk]; ok && existing != nil {
+		*existing = lk
+		return
+	}
+	if len(m.tierEpochKeys) >= maxManagerEpochCacheEntries {
+		for k, v := range m.tierEpochKeys {
+			if v != nil {
+				core.Zero32Array(v)
+			}
+			delete(m.tierEpochKeys, k)
+			break
+		}
+	}
+	entry := lk
+	m.tierEpochKeys[tk] = &entry
+}
+
+func (m *Manager) storeDomEpochKey(dk managerDomainEpochKey, dkVal [32]byte) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.domEpochKeys == nil {
+		m.domEpochKeys = make(map[managerDomainEpochKey]*[32]byte)
+	}
+	if existing, ok := m.domEpochKeys[dk]; ok && existing != nil {
+		*existing = dkVal
+		return
+	}
+	if len(m.domEpochKeys) >= maxManagerEpochCacheEntries {
+		for k, v := range m.domEpochKeys {
+			if v != nil {
+				core.Zero32Array(v)
+			}
+			delete(m.domEpochKeys, k)
+			break
+		}
+	}
+	entry := dkVal
+	m.domEpochKeys[dk] = &entry
+}
+
 // ComputeTierContentHMAC computes a deterministic GGM tier-keyed HMAC-SHA256 over plaintext so private
 // SQLite/Git blob ContentSHA256 digests never leak unsalted SHA256(plaintext) across clearance levels (§7).
 func (m *Manager) ComputeTierContentHMAC(ctx context.Context, shard string, epoch uint64, level int, plaintext []byte) (string, error) {
@@ -154,17 +357,7 @@ func (m *Manager) ComputeTierContentHMAC(ctx context.Context, shard string, epoc
 	if err != nil {
 		return "", err
 	}
-	shardMaster, err := m.resolveGGMShardMaster(ctx, shard, cp)
-	if err != nil {
-		return "", err
-	}
-	defer core.Zero32Array(&shardMaster)
-	tierMaster, err := DeriveGGMShardTierMaster(shardMaster, shard, level)
-	if err != nil {
-		return "", err
-	}
-	defer core.Zero32Array(&tierMaster)
-	lk, err := DeriveGGMEpochKey(tierMaster, shard, epoch)
+	lk, err := m.resolveOwnerTierEpochKey(ctx, shard, cp, epoch, level)
 	if err != nil {
 		return "", err
 	}
@@ -187,6 +380,7 @@ func (m *Manager) SetPersistence(p Persistence) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.persist = p
+	m.scrubAllKeysLocked()
 	for _, st := range loaded {
 		cp := st
 		if cp.Epoch == 0 {
@@ -248,6 +442,7 @@ func (m *Manager) SetDomainHierarchy(shard string, edges []DomainEdge) error {
 		}
 	}
 	m.states[shard] = &next
+	m.scrubShardKeysLocked(shard)
 	return nil
 }
 
@@ -309,6 +504,7 @@ func (m *Manager) RotateEpoch(shard string) (uint64, error) {
 		}
 	}
 	m.states[shard] = &next
+	m.scrubShardKeysLocked(shard)
 	return next.Epoch, nil
 }
 

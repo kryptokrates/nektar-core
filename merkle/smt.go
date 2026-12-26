@@ -27,17 +27,6 @@ func hashSMTPair(left, right [32]byte) [32]byte {
 	return out
 }
 
-// HashSMTLeaf computes the domain-separated leaf digest for a revoked key entry in the §19 SMT.
-func HashSMTLeaf(key, val [32]byte) [32]byte {
-	if val == ([32]byte{}) {
-		return [32]byte{}
-	}
-	raw := core.DSHA256(core.Concat(core.TagRevocationSMTLeaf, key[:], val[:]))
-	var out [32]byte
-	copy(out[:], raw)
-	return out
-}
-
 // DefaultEmptySMTRootHex returns the canonical 64-hex root of an empty 256-level Sparse Merkle Tree.
 func DefaultEmptySMTRootHex() string {
 	return hex.EncodeToString(smtEmpty[SMTDepth][:])

@@ -159,3 +159,4 @@ func SignAgentIdentitySighash(identityPath string, sighash32 []byte) ([]byte, []
 	sigWithFlag := append(sig.Serialize(), byte(sighash.AllForkID))
 	return sigWithFlag, priv.PubKey().Compressed(), nil
 }
+

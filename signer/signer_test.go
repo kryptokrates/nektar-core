@@ -132,26 +132,26 @@ func TestBrokerLockedVaultRequiresOperatorColdSig(t *testing.T) {
 		return resp.StatusCode
 	}
 
-	// 1. Working Memory (tier 25) succeeds without cold operator signature.
+	// 1. Context Access Level (tier 25) succeeds without cold operator signature.
 	wmReq := lattice.KeyRingRequest{Grants: []lattice.KeyRingGrantRequest{{Shard: "main", AllowedTiers: []int{0, 25}, MinEpoch: 1, MaxEpoch: 2}}}
 	if code := postJSON("/signer/v1/mint-keyring", MintKeyRingRequest{Request: wmReq}); code != http.StatusOK {
-		t.Fatalf("expected 200 for Working Memory grant, got %d", code)
+		t.Fatalf("expected 200 for Context grant, got %d", code)
 	}
 
-	// 2. Locked Vault (tier 80) MUST return 403 without cold operator signature.
+	// 2. Vault Access Level (tier 80) MUST return 403 without cold operator signature.
 	lvReq := lattice.KeyRingRequest{Grants: []lattice.KeyRingGrantRequest{{Shard: "main", AllowedTiers: []int{80}, MinEpoch: 1, MaxEpoch: 2}}}
 	if code := postJSON("/signer/v1/mint-keyring", MintKeyRingRequest{Request: lvReq}); code != http.StatusForbidden {
-		t.Fatalf("SECURITY FAILURE: expected 403 for unsigned Locked Vault grant, got %d", code)
+		t.Fatalf("SECURITY FAILURE: expected 403 for unsigned Vault grant, got %d", code)
 	}
 
-	// 3. Locked Vault grant WITH valid cold operator signature succeeds.
+	// 3. Vault Access Level grant WITH valid cold operator signature succeeds.
 	dig := MintLockedVaultApprovalDigest(lvReq, "n-1")
 	sig, sErr := opPriv.Sign(dig)
 	if sErr != nil {
 		t.Fatal(sErr)
 	}
 	if code := postJSON("/signer/v1/mint-keyring", MintKeyRingRequest{Request: lvReq, Nonce: "n-1", OperatorSigHex: hex.EncodeToString(sig.Serialize())}); code != http.StatusOK {
-		t.Fatalf("expected 200 for cold-signed Locked Vault grant, got %d", code)
+		t.Fatalf("expected 200 for cold-signed Vault grant, got %d", code)
 	}
 
 	// 4. Single-item unlock MUST fail 403 without valid cold operator signature.
@@ -159,7 +159,7 @@ func TestBrokerLockedVaultRequiresOperatorColdSig(t *testing.T) {
 		t.Fatalf("SECURITY FAILURE: expected 403 for unsigned unlock, got %d", code)
 	}
 
-	// 5. Blind write-only Locked Vault (tier 80) deposit succeeds and returns only envelope metadata (no plaintext/contentKey).
+	// 5. Blind write-only Vault Access Level (tier 80) deposit succeeds and returns only envelope metadata (no plaintext/contentKey).
 	sealReq := SealFragmentRequest{
 		Shard:        "main",
 		Level:        80,
@@ -176,7 +176,7 @@ func TestBrokerLockedVaultRequiresOperatorColdSig(t *testing.T) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 for blind Locked Vault seal-fragment, got %d", resp.StatusCode)
+		t.Fatalf("expected 200 for blind Vault seal-fragment, got %d", resp.StatusCode)
 	}
 	var sealOut map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&sealOut); err != nil {

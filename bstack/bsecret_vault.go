@@ -256,6 +256,7 @@ func DecodeBsecretPayload(raw []byte) (*BsecretPayload, error) {
 type BsecretRecord struct {
 	Crypt      string
 	Org        []byte
+	Origin     [borgrec.OriginLen]byte
 	Vault      [32]byte
 	ID         [32]byte
 	Version    uint64
@@ -300,7 +301,11 @@ func (s *BsecretRecord) described() cbor.Map {
 
 // ContentID computes SHA-256 of the canonical record without keys 17 (Self), 18 (Wrap), and 19 (Inline).
 func (s *BsecretRecord) ContentID() ([32]byte, error) {
-	b, err := cbor.Encode(append(s.described(), s.Extra...))
+	m := s.described()
+	if s.Origin != ([borgrec.OriginLen]byte{}) {
+		m = append(m, cbor.Pair{Key: 20, Val: append([]byte(nil), s.Origin[:]...)})
+	}
+	b, err := cbor.Encode(append(m, s.Extra...))
 	if err != nil {
 		return [32]byte{}, err
 	}
@@ -323,12 +328,15 @@ func (s *BsecretRecord) Encode() ([]byte, error) {
 	if len(s.Inline) > 0 {
 		m = append(m, cbor.Pair{Key: 19, Val: append([]byte(nil), s.Inline...)})
 	}
+	if s.Origin != ([borgrec.OriginLen]byte{}) {
+		m = append(m, cbor.Pair{Key: 20, Val: append([]byte(nil), s.Origin[:]...)})
+	}
 	return record.Encode(m, s.Extra, BsecretMaxSecretRec)
 }
 
 // DecodeBsecretRecord decodes a canonical `ses\x01` record.
 func DecodeBsecretRecord(raw []byte) (*BsecretRecord, error) {
-	f, err := record.Decode(raw, BsecretMaxSecretRec, 19, BsecretMagicSecret)
+	f, err := record.Decode(raw, BsecretMaxSecretRec, 20, BsecretMagicSecret)
 	if err != nil {
 		return nil, err
 	}
@@ -394,24 +402,32 @@ func DecodeBsecretRecord(raw []byte) (*BsecretRecord, error) {
 			return nil, errors.New("bsecret: inline ciphertext hash/length mismatch")
 		}
 	}
+	if f.Has(20) {
+		if b, err = f.BytesN(20, borgrec.OriginLen); err != nil {
+			return nil, err
+		}
+		copy(s.Origin[:], b)
+	}
 	return s, nil
 }
 
 // SealBsecretInput parameterizes sealing one secret version into a frozen `ses\x01` record.
 type SealBsecretInput struct {
-	Crypt         string
-	OrgPub        []byte
-	VaultID       [32]byte
-	GroupID       [16]byte
-	Epoch         uint64
-	EpochID       [32]byte
-	EpochSymKey   [32]byte
-	Version       uint64
-	PrevContentID [32]byte
-	Label         string
-	Name          string
-	Value         []byte
-	MediaType     string
+	Crypt            string
+	OrgPub           []byte
+	Origin           [borgrec.OriginLen]byte
+	VaultID          [32]byte
+	GroupID          [16]byte
+	Epoch            uint64
+	EpochID          [32]byte
+	EpochSymKey      [32]byte
+	Version          uint64
+	PrevContentID    [32]byte
+	Label            string
+	Name             string
+	Value            []byte
+	MediaType        string
+	CustomSelfWrapFn func(contentID, contentKey [32]byte) ([]byte, error)
 }
 
 // SealBsecretRecord encrypts Value into a 256-byte padded `sep\x01` BRC-369 segmented ciphertext and wraps
@@ -461,6 +477,7 @@ func SealBsecretRecord(ctx context.Context, ownerWallet sdkwallet.Interface, in 
 	rec := &BsecretRecord{
 		Crypt:      crypt,
 		Org:        append([]byte(nil), in.OrgPub...),
+		Origin:     in.Origin,
 		Vault:      in.VaultID,
 		ID:         secID,
 		Version:    ver,
@@ -483,7 +500,15 @@ func SealBsecretRecord(ctx context.Context, ownerWallet sdkwallet.Interface, in 
 	if err != nil {
 		return nil, nil, err
 	}
-	selfWrap, err := bsecretWrapToSelf(ctx, ownerWallet, cid, contentKey)
+	var selfWrap []byte
+	if in.CustomSelfWrapFn != nil {
+		selfWrap, err = in.CustomSelfWrapFn(cid, contentKey)
+		if err == nil && len(selfWrap) != keyed.WrappedKeyLen {
+			err = fmt.Errorf("bsecret: unexpected custom self-wrap length %d", len(selfWrap))
+		}
+	} else {
+		selfWrap, err = bsecretWrapToSelf(ctx, ownerWallet, cid, contentKey)
+	}
 	if err != nil {
 		return nil, nil, err
 	}

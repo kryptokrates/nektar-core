@@ -199,11 +199,6 @@ type RFC9162Tree struct {
 	nodes      map[compact.NodeID][]byte
 }
 
-// HashRFC9162Leaf computes HASH(0x00 || entry) under SHA-256 per RFC 9162 §2.1.1.
-func HashRFC9162Leaf(entry []byte) []byte {
-	return rfc6962.DefaultHasher.HashLeaf(entry)
-}
-
 // HashRFC9162LeafWithAlg computes HASH(0x00 || entry) under the negotiated RFC 9162 hash algorithm.
 func HashRFC9162LeafWithAlg(alg RFC9162HashAlg, entry []byte) ([]byte, error) {
 	h, _, err := HasherForRFC9162(alg)

@@ -1,5 +1,5 @@
-// Package signer implements the isolated §7 custody broker (arXiv:2506.13246) holding the
-// wallet master key, Locked Vault decryption, KeyRing minting, and BSV signing outside
+// Package signer implements the isolated §7 custody broker (arXiv:2506.13246v1) holding the
+// wallet master key, Vault Access Level decryption, Clearance KeyRing minting, and BSV signing outside
 // nektar-memory's address space.
 package signer
 

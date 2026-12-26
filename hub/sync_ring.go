@@ -346,52 +346,15 @@ func (r *hubSyncRing) consumeFreeDailyQuota(writerPub string, now time.Time) {
 }
 
 func (r *hubSyncRing) issueBRC105Prefix(ownerLower string, requiredSats uint64, now time.Time) string {
-	var raw [16]byte
-	_, _ = rand.Read(raw[:])
-	prefix := base64.StdEncoding.EncodeToString(raw[:])
-	r.prefixMu.Lock()
-	if len(r.issuedPrefixes) >= syncMaxIssuedPrefixes {
-		for k, v := range r.issuedPrefixes {
-			if now.After(v.expires) {
-				delete(r.issuedPrefixes, k)
-			}
-		}
-		if len(r.issuedPrefixes) >= syncMaxIssuedPrefixes {
-			for k := range r.issuedPrefixes {
-				delete(r.issuedPrefixes, k)
-				break
-			}
-		}
-	}
-	r.issuedPrefixes[prefix] = syncIssuedPrefix{
-		owner:        ownerLower,
-		requiredSats: requiredSats,
-		expires:      now.Add(syncIssuedPrefixTTL),
-	}
-	r.prefixMu.Unlock()
+	prefix := issueBoundedBRC105Prefix(&r.prefixMu, r.issuedPrefixes, syncMaxIssuedPrefixes, syncIssuedPrefix{
+		owner: ownerLower, requiredSats: requiredSats, expires: now.Add(syncIssuedPrefixTTL),
+	}, now)
 	r.refused402.Add(1)
 	return prefix
 }
 
 func (r *hubSyncRing) consumeBRC105PrefixFor(ownerLower string) func(prefix string) (uint64, bool) {
-	return func(prefix string) (uint64, bool) {
-		key := strings.TrimSpace(prefix)
-		if key == "" {
-			return 0, false
-		}
-		now := time.Now()
-		r.prefixMu.Lock()
-		defer r.prefixMu.Unlock()
-		rec, ok := r.issuedPrefixes[key]
-		if !ok {
-			return 0, false
-		}
-		delete(r.issuedPrefixes, key)
-		if now.After(rec.expires) || rec.owner != ownerLower {
-			return 0, false
-		}
-		return rec.requiredSats, true
-	}
+	return consumeBoundedBRC105PrefixFor(&r.prefixMu, r.issuedPrefixes, ownerLower)
 }
 
 func (r *hubSyncRing) issueTransferTicket(writerPub, groupTag, transferID string, maxChunks int, now time.Time) (string, time.Time) {

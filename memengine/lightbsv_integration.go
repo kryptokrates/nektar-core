@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +20,7 @@ import (
 	verifycore "github.com/kryptokrates/nektar-core/archive"
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/core"
+	"github.com/kryptokrates/nektar-core/krtransport"
 	"github.com/kryptokrates/nektar-core/lattice"
 	nwallet "github.com/kryptokrates/nektar-core/wallet"
 )
@@ -116,14 +116,8 @@ func (s *Service) PublishBfingerHandle(ctx context.Context, handle string) (*cor
 			}
 			return tokTx.MerklePath, h, nil
 		},
-		LookupProof: s.port.ProofLocal,
-		VerifyRoot: func(ctx context.Context, root *chainhash.Hash, height uint32) bool {
-			if s.port.Tracker() == nil {
-				return true
-			}
-			ok, vErr := s.port.Tracker().IsValidRootForHeight(ctx, root, height)
-			return vErr == nil && ok
-		},
+		LookupProof:  s.port.ProofLocal,
+		VerifyRoot:   s.verifyCarrierRoot,
 		PublishTopic: s.publishOverlayTopic,
 		LoadState: func() (bstack.PersistedBfingerState, bool) {
 			var st bstack.PersistedBfingerState
@@ -170,60 +164,42 @@ func (s *Service) PublishBfingerHandle(ctx context.Context, handle string) (*cor
 	return fp, nil
 }
 
-type bboxKeyRingWireEnvelope struct {
-	SenderPubHex    string          `json:"senderPubHex"`
-	RecipientPubHex string          `json:"recipientPubHex"`
-	Sealed          json.RawMessage `json:"sealed"`
-}
-
 // SealKeyRingForRecipient wraps a signed GGM KeyRing inside a LightBSV `bbox` BRC-218 `box\x01`
 // ECDH-sealed envelope addressed to `recipientPubHex`.
 func (s *Service) SealKeyRingForRecipient(ctx context.Context, kr *lattice.KeyRing, recipientPubHex string) ([]byte, error) {
-	if s == nil || s.port == nil || s.port.WalletInterface() == nil {
-		return nil, errors.New("memory: BRC-100 wallet required for bbox KeyRing sealing")
+	if s == nil || s.port == nil || s.port.WalletInterface() == nil || kr == nil {
+		return nil, errors.New("memory: BRC-100 wallet and KeyRing required for bbox sealing")
 	}
 	senderPub := strings.ToLower(strings.TrimSpace(s.port.IdentityPubHex()))
 	recipPub := strings.ToLower(strings.TrimSpace(recipientPubHex))
-	sealed, err := lattice.SealKeyRingForRecipient(ctx, s.port.WalletInterface(), senderPub, recipPub, kr)
-	if err != nil {
-		return nil, err
+	var ackHex string
+	if !strings.EqualFold(strings.TrimSpace(kr.IssuerPubHex), senderPub) {
+		signPubHex, spErr := s.port.SigningPubKeyHex(ctx)
+		if spErr != nil || !strings.EqualFold(strings.TrimSpace(kr.IssuerPubHex), strings.TrimSpace(signPubHex)) {
+			return nil, errors.New("memory: refusing to seal third-party KeyRing not issued by this node")
+		}
+		sigDER, sErr := s.port.SignDigest(ctx, krtransport.IssuerAckDigest(senderPub, recipPub, kr.ClearanceRoot))
+		if sErr != nil {
+			return nil, fmt.Errorf("memory: sign KeyRing transport binding: %w", sErr)
+		}
+		ackHex = hex.EncodeToString(sigDER)
 	}
-	return json.Marshal(bboxKeyRingWireEnvelope{
-		SenderPubHex:    senderPub,
-		RecipientPubHex: recipPub,
-		Sealed:          sealed,
-	})
+	return krtransport.SealKeyRingWireEnvelope(ctx, s.port.WalletInterface(), senderPub, recipPub, ackHex, kr)
 }
 
-// OpenSealedKeyRingWithWallet decrypts a `bbox` KeyRing wire envelope (produced by
-// `Service.SealKeyRingForRecipient`) or bare `boxrec` payload using any caller-owned BRC-100
-// `sdkwallet.Interface` — enabling self-sovereign agents to unseal their credentials offline
-// without touching the issuer's server.
+// OpenSealedKeyRingWithWallet decrypts a `bbox` KeyRing wire envelope or bare `boxrec` payload
+// using any caller-owned BRC-100 `sdkwallet.Interface`, enforcing sender, issuer, and holder binding.
 func OpenSealedKeyRingWithWallet(
 	ctx context.Context,
 	recipientWallet sdkwallet.Interface,
-	recipientPubHex, fallbackSenderPubHex string,
+	recipientPubHex, expectedSenderPubHex string,
 	boxEnv []byte,
 ) (*lattice.KeyRing, error) {
-	if recipientWallet == nil {
-		return nil, errors.New("memory: BRC-100 wallet required to unseal KeyRing")
+	kr, err := krtransport.OpenKeyRingWireEnvelope(ctx, recipientWallet, recipientPubHex, expectedSenderPubHex, boxEnv)
+	if errors.Is(err, krtransport.ErrHolderMismatch) {
+		return nil, fmt.Errorf("%w: %w", ErrHolderMismatch, err)
 	}
-	recip := strings.ToLower(strings.TrimSpace(recipientPubHex))
-	var wire bboxKeyRingWireEnvelope
-	if json.Unmarshal(boxEnv, &wire) == nil && len(wire.Sealed) > 0 && strings.TrimSpace(wire.SenderPubHex) != "" {
-		if wire.RecipientPubHex != "" && recip != "" && !strings.EqualFold(wire.RecipientPubHex, recip) {
-			return nil, fmt.Errorf("%w: sealed envelope recipient %s != wallet %s", ErrHolderMismatch, wire.RecipientPubHex, recip)
-		}
-		if recip == "" {
-			recip = strings.ToLower(strings.TrimSpace(wire.RecipientPubHex))
-		}
-		return lattice.OpenSealedKeyRing(ctx, recipientWallet, wire.SenderPubHex, recip, wire.Sealed)
-	}
-	sender := strings.ToLower(strings.TrimSpace(fallbackSenderPubHex))
-	if sender == "" {
-		return nil, errors.New("memory: sealed KeyRing missing senderPubHex")
-	}
-	return lattice.OpenSealedKeyRing(ctx, recipientWallet, sender, recip, json.RawMessage(boxEnv))
+	return kr, err
 }
 
 // OpenSealedKeyRing decrypts a `bbox` BRC-218 `box\x01` sealed KeyRing envelope using this node's BRC-100 wallet.
@@ -249,7 +225,14 @@ func (s *Service) VaultKeyRingBsecret(ctx context.Context, kr *lattice.KeyRing) 
 		return nil, err
 	}
 	defer core.Zero32Array(&ephemeralEpochKey)
-	rec, err := lattice.SealKeyRingBsecret(ctx, s.port.WalletInterface(), orgBytes, "self-vault", 1, ephemeralEpochKey, kr)
+	rec, err := krtransport.SealKeyRingBsecret(ctx, krtransport.SealKeyRingBsecretInput{
+		OwnerWallet: s.port.WalletInterface(),
+		OrgPub:      orgBytes,
+		GroupID:     "self-vault",
+		GroupEpoch:  1,
+		EpochSymKey: ephemeralEpochKey,
+		KeyRing:     kr,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -265,7 +248,12 @@ func (s *Service) RestoreKeyRingBsecret(ctx context.Context, secretRec []byte) (
 	if err != nil {
 		return nil, err
 	}
-	return lattice.OpenKeyRingBsecretAsOwner(ctx, s.port.WalletInterface(), rec)
+	signPubHex, _ := s.port.SigningPubKeyHex(ctx)
+	kr, err := krtransport.OpenKeyRingBsecretAsOwner(ctx, s.port.WalletInterface(), s.port.IdentityPubHex(), rec, signPubHex)
+	if errors.Is(err, krtransport.ErrHolderMismatch) {
+		return nil, fmt.Errorf("%w: %w", ErrHolderMismatch, err)
+	}
+	return kr, err
 }
 
 // StoreArtifactInBstore persists a content-addressed `.zip` archive or `.receipt.json` bundle
@@ -382,13 +370,7 @@ func (s *Service) newManagedCarrierPostage(kvKey, label string, params carrier.P
 		OutputSats:     sats,
 		Fund:           s.makeCarrierTreeFunder(label, width, sats),
 		LookupProof:    s.port.ProofLocal,
-		VerifyRoot: func(ctx context.Context, root *chainhash.Hash, height uint32) bool {
-			if s.port.Tracker() == nil {
-				return true
-			}
-			ok, vErr := s.port.Tracker().IsValidRootForHeight(ctx, root, height)
-			return vErr == nil && ok
-		},
+		VerifyRoot:     s.verifyCarrierRoot,
 		LoadState: func() (bstack.PersistedCarrierTrees, bool) {
 			var st bstack.PersistedCarrierTrees
 			ok, lErr := s.db.GetJSON(kvKey, &st)
@@ -403,4 +385,26 @@ func (s *Service) newManagedCarrierPostage(kvKey, label string, params carrier.P
 			}
 		},
 	})
+}
+
+func (s *Service) verifyCarrierRoot(ctx context.Context, root *chainhash.Hash, height uint32) bool {
+	if s == nil || s.port == nil {
+		return false
+	}
+	return verifyCarrierRootForNetwork(ctx, s.port.Network(), s.port.Tracker(), root, height)
+}
+
+type rootHeightValidator interface {
+	IsValidRootForHeight(ctx context.Context, root *chainhash.Hash, height uint32) (bool, error)
+}
+
+func verifyCarrierRootForNetwork(ctx context.Context, network string, tr rootHeightValidator, root *chainhash.Hash, height uint32) bool {
+	if root == nil {
+		return false
+	}
+	if tr != nil {
+		ok, err := tr.IsValidRootForHeight(ctx, root, height)
+		return err == nil && ok
+	}
+	return strings.EqualFold(strings.TrimSpace(network), "memory")
 }

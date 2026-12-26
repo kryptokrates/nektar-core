@@ -23,25 +23,11 @@ func (n ParentRebindNodeMap) resolveNode(pub string) (int64, bool) {
 	return 0, false
 }
 
-// RebindDerivedFromIDs remaps originRepo-scoped DerivedFromIDs onto targetRepo using localSeqByOriginSeq.
-func RebindDerivedFromIDs(ids []string, originRepo, targetRepo string, localSeqByOriginSeq map[int64]int64) []string {
-	rebound, _ := RebindPacketParentRefs("", ids, originRepo, targetRepo, localSeqByOriginSeq, nil)
-	return rebound
-}
-
 // RebindDerivedFromIDsWithNodes remaps DerivedFromIDs using both localSeqByOriginSeq and logical Metanet NodePub identity.
 func RebindDerivedFromIDsWithNodes(ids []string, originRepo, targetRepo string, localSeqByOriginSeq map[int64]int64, nodes ParentRebindNodeMap) []string {
 	nodes.LocalSeqByOriginSeq = localSeqByOriginSeq
 	rebound, _ := RebindPacketParentRefsWithNodes("", ids, originRepo, targetRepo, nodes)
 	return rebound
-}
-
-// RebindPacketParentRefs remaps bundled originRepo-scoped parent IDs onto targetRepo without dropping unbundled refs.
-func RebindPacketParentRefs(childOriginHDP string, ids []string, originRepo, targetRepo string, localSeqByOriginSeq map[int64]int64, originHDPBySeq map[int64]string) ([]string, []PacketParentRef) {
-	return RebindPacketParentRefsWithNodes(childOriginHDP, ids, originRepo, targetRepo, ParentRebindNodeMap{
-		LocalSeqByOriginSeq: localSeqByOriginSeq,
-		OriginHDPBySeq:      originHDPBySeq,
-	})
 }
 
 func (n ParentRebindNodeMap) rebindSingle(s, childHDP, originRepo, targetRepo string) (string, PacketParentRef) {

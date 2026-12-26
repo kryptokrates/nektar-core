@@ -28,11 +28,6 @@ type RotationCert struct {
 	AnchorTxID            string `json:"anchorTxid,omitempty"`
 }
 
-// RotationCertDigest computes the canonical domain-separated 32-byte digest signed by both keys (§19).
-func RotationCertDigest(epoch uint64, prevPubHex, newPubHex string, timestamp int64) ([]byte, error) {
-	return RotationCertDigestWithHorizon(epoch, prevPubHex, newPubHex, timestamp, 0)
-}
-
 // RotationCertDigestWithHorizon computes the dual-signed digest for a RotationCert, committing
 // DeprecationHorizonSec under TagRotationCertV2 whenever horizonSec > 0.
 func RotationCertDigestWithHorizon(epoch uint64, prevPubHex, newPubHex string, timestamp, horizonSec int64) ([]byte, error) {

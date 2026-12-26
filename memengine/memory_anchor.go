@@ -34,6 +34,17 @@ func decodeHex32(s string) []byte {
 	return b
 }
 
+func (s *Service) anchorRootMemo() *protocol.AnchorRootMemo {
+	s.anchorRootsMu.Lock()
+	defer s.anchorRootsMu.Unlock()
+	if m, ok := s.anchorRoots.(*protocol.AnchorRootMemo); ok && m != nil {
+		return m
+	}
+	m := &protocol.AnchorRootMemo{}
+	s.anchorRoots = m
+	return m
+}
+
 func (s *Service) resolveAnchorOwnerPKH(ctx context.Context) []byte {
 	ownerPKH := core.Hash160(s.port.Signer().IdentityKey().Compressed())
 	if fpkh, fErr := s.port.FundPKH(ctx); fErr == nil && len(fpkh) == 20 {
@@ -282,7 +293,10 @@ func (s *Service) buildAnchorBatchMetaStruct(shard string, prevStateQ, mmrRoot [
 			adjQHex, adjQBytes = adjQ, b
 		}
 	}
-	trRootHex := s.computeShardTransitionMerkleRoot(shard)
+	memo := s.anchorRootMemo()
+	trRootHex := memo.ResolveTransitionRoot(shard, stepQHex, func() []core.TransitionRecord {
+		return s.loadShardTransitions(shard)
+	})
 	trRootBytes := decodeHex32(trRootHex)
 	if idAnchors, iErr := s.db.ListAnchorSummaries(IdentityShard); iErr == nil && len(idAnchors) > 0 {
 		identityRootHex = idAnchors[len(idAnchors)-1].RootHex
@@ -295,8 +309,7 @@ func (s *Service) buildAnchorBatchMetaStruct(shard string, prevStateQ, mmrRoot [
 		for i, f := range frags {
 			in[i] = protocol.SupersessionFragInput{Shard: f.Shard, Seq: f.Seq, BatchN: f.BatchN, Leaf: f.Leaf, Supersedes: f.Supersedes, Forgotten: f.Forgotten, Provenance: f.Provenance}
 		}
-		tree, _ := protocol.BuildSupersessionSMT(shard, in, -1)
-		supSMTRootHex = tree.RootHex()
+		supSMTRootHex = memo.ResolveSupersessionRoot(shard, in)
 	}
 	supSMTRootBytes := decodeHex32(supSMTRootHex)
 	metaHash := core.ComputeBatchMetaHashV5(core.BatchMetaV5Input{

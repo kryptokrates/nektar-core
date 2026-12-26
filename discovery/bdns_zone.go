@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -711,40 +710,3 @@ func BuildGuardedStateTokenScript(
 	return lockScript, nextState, nil
 }
 
-// ResolveHostRecordEndpoints decodes and validates a LightBSV `bdns` `bdh\x01` Host carrier payload
-// (`zonerec.DecodeHost`) into direct HTTPS IPv4/IPv6 base URLs so Nektar nodes can bootstrap and
-// fail over to Hub replicas even when ICANN DNS (`nektar.run`) is completely unreachable.
-func ResolveHostRecordEndpoints(rawHostRecord []byte, nowUnix uint64) ([]string, *zonerec.Host, error) {
-	h, err := zonerec.DecodeHost(rawHostRecord)
-	if err != nil {
-		return nil, nil, fmt.Errorf("bdns host record: %w", err)
-	}
-	if nowUnix > 0 && h.Expiry > 0 && nowUnix > h.Expiry {
-		return nil, nil, errors.New("bdns host record expired")
-	}
-	port := h.Port
-	if port == 0 {
-		port = 443
-	}
-	endpoints := make([]string, 0, len(h.Addresses))
-	for _, rawAddr := range h.Addresses {
-		addr, ok := netip.AddrFromSlice(rawAddr)
-		if !ok {
-			continue
-		}
-		ap := netip.AddrPortFrom(addr, port)
-		if port == 443 {
-			if addr.Is6() {
-				endpoints = append(endpoints, "https://["+addr.String()+"]")
-			} else {
-				endpoints = append(endpoints, "https://"+addr.String())
-			}
-		} else {
-			endpoints = append(endpoints, "https://"+ap.String())
-		}
-	}
-	if len(endpoints) == 0 {
-		return nil, nil, errors.New("bdns host record contains no usable IP endpoints")
-	}
-	return endpoints, h, nil
-}

@@ -120,53 +120,70 @@ func (m *hubTURNMeter) consumeFreeDailyQuota(callerPub string, now time.Time) {
 	m.dailyFreeMu.Unlock()
 }
 
-func (m *hubTURNMeter) issueBRC105Prefix(ownerLower string, requiredSats uint64, now time.Time) string {
+func issueBoundedBRC105Prefix(
+	mu *sync.Mutex,
+	prefixes map[string]syncIssuedPrefix,
+	maxCap int,
+	entry syncIssuedPrefix,
+	now time.Time,
+) string {
 	var raw [16]byte
 	_, _ = rand.Read(raw[:])
 	prefix := base64.StdEncoding.EncodeToString(raw[:])
-	m.prefixMu.Lock()
-	if len(m.issuedPrefixes) >= turnMaxIssuedPrefixes {
-		for k, v := range m.issuedPrefixes {
+	mu.Lock()
+	if len(prefixes) >= maxCap {
+		for k, v := range prefixes {
 			if now.After(v.expires) {
-				delete(m.issuedPrefixes, k)
+				delete(prefixes, k)
 			}
 		}
-		if len(m.issuedPrefixes) >= turnMaxIssuedPrefixes {
-			for k := range m.issuedPrefixes {
-				delete(m.issuedPrefixes, k)
+		if len(prefixes) >= maxCap {
+			for k := range prefixes {
+				delete(prefixes, k)
 				break
 			}
 		}
 	}
-	m.issuedPrefixes[prefix] = syncIssuedPrefix{
-		owner:        ownerLower,
-		requiredSats: requiredSats,
-		expires:      now.Add(turnIssuedPrefixTTL),
-	}
-	m.prefixMu.Unlock()
-	m.refused402.Add(1)
+	prefixes[prefix] = entry
+	mu.Unlock()
 	return prefix
 }
 
-func (m *hubTURNMeter) consumeBRC105PrefixFor(ownerLower string) func(prefix string) (uint64, bool) {
+func consumeBoundedBRC105PrefixFor(
+	mu *sync.Mutex,
+	prefixes map[string]syncIssuedPrefix,
+	ownerLower string,
+) func(prefix string) (uint64, bool) {
 	return func(prefix string) (uint64, bool) {
 		key := strings.TrimSpace(prefix)
 		if key == "" {
 			return 0, false
 		}
 		now := time.Now()
-		m.prefixMu.Lock()
-		defer m.prefixMu.Unlock()
-		rec, ok := m.issuedPrefixes[key]
+		mu.Lock()
+		defer mu.Unlock()
+		rec, ok := prefixes[key]
 		if !ok {
 			return 0, false
 		}
-		delete(m.issuedPrefixes, key)
+		delete(prefixes, key)
 		if now.After(rec.expires) || rec.owner != ownerLower {
 			return 0, false
 		}
 		return rec.requiredSats, true
 	}
+}
+
+func (m *hubTURNMeter) issueBRC105Prefix(ownerLower string, requiredSats uint64, now time.Time) string {
+	prefix := issueBoundedBRC105Prefix(&m.prefixMu, m.issuedPrefixes, turnMaxIssuedPrefixes, syncIssuedPrefix{
+		owner: ownerLower, requiredSats: requiredSats, expires: now.Add(turnIssuedPrefixTTL),
+	}, now)
+	m.refused402.Add(1)
+	return prefix
+}
+
+func (m *hubTURNMeter) consumeBRC105PrefixFor(ownerLower string) func(prefix string) (uint64, bool) {
+	return consumeBoundedBRC105PrefixFor(&m.prefixMu, m.issuedPrefixes, ownerLower)
 }
 
 // SetTURNPaymentVerifier overrides the BRC-105 payment verifier for /v1/sync/turn-credentials (primarily for tests).

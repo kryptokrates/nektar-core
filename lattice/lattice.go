@@ -298,21 +298,6 @@ func deriveFragmentNodeKey(in fragmentNodeKeyInput) ([32]byte, error) {
 	return out, nil
 }
 
-// SealWithKeys encrypts plaintext under a fresh BRC-369 content scalar k wrapped to the CLKA node key.
-//
-//nolint:revive // exported signature
-func SealWithKeys(shard string, epoch uint64, level int, domain string, contentID [32]byte, levelKey, domainKey [32]byte, plaintext []byte) (*SealedEnvelope, [32]byte, error) {
-	return SealWithKeysAndPolicy(shard, epoch, level, domain, "", contentID, levelKey, domainKey, plaintext)
-}
-
-// SealWithKeysAndPolicy encrypts plaintext under a fresh BRC-369 content scalar k wrapped to the CLKA node key,
-// optionally binding policyHash cryptographically into the derived node key.
-//
-//nolint:revive // exported signature
-func SealWithKeysAndPolicy(shard string, epoch uint64, level int, domain, policyHash string, contentID [32]byte, levelKey, domainKey [32]byte, plaintext []byte) (*SealedEnvelope, [32]byte, error) {
-	return SealWithKeysAndContext(shard, epoch, level, domain, SealContext{PolicyHash: policyHash}, contentID, levelKey, domainKey, plaintext)
-}
-
 type branchSealInput struct {
 	shard        string
 	epoch        uint64
@@ -325,17 +310,6 @@ type branchSealInput struct {
 	branchKey    [32]byte
 	hasBranchKey bool
 	plaintext    []byte
-}
-
-// SealWithKeysAndContext encrypts plaintext under a fresh BRC-369 content scalar k wrapped to the CLKA node key,
-// binding the full Paper §6 Eq. (316) & App A tuple (t_i, psi_i, rho_i, pi_i, l) + optional ECDH counterparty.
-//
-//nolint:revive // exported signature
-func SealWithKeysAndContext(shard string, epoch uint64, level int, domain string, sctx SealContext, contentID [32]byte, levelKey, domainKey [32]byte, plaintext []byte) (*SealedEnvelope, [32]byte, error) {
-	return sealWithOptionalBranchKey(branchSealInput{
-		shard: shard, epoch: epoch, level: level, domain: domain,
-		sctx: sctx, contentID: contentID, levelKey: levelKey, domainKey: domainKey, plaintext: plaintext,
-	})
 }
 
 func sealWithOptionalBranchKey(in branchSealInput) (*SealedEnvelope, [32]byte, error) {
@@ -413,10 +387,6 @@ func sealWithOptionalBranchKey(in branchSealInput) (*SealedEnvelope, [32]byte, e
 		Ciphertext:      hex.EncodeToString(ct),
 		NodeWrap:        hex.EncodeToString(wrap),
 	}, k, nil
-}
-
-func openWithNodeKeys(env *SealedEnvelope, levelKey, domainKey [32]byte) ([]byte, error) {
-	return openWithNodeAndBranchKeys(env, levelKey, domainKey, [32]byte{}, false)
 }
 
 func openWithNodeAndBranchKeys(env *SealedEnvelope, levelKey, domainKey, branchKey [32]byte, hasBranchKey bool) ([]byte, error) {

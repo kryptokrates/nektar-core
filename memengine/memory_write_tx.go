@@ -493,7 +493,7 @@ func (s *Service) enforcePremiseLevelFloor(in *RememberInput, resolvedRefines []
 }
 
 // ReclassifyFragmentOperator appends a new operator-authorized revision of (shard, seq) at newLevel
-// (Public = 0, Working Memory = 25, Locked Vault = 80), preserving derived-premise level floors so a derived
+// (Public = 0, Context = 25, Vault = 80), preserving derived-premise level floors so a derived
 // note can never be downgraded below an active higher-clearance premise.
 func (s *Service) ReclassifyFragmentOperator(ctx context.Context, shard string, seq int64, newLevel int) (*RememberResult, error) {
 	if s == nil || s.db == nil {

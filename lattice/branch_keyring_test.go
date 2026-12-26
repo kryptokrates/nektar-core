@@ -87,7 +87,7 @@ func TestBranchSubtreeGrantKeylessReadAndAppendIsolation(t *testing.T) {
 		}
 	}
 
-	// 2. Ancestor, unbranched root, sibling branch, and Locked Vault (80) MUST all fail closed!
+	// 2. Ancestor, unbranched root, sibling branch, and Vault Access Level (80) MUST all fail closed!
 	for _, bad := range []struct {
 		name string
 		env  *SealedEnvelope

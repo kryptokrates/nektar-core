@@ -9,6 +9,8 @@ import (
 	"time"
 
 	lru "github.com/hashicorp/golang-lru/v2"
+
+	"github.com/kryptokrates/nektar-core/protocol"
 )
 
 const (
@@ -18,13 +20,7 @@ const (
 )
 
 // HubRelayDescriptor mirrors an Overlay Hub's `GET /.well-known/nektar/relay` policy document.
-type HubRelayDescriptor struct {
-	HubPubKey       string   `json:"hubPubKey"`
-	HubPKHHex       string   `json:"hubPkhHex"`
-	MinRelayFeeSats uint64   `json:"minRelayFeeSats"`
-	Fastlane        bool     `json:"fastlane,omitempty"`
-	Peers           []string `json:"peers,omitempty"`
-}
+type HubRelayDescriptor = protocol.HubRelayDescriptor
 
 // HubRelayHopQuote describes one paid Overlay Hub hop discovered along the relay graph.
 type HubRelayHopQuote struct {

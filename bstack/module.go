@@ -116,11 +116,6 @@ func ExtractMarketPayload(s *script.Script) (MarketPayload, bool, error) {
 	return MarketPayload{}, false, nil
 }
 
-// ExtractNkt1Payload is preserved as an alias for ExtractMarketPayload.
-func ExtractNkt1Payload(s *script.Script) (MarketPayload, bool, error) {
-	return ExtractMarketPayload(s)
-}
-
 func isCustomHallTopic(topic string) bool {
 	hall, ok := strings.CutPrefix(topic, TopicPrefix)
 	return ok && CheckMarketHall(hall) == nil
@@ -892,16 +887,6 @@ func (m *MarketTopicManager) GetMetaData() *overlay.MetaData {
 		Description: "Nektar v0.1 signed market lane",
 		Version:     "0.1.0",
 	}
-}
-
-// MarketTopics returns all 16 canonical nibble market lane topic names (`tm_nektar_<net>_0..f`).
-func MarketTopics(net string) []string {
-	tok := NetTopicToken(net)
-	out := make([]string, 16)
-	for i := range 16 {
-		out[i] = fmt.Sprintf("tm_nektar_%s_%c", tok, 'a'+i)
-	}
-	return out
 }
 
 // ParseLaneNibbles normalizes an optional slice or comma-separated list of hex nibbles ("0".."f")

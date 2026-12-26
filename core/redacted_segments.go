@@ -15,10 +15,15 @@ const (
 	// SegmentedPayloadFormat identifies canonical WO2024194057A1 intra-fragment redactable Merkle payloads.
 	SegmentedPayloadFormat = "nektar-segmented-v1"
 
-	// Canonical Access Zone wire levels.
-	AccessZonePublic        uint8 = 0
-	AccessZoneWorkingMemory uint8 = 25
-	AccessZoneLockedVault   uint8 = 80
+	// Canonical Access Lattice wire levels (arXiv:2506.13246v1 §§6-7).
+	AccessLevelPublic  uint8 = 0
+	AccessLevelContext uint8 = 25
+	AccessLevelVault   uint8 = 80
+
+	// Legacy exported aliases retained for Go source compatibility.
+	AccessZonePublic        uint8 = AccessLevelPublic
+	AccessZoneWorkingMemory uint8 = AccessLevelContext
+	AccessZoneLockedVault   uint8 = AccessLevelVault
 )
 
 var (
@@ -52,9 +57,14 @@ type SegmentedFragmentPayload struct {
 	Segments     []RedactableSegment `json:"segments"`
 }
 
-// IsValidAccessZone reports whether z is one of the 3 canonical Nektar Access Zones {0, 25, 80}.
+// IsValidAccessLevel reports whether lvl is one of the 3 canonical Access Levels {0, 25, 80} in the Access Lattice.
+func IsValidAccessLevel(lvl uint8) bool {
+	return lvl == AccessLevelPublic || lvl == AccessLevelContext || lvl == AccessLevelVault
+}
+
+// IsValidAccessZone is a backward-compatible alias for IsValidAccessLevel.
 func IsValidAccessZone(z uint8) bool {
-	return z == AccessZonePublic || z == AccessZoneWorkingMemory || z == AccessZoneLockedVault
+	return IsValidAccessLevel(z)
 }
 
 // SplitMarkdownSegments deterministically partitions Markdown bytes on `[!LOCK]...[/!LOCK]` spans,

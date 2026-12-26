@@ -22,12 +22,10 @@ import (
 	bfingermod "github.com/lightwebinc/bfinger/module"
 	blogsmod "github.com/lightwebinc/blogs/module"
 	borgmod "github.com/lightwebinc/borg/module"
-	bsecretmod "github.com/lightwebinc/bsecret/module"
 	bstoremod "github.com/lightwebinc/bstore/module"
 	bwebmod "github.com/lightwebinc/bweb/module"
 	"github.com/lightwebinc/bweb/siterec"
 	oespv "github.com/lightwebinc/overlay-bridge/pkg/spv"
-	oemodule "github.com/lightwebinc/overlay-engine/pkg/module"
 	"io"
 	"log"
 	"net/http"
@@ -302,25 +300,8 @@ func (n *Node) mountAllModules(cfg Config, getenv func(string) string, stateBase
 
 	// 6. bsecret (tm_bsecret_<crypt>, ls_bsecret + BSECRET_LISTEN termsroute + Replayer).
 	if cfg.EnableBsecret || strings.TrimSpace(getenv("BSECRET_CRYPTS")) != "" {
-		stDir := filepath.Join(stateBase, "bsecret")
-		_ = os.MkdirAll(stDir, 0o700)
-		sCfg, sErr := bsecretmod.ParseConfig(withModuleDefaults(getenv, map[string]string{
-			"BSECRET_CRYPTS":      defs.BsecretCrypt,
-			"BSECRET_STATE_DIR":   stDir,
-			"BSECRET_HEADERS_URL": modHdrURL,
-		}))
-		if sErr != nil {
-			return fmt.Errorf("hub: bsecret config: %w", sErr)
-		}
-		m, mErr := bsecretmod.Mount(n.host, sCfg, nil, nil, n.tracker, nil)
-		if mErr != nil {
-			return fmt.Errorf("hub: mount bsecret: %w", mErr)
-		}
-		n.mountModule(m.Module)
-		n.modClosers = append(n.modClosers, m)
-		n.startModuleBackground(m)
-		if len(sCfg.Crypts) > 0 {
-			n.defaultBsecretCrypt = sCfg.Crypts[0]
+		if err := n.mountBsecretModule(stateBase, modHdrURL, defs, getenv); err != nil {
+			return err
 		}
 	}
 
@@ -444,7 +425,7 @@ func (n *Node) mountModule(m bmodule.Module) {
 	var modTopics []string
 	for t, tm := range m.Topics {
 		n.topics[t] = tm
-		if pc, ok := any(tm).(oemodule.Prechecker); ok {
+		if pc, ok := any(tm).(bmodule.Prechecker); ok {
 			n.prechecks[t] = pc
 		}
 		modTopics = append(modTopics, t)
@@ -474,12 +455,12 @@ func (n *Node) buildEngineAndAssert() error {
 	mgrs := make(map[string]engine.TopicManager, len(n.topics))
 	syncCfg := make(map[string]engine.SyncConfiguration, len(n.topics))
 	for t, tm := range n.topics {
-		mgrs[t] = oemodule.TopicManager(tm)
+		mgrs[t] = oeTopicManager(tm)
 		syncCfg[t] = engine.SyncConfiguration{Type: engine.SyncConfigurationNone}
 	}
 	lsvcs := make(map[string]engine.LookupService, len(n.lookups))
 	for name, ls := range n.lookups {
-		lsvcs[name] = wrapTopicScopedLookup(name, oemodule.LookupService(ls))
+		lsvcs[name] = wrapTopicScopedLookup(name, oeLookupService(ls))
 	}
 	eng := engine.NewEngine(&engine.Config{
 		Managers:          mgrs,
@@ -550,7 +531,7 @@ func (s *oeRestoreSeam) FindOutput(ctx context.Context, outpoint *transaction.Ou
 	if err != nil || o == nil {
 		return nil, err
 	}
-	return oemodule.Output(o)
+	return oeConvertOutput(o)
 }
 
 func (s *oeRestoreSeam) DeleteOutput(ctx context.Context, outpoint *transaction.Outpoint, topic string) error {
@@ -576,7 +557,7 @@ func (s *oeRestoreSeam) DeleteAppliedTransaction(ctx context.Context, txid *chai
 	}); ok {
 		return d.DeleteAppliedTransaction(ctx, txid, topic)
 	}
-	return oemodule.ErrCannotEvict
+	return errOECannotEvict
 }
 
 func (n *Node) restoreOverlayModules(ctx context.Context) error {
@@ -607,7 +588,7 @@ func (n *Node) restoreOverlayModules(ctx context.Context) error {
 				}
 				batch := make([]bmodule.Output, 0, len(outs))
 				for _, o := range outs {
-					row, cErr := oemodule.Output(o)
+					row, cErr := oeConvertOutput(o)
 					if cErr != nil {
 						return cErr
 					}
@@ -672,7 +653,7 @@ func (n *Node) loadOverlayTopicRows(ctx context.Context, topic string) ([]bmodul
 			return nil, fmt.Errorf("hub: restore topic %s: %w", topic, err)
 		}
 		for _, o := range outs {
-			r, cErr := oemodule.Output(o)
+			r, cErr := oeConvertOutput(o)
 			if cErr != nil {
 				return nil, cErr
 			}

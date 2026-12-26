@@ -19,6 +19,7 @@ func (e *Engine) Balance(ctx context.Context) (BalanceBreakdown, error) {
 	rows, err := e.readDB.QueryContext(ctx, `
 		SELECT
 			o.basket,
+			o.key_kind,
 			CASE WHEN o.reserved_by_tx_id != 0 THEN 1 ELSE 0 END AS is_reserved,
 			CASE WHEN o.utxo_status = 'mined' OR owner.status = 'completed' THEN 1 ELSE 0 END AS is_confirmed,
 			CASE WHEN o.utxo_status != 'mined' AND (owner.status IS NULL OR owner.status != 'completed') AND o.unproven_depth >= ? THEN 1 ELSE 0 END AS is_depth_capped,
@@ -31,17 +32,17 @@ func (e *Engine) Balance(ctx context.Context) (BalanceBreakdown, error) {
 		  AND o.spent_by_tx_id = 0
 		  AND o.satoshis > 0
 		  AND (o.tx_row_id = 0 OR owner.status NOT IN (`+sqlNonSpendableParentStatuses+`))
-		GROUP BY o.basket, is_reserved, is_confirmed, is_depth_capped`, maxDepth)
+		GROUP BY o.basket, o.key_kind, is_reserved, is_confirmed, is_depth_capped`, maxDepth)
 	if err != nil {
 		return b, err
 	}
 	defer rows.Close()
 
 	for rows.Next() {
-		var basket string
+		var basket, keyKind string
 		var isReserved, isConfirmed, isDepthCapped, cnt, maxD int
 		var sumSats int64
-		if err := rows.Scan(&basket, &isReserved, &isConfirmed, &isDepthCapped, &cnt, &sumSats, &maxD); err != nil {
+		if err := rows.Scan(&basket, &keyKind, &isReserved, &isConfirmed, &isDepthCapped, &cnt, &sumSats, &maxD); err != nil {
 			return b, err
 		}
 		if sumSats <= 0 || cnt <= 0 {
@@ -50,6 +51,7 @@ func (e *Engine) Balance(ctx context.Context) (BalanceBreakdown, error) {
 		if !IsSpendingBasket(basket) {
 			if isReserved == 0 {
 				b.CustomCount += cnt
+				b.CustomSats += uint64(sumSats)
 			}
 			continue
 		}
@@ -63,6 +65,10 @@ func (e *Engine) Balance(ctx context.Context) (BalanceBreakdown, error) {
 		if isDepthCapped == 0 {
 			b.SpendableSats += sats
 			b.SpendableCount += cnt
+			if keyKind == KeyKindBRC29 {
+				b.InternalizedCount += cnt
+				b.InternalizedSats += sats
+			}
 		} else {
 			b.DepthCappedSats += sats
 			b.DepthCappedCount += cnt
@@ -100,9 +106,21 @@ func (e *Engine) Balance(ctx context.Context) (BalanceBreakdown, error) {
 		return b, err
 	}
 
-	_ = e.readDB.QueryRowContext(ctx,
-		`SELECT COUNT(1) FROM wallet_txs WHERE status IN (`+sqlPendingTxStatuses+`)`,
-	).Scan(&b.PendingTxCount)
+	var intLifeSats, impLifeSats int64
+	_ = e.readDB.QueryRowContext(ctx, `
+		SELECT
+			COALESCE(SUM(CASE WHEN status IN (`+sqlPendingTxStatuses+`) THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN is_outgoing = 0 AND reference LIKE 'int-%' AND status NOT IN ('failed','aborted') THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN is_outgoing = 0 AND reference LIKE 'int-%' AND status NOT IN ('failed','aborted') AND satoshis > 0 THEN satoshis ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN is_outgoing = 0 AND reference LIKE 'imp-%' AND status NOT IN ('failed','aborted') AND satoshis > 0 THEN satoshis ELSE 0 END), 0)
+		FROM wallet_txs`,
+	).Scan(&b.PendingTxCount, &b.InternalizedActionCount, &intLifeSats, &impLifeSats)
+	if intLifeSats > 0 {
+		b.InternalizedLifetimeSats = uint64(intLifeSats)
+	}
+	if impLifeSats > 0 {
+		b.ImportedLifetimeSats = uint64(impLifeSats)
+	}
 
 	return b, nil
 }

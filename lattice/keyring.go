@@ -180,44 +180,29 @@ func (m *Manager) SealFragmentGGM(ctx context.Context, in GGMSealInput) (*Sealed
 		}
 		sctx.CounterpartyPub = cp
 	}
-	shardMaster, err := m.resolveGGMShardMaster(ctx, in.Shard, sctx.CounterpartyPub)
-	if err != nil {
-		return nil, [32]byte{}, err
-	}
-	defer core.Zero32Array(&shardMaster)
-
-	tierMaster, err := DeriveGGMShardTierMaster(shardMaster, in.Shard, in.Level)
-	if err != nil {
-		return nil, [32]byte{}, err
-	}
-	defer core.Zero32Array(&tierMaster)
-
-	domMaster, err := DeriveGGMShardDomainMaster(shardMaster, in.Shard, in.Domain)
-	if err != nil {
-		return nil, [32]byte{}, err
-	}
-	defer core.Zero32Array(&domMaster)
-
-	lvlKey, err := DeriveGGMEpochKey(tierMaster, in.Shard, epoch)
+	lvlKey, domKey, err := m.resolveOwnerEpochKeys(ctx, in.Shard, sctx.CounterpartyPub, epoch, in.Level, in.Domain)
 	if err != nil {
 		return nil, [32]byte{}, err
 	}
 	defer core.Zero32Array(&lvlKey)
-
-	domKey, err := DeriveGGMEpochKey(domMaster, in.Shard, epoch)
-	if err != nil {
-		return nil, [32]byte{}, err
-	}
 	defer core.Zero32Array(&domKey)
 
-	obk, err := deriveOwnerBranchKey(shardMaster, in.Shard, sctx.BranchPath)
-	if err != nil {
-		return nil, [32]byte{}, err
-	}
-	defer core.Zero32Array(&obk.key)
-	if obk.ok {
-		sctx.BranchPath = obk.normPath
-		sctx.BranchNodePub = obk.nodePub
+	var obk ownerBranchKey
+	if strings.TrimSpace(sctx.BranchPath) != "" {
+		shardMaster, mErr := m.resolveGGMShardMaster(ctx, in.Shard, sctx.CounterpartyPub)
+		if mErr != nil {
+			return nil, [32]byte{}, mErr
+		}
+		obk, err = deriveOwnerBranchKey(shardMaster, in.Shard, sctx.BranchPath)
+		core.Zero32Array(&shardMaster)
+		if err != nil {
+			return nil, [32]byte{}, err
+		}
+		defer core.Zero32Array(&obk.key)
+		if obk.ok {
+			sctx.BranchPath = obk.normPath
+			sctx.BranchNodePub = obk.nodePub
+		}
 	}
 
 	env, contentKey, err := sealWithOptionalBranchKey(branchSealInput{
@@ -249,41 +234,26 @@ func (m *Manager) OpenFragmentGGMForOwner(ctx context.Context, env *SealedEnvelo
 	if env.Scheme != SchemeGGM {
 		return nil, fmt.Errorf("lattice: expected %s envelope, got %q", SchemeGGM, env.Scheme)
 	}
-	shardMaster, err := m.resolveGGMShardMaster(ctx, env.Shard, env.CounterpartyPub)
-	if err != nil {
-		return nil, err
-	}
-	defer core.Zero32Array(&shardMaster)
-
-	tierMaster, err := DeriveGGMShardTierMaster(shardMaster, env.Shard, env.Level)
-	if err != nil {
-		return nil, err
-	}
-	defer core.Zero32Array(&tierMaster)
-
-	domMaster, err := DeriveGGMShardDomainMaster(shardMaster, env.Shard, env.Domain)
-	if err != nil {
-		return nil, err
-	}
-	defer core.Zero32Array(&domMaster)
-
-	lvlKey, err := DeriveGGMEpochKey(tierMaster, env.Shard, env.Epoch)
+	lvlKey, domKey, err := m.resolveOwnerEpochKeys(ctx, env.Shard, env.CounterpartyPub, env.Epoch, env.Level, env.Domain)
 	if err != nil {
 		return nil, err
 	}
 	defer core.Zero32Array(&lvlKey)
-
-	domKey, err := DeriveGGMEpochKey(domMaster, env.Shard, env.Epoch)
-	if err != nil {
-		return nil, err
-	}
 	defer core.Zero32Array(&domKey)
 
-	obk, err := deriveOwnerBranchKey(shardMaster, env.Shard, env.BranchPath)
-	if err != nil {
-		return nil, err
+	var obk ownerBranchKey
+	if strings.TrimSpace(env.BranchPath) != "" {
+		shardMaster, mErr := m.resolveGGMShardMaster(ctx, env.Shard, env.CounterpartyPub)
+		if mErr != nil {
+			return nil, mErr
+		}
+		obk, err = deriveOwnerBranchKey(shardMaster, env.Shard, env.BranchPath)
+		core.Zero32Array(&shardMaster)
+		if err != nil {
+			return nil, err
+		}
+		defer core.Zero32Array(&obk.key)
 	}
-	defer core.Zero32Array(&obk.key)
 
 	return openWithNodeAndBranchKeys(env, lvlKey, domKey, obk.key, obk.ok)
 }
@@ -413,7 +383,7 @@ func (m *Manager) IssueKeyRing(
 		if !req.AllowOwnerVaultInternal {
 			for _, t := range grReq.AllowedTiers {
 				if t >= 80 {
-					return nil, fmt.Errorf("lattice: Locked Vault tier %d cannot be exported in a KeyRing", t)
+					return nil, fmt.Errorf("lattice: Vault Access Level (tier %d) cannot be exported in a KeyRing", t)
 				}
 			}
 		}

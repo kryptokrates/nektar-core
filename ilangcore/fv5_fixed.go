@@ -87,11 +87,6 @@ var validModes = map[string]int{
 	"M5": 5, "M6": 6, "M7": 7, "M8": 8,
 }
 
-var dimIndex = map[string]int{
-	"int": 0, "cap": 1, "csq": 2, "rel": 3, "cer": 4,
-	"aut": 5, "rev": 6, "evd": 7, "sov": 8, "ine": 9, "ext": 10,
-}
-
 // untrustedCallerILangKeys lists all ContextAttrs keys that MUST be unconditionally stripped from
 // external caller payloads before server-side f_v5 recomputation (Trap 1: bare ContextAttrs["ilang_mode"]
 // and spoofed approval markers are never trusted).
@@ -104,15 +99,6 @@ var untrustedCallerILangKeys = []string{
 	"ilang_forged",
 	"ilang_clamped_dims",
 	"ilang_operator_approved",
-}
-
-// DimIndex returns the canonical index [0..10] for dim, or -1 if unknown.
-func DimIndex(dim string) int {
-	idx, ok := dimIndex[strings.TrimSpace(dim)]
-	if !ok {
-		return -1
-	}
-	return idx
 }
 
 // NormalizeMode validates and uppercases M1..M8, returning "" when invalid.
@@ -542,16 +528,6 @@ func SynthesizeRestrictiveAbortJudgeBlock(mode, reason string) string {
 		vec["sov"] = 0
 	}
 	return FormatJudgeBlockFixed(vec, 9900, firstNonEmpty(reason, "explicit_harness_restrictive_abort"))
-}
-
-// FormatSortedBPSKeys returns sorted keys of a vector map for deterministic diagnostics.
-func FormatSortedBPSKeys(v map[string]int64) string {
-	keys := make([]string, 0, len(v))
-	for k := range v {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return strings.Join(keys, ",")
 }
 
 // AttachZeroTrustJudgeAttrs wraps AttachZeroTrustJudgeAttrsWithAction with an empty ActionClampContext.

@@ -506,3 +506,7 @@ func decodeHex32Checked(hx string) ([]byte, error) {
 	}
 	return b, nil
 }
+
+func firstNonEmptyStr(vals ...string) string {
+	return sysutil.FirstNonEmpty(vals...)
+}

@@ -10,8 +10,8 @@ import (
 	"github.com/kryptokrates/nektar-core/store"
 )
 
-// ErrMemoryPacketLockedVaultForbidden blocks exporting or importing Locked Vault fragments in foreign MemoryPackets.
-var ErrMemoryPacketLockedVaultForbidden = errors.New("memory: Locked Vault fragments cannot be transferred in a foreign MemoryPacket")
+// ErrMemoryPacketLockedVaultForbidden blocks exporting or importing Vault Access Level fragments in foreign MemoryPackets.
+var ErrMemoryPacketLockedVaultForbidden = errors.New("memory: Vault Access Level fragments cannot be transferred in a foreign MemoryPacket")
 
 // PacketOriginBuildOpts configures per-fragment origin, Metanet NodePub/Sig(P_parent), & TransferHop stamping.
 type PacketOriginBuildOpts struct {
@@ -215,7 +215,7 @@ func RedactMemoryPacketAboveZone(pkt *MemoryPacket, maxZone uint8) error {
 	return nil
 }
 
-// ValidateForeignPacketSafety enforces Locked Vault exclusion and per-fragment TransferHop verification.
+// ValidateForeignPacketSafety enforces Vault Access Level exclusion and per-fragment TransferHop verification.
 func ValidateForeignPacketSafety(pkt *MemoryPacket, recipientPubHex string, lockedLevel int) error {
 	if pkt == nil {
 		return nil

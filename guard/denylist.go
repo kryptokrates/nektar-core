@@ -15,6 +15,9 @@ import (
 	"sync"
 	"time"
 
+	bdenylist "github.com/lightwebinc/bcommon/denylist"
+	bguard "github.com/lightwebinc/bcommon/guard"
+
 	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
@@ -32,6 +35,8 @@ const (
 	DenyKindRoot   = "root"
 	DenyKindSite   = "site"
 	DenyKindPubKey = "pubkey"
+	DenyKindOrigin = "origin"
+	DenyKindDomain = "domain"
 	DenyKindHandle = "handle"
 	DenyKindHost   = "host"
 	DenyKindBlind  = "h"
@@ -128,11 +133,11 @@ func NormalizeDenyEntry(raw string) (kind, val, canonical string, err error) {
 	}
 	k = strings.ToLower(strings.TrimSpace(k))
 	v = strings.ToLower(strings.TrimSpace(v))
-	if k == "owner" {
+	if k == "owner" || k == "key" {
 		k = DenyKindPubKey
 	}
 	switch k {
-	case DenyKindTxID, DenyKindSHA256, DenyKindRoot, DenyKindSite, DenyKindBlind:
+	case DenyKindTxID, DenyKindSHA256, DenyKindRoot, DenyKindSite, DenyKindOrigin, DenyKindBlind:
 		if len(v) != 64 {
 			return "", "", "", fmt.Errorf("denylist: %s requires 64-char hex value", k)
 		}
@@ -143,16 +148,22 @@ func NormalizeDenyEntry(raw string) (kind, val, canonical string, err error) {
 		if len(v) != 66 {
 			return "", "", "", errors.New("denylist: pubkey requires 66-char compressed pubkey hex")
 		}
-		if _, dErr := hex.DecodeString(v); dErr != nil {
-			return "", "", "", fmt.Errorf("denylist: invalid pubkey hex: %w", dErr)
+		if _, pErr := bguard.ParsePubKeyHex(v); pErr != nil {
+			return "", "", "", fmt.Errorf("denylist: invalid secp256k1 compressed pubkey: %w", pErr)
 		}
+	case DenyKindDomain:
+		_, normVal, pErr := bdenylist.Parse("domain:" + v)
+		if pErr != nil || normVal == "" {
+			return "", "", "", fmt.Errorf("denylist: invalid domain %q: %w", v, pErr)
+		}
+		v = normVal
 	case DenyKindHandle, DenyKindHost:
 		v = strings.TrimPrefix(v, "@")
 		if v == "" {
 			return "", "", "", fmt.Errorf("denylist: empty %s value", k)
 		}
 	default:
-		return "", "", "", fmt.Errorf("denylist: unsupported kind %q (supported: txid, sha256, root, site, pubkey, handle, host, h)", k)
+		return "", "", "", fmt.Errorf("denylist: unsupported kind %q (supported: txid, sha256, root, site, origin, domain, pubkey, handle, host, h)", k)
 	}
 	return k, v, k + ":" + v, nil
 }

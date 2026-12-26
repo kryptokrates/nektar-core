@@ -110,6 +110,8 @@ type Engine struct {
 	bgWG         sync.WaitGroup
 	closed       bool
 	sweepErrors  atomic.Uint64
+	extWalletMu  sync.RWMutex
+	extWalletURL string
 }
 
 // SweepErrorsTotal returns the monotonic count of failed wallet sweep and dust-consolidation operations.

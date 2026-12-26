@@ -278,11 +278,6 @@ func VerifyArchive(ctx context.Context, wallet sdkwallet.Interface, archiveBytes
 	return VerifyArchiveReaderForNetwork(ctx, wallet, bytes.NewReader(archiveBytes), "")
 }
 
-// VerifyArchiveReader verifies an encrypted .nktbak stream in O(1 MiB) RAM.
-func VerifyArchiveReader(ctx context.Context, wallet sdkwallet.Interface, r io.Reader) (*Manifest, error) {
-	return VerifyArchiveReaderForNetwork(ctx, wallet, r, "")
-}
-
 // VerifyArchiveReaderForNetwork verifies an encrypted .nktbak stream and enforces expectedNetwork fail-closed.
 func VerifyArchiveReaderForNetwork(ctx context.Context, wallet sdkwallet.Interface, r io.Reader, expectedNetwork string) (*Manifest, error) {
 	tmpDir, err := os.MkdirTemp("", "nektar-bak-verify-*")
@@ -305,11 +300,6 @@ func VerifyArchiveReaderForNetwork(ctx context.Context, wallet sdkwallet.Interfa
 		}
 	}
 	return manifest, nil
-}
-
-// VerifyArchiveFile stream-verifies an encrypted .nktbak archive file on disk in O(1 MiB) RAM.
-func VerifyArchiveFile(ctx context.Context, wallet sdkwallet.Interface, archivePath string) (*Manifest, error) {
-	return VerifyArchiveFileForNetwork(ctx, wallet, archivePath, "")
 }
 
 // VerifyArchiveFileForNetwork stream-verifies an encrypted .nktbak archive file and enforces expectedNetwork.

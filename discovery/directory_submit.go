@@ -267,22 +267,6 @@ func isTransientHubSubmitError(err error) bool {
 
 type extraSubmitHeadersKey struct{}
 
-// WithExtraSubmitHeaders attaches custom HTTP headers (such as X-Nektar-Relay-Bounty) to POST /submit calls.
-func WithExtraSubmitHeaders(ctx context.Context, hdrs map[string]string) context.Context {
-	if len(hdrs) == 0 {
-		return ctx
-	}
-	cp := make(map[string]string, len(hdrs))
-	for k, v := range hdrs {
-		if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
-			cp[k] = v
-		}
-	}
-	if len(cp) == 0 {
-		return ctx
-	}
-	return context.WithValue(ctx, extraSubmitHeadersKey{}, cp)
-}
 
 func extraSubmitHeadersFrom(ctx context.Context) map[string]string {
 	if ctx == nil {

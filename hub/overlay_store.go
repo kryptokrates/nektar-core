@@ -18,11 +18,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	oestore "github.com/lightwebinc/overlay-engine/pkg/store"
 	_ "modernc.org/sqlite" // pure-Go SQLite driver for one-time index.sqlite -> Pebble inspection
-
-	"github.com/kryptokrates/nektar-core/sqliteutil"
 )
-
-const latestOverlayStoreEpoch = 1
 
 type prestagedBlobKey struct{}
 
@@ -214,13 +210,6 @@ func resolveUnixOverlayIndexURL(defaultIdxPath, envIdxURL string) (string, error
 //     `module.Replayer` (`OVERLAY_GASP_PEERS`) or normal client retry.
 const defaultPebbleWALSync = 100 * time.Millisecond
 
-// OpenOverlayStore opens Lightweb's stock `overlay-engine/pkg/store.Store` (defaulting to pure-Go Pebble v2
-// with `WALSync = 100ms` on fresh Linux/macOS directories while preserving existing `index.sqlite` directories)
-// and atomic sharded fileblobs at blobsDir.
-func OpenOverlayStore(ctx context.Context, idxPath, blobsDir string) (*OverlayStore, error) {
-	return OpenOverlayStoreWithEnv(ctx, idxPath, blobsDir, nil)
-}
-
 // OpenOverlayStoreWithEnv opens Lightweb's stock `overlay-engine/pkg/store.Store`, honoring
 // LightBSV's OVERLAY_STORE_INDEX, OVERLAY_STORE_BLOBS, OVERLAY_STORE_WAL_SYNC_MS,
 // OVERLAY_STORE_BLOB_FSYNC, and OVERLAY_STORE_CACHE_MB when set.
@@ -281,19 +270,6 @@ func OpenOverlayStoreWithEnv(ctx context.Context, defaultIdxPath, defaultBlobsDi
 	if raw := get("OVERLAY_STORE_CACHE_MB"); raw != "" {
 		if mb, err := strconv.Atoi(raw); err == nil && mb > 0 {
 			storeCfg.CacheMB = mb
-		}
-	}
-
-	if filePath, ok := strings.CutPrefix(idxURL, "sqlite://"); ok {
-		nativeIdx := filepath.FromSlash(filePath)
-		metaPath := filepath.Join(filepath.Dir(nativeIdx), "nektar-overlay-schema.json")
-		if err := sqliteutil.GuardAndSnapshotDirEpoch(metaPath, nativeIdx, "overlay/index.sqlite", latestOverlayStoreEpoch); err != nil {
-			return nil, err
-		}
-	} else if dirPath, ok := strings.CutPrefix(idxURL, "pebble://"); ok {
-		metaPath := filepath.Join(filepath.FromSlash(dirPath), "nektar-overlay-schema.json")
-		if err := sqliteutil.GuardAndSnapshotDirEpoch(metaPath, "", "overlay/pebble", latestOverlayStoreEpoch); err != nil {
-			return nil, err
 		}
 	}
 

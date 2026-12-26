@@ -2,9 +2,10 @@ package ilangcore
 
 import (
 	"fmt"
-	"github.com/kryptokrates/nektar-core/core"
 	"strconv"
 	"strings"
+
+	"github.com/kryptokrates/nektar-core/core"
 )
 
 func compileVerbChainLine(lineNum int, trimmed string, opts CompileOptions, unit *CompiledUnit) error {

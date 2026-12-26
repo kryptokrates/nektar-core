@@ -23,12 +23,12 @@ const (
 	CustodyEmbedded      CustodyMode = "embedded"
 	CustodyKeylessBroker CustodyMode = "keyless-broker"
 
-	// lockedVaultTierFloor refuses any Locked Vault grant inside a keyless memengine process.
+	// lockedVaultTierFloor refuses any Vault Access Level grant inside a keyless memengine process.
 	lockedVaultTierFloor = 80
 )
 
 // RemoteSigner delegates signing, blind GGM sealing, tier HMAC, and manifest lookup outside
-// nektar-memory's address space (zero private keys or Locked Vault read seeds in RAM).
+// nektar-memory's address space (zero private keys or Vault Access Level read seeds in RAM).
 type RemoteSigner interface {
 	IdentityPubHex() string
 	SigningPubKeyHex(ctx context.Context) (string, error)
@@ -39,7 +39,7 @@ type RemoteSigner interface {
 }
 
 // NewKeyless constructs a §7 keyless verifiable memory Service holding ONLY a bounded KeyRing
-// (Public / Working Memory — never Locked Vault, never wallet master key, never chain.Port).
+// (Public / Context Access Levels — never Vault, never wallet master key, never chain.Port).
 func NewKeyless(
 	db *store.DB,
 	objects bstack.ObjectStore,
@@ -59,7 +59,7 @@ func NewKeyless(
 	for i, g := range kr.Scope.Grants {
 		for _, tier := range g.AllowedTiers {
 			if tier >= lockedVaultTierFloor {
-				return nil, fmt.Errorf("memory: keyless mode forbids Locked Vault grant (grant[%d] tier=%d >= %d)", i, tier, lockedVaultTierFloor)
+				return nil, fmt.Errorf("memory: keyless mode forbids Vault Access Level grant (grant[%d] tier=%d >= %d)", i, tier, lockedVaultTierFloor)
 			}
 		}
 	}

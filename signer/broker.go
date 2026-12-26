@@ -33,7 +33,7 @@ type Backend interface {
 type Config struct {
 	Backend        Backend
 	Seal           KeySealProvider
-	OperatorPubHex string // Optional pinned NEKTAR_OPERATOR_PUBKEY (required to approve Locked Vault / tier >= 80)
+	OperatorPubHex string // Optional pinned NEKTAR_OPERATOR_PUBKEY (required to approve Vault Access Level / tier >= 80)
 }
 
 // Broker exposes narrow custody endpoints over peer-authenticated local IPC.
@@ -62,7 +62,7 @@ type MintKeyRingRequest struct {
 	OperatorSigHex string                 `json:"operatorSigHex,omitempty"`
 }
 
-// UnlockItemRequest requests single-item Locked Vault decryption with cold-operator authorization.
+// UnlockItemRequest requests single-item Vault Access Level decryption with cold-operator authorization.
 type UnlockItemRequest struct {
 	Shard          string `json:"shard"`
 	Seq            int64  `json:"seq"`
@@ -76,7 +76,7 @@ type SignDigestRequest struct {
 }
 
 // SealFragmentRequest requests blind write-only CLKA GGM encryption inside the signer.
-// No contentKey or plaintext is ever returned to the caller (safe for Locked Vault deposits).
+// No contentKey or plaintext is ever returned to the caller (safe for Vault Access Level deposits).
 type SealFragmentRequest struct {
 	Shard        string              `json:"shard"`
 	Level        int                 `json:"level"`
@@ -100,7 +100,7 @@ func MintLockedVaultApprovalDigest(req lattice.KeyRingRequest, nonce string) []b
 	return core.SHA256(core.Concat([]byte("nektar:signer:mint-lv:"), core.Field(raw), core.Field([]byte(strings.TrimSpace(nonce)))))
 }
 
-// UnlockItemApprovalDigest returns the canonical digest an operator cold key signs to decrypt one Locked Vault item.
+// UnlockItemApprovalDigest returns the canonical digest an operator cold key signs to decrypt one Vault Access Level item.
 func UnlockItemApprovalDigest(shard string, seq int64, nonce string) []byte {
 	return core.SHA256(core.Concat(
 		[]byte("nektar:signer:unlock:"),
@@ -123,10 +123,10 @@ func requestTargetsLockedVault(req lattice.KeyRingRequest) bool {
 
 func (b *Broker) verifyOperatorApproval(digest32 []byte, sigHex string) error {
 	if b.operatorPubHex == "" {
-		return errors.New("signer: Locked Vault access denied (NEKTAR_OPERATOR_PUBKEY not pinned)")
+		return errors.New("signer: Vault Access Level denied (NEKTAR_OPERATOR_PUBKEY not pinned)")
 	}
 	if strings.TrimSpace(sigHex) == "" {
-		return errors.New("signer: Locked Vault access denied (missing operatorSigHex)")
+		return errors.New("signer: Vault Access Level denied (missing operatorSigHex)")
 	}
 	return core.FastVerifyStrictHex(b.operatorPubHex, sigHex, digest32)
 }

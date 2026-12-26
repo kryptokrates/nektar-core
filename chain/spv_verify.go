@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"strings"
-	"sync"
 
 	"github.com/bsv-blockchain/go-sdk/spv"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -14,20 +11,10 @@ import (
 	"github.com/lightwebinc/bcommon/acceptance"
 	"github.com/lightwebinc/bcommon/guard"
 	"github.com/lightwebinc/bcommon/payee"
-	"github.com/lightwebinc/overlay-bridge/pkg/secpverify"
 
+	_ "github.com/kryptokrates/nektar-core/core" // installs DecredSigBackend via bcommon/sigbackend
 	nwallet "github.com/kryptokrates/nektar-core/wallet"
 )
-
-var chainSecpVerifyOnce sync.Once
-
-func init() {
-	// Install LightBSV's fast pure-Go secp256k1 verifier globally before any goroutine runs
-	// OP_CHECKSIG or ec.Signature.Verify across daemons, CLI commands, and SPV checks.
-	if !strings.EqualFold(strings.TrimSpace(os.Getenv("OVERLAY_SIG_VERIFIER")), "sdk") {
-		chainSecpVerifyOnce.Do(secpverify.Install)
-	}
-}
 
 const (
 	// DefaultMaxUnconfirmedAncestors bounds counterparty 0-conf unmined ancestor chains.

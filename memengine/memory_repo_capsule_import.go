@@ -320,7 +320,7 @@ func persistCapsuleFragmentsAndCommitsTx(
 		} else if ls, ok := localSeqByOriginSeq[c.Seq]; ok {
 			row.Seq = ls
 		} else {
-			// Commit's blob was redacted to a stub (e.g. Working Memory / Locked Vault excluded from Public capsule);
+			// Commit's blob was redacted to a stub (e.g. Context / Vault excluded from Public capsule);
 			// OriginSeq preserves c.Seq for commit signature verification while local Seq=0 prevents aliasing.
 			row.Seq = 0
 		}

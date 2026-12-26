@@ -19,6 +19,7 @@ var packageLayer = map[string]int{
 	// Layer 0: foundational leaf packages (crypto/CBOR TCB, Merkle proofs, ABox, protocol schemas, SQLite/OS helpers, peer-auth IPC).
 	"abox":       0,
 	"buildinfo":  0,
+	"clientcat":  0,
 	"core":       0,
 	"eventbus":   0,
 	"ilangcore":  0,
@@ -43,10 +44,11 @@ var packageLayer = map[string]int{
 	"wallet":      1,
 
 	// Layer 2: chain port, Git-DAG memrepo, archive/SPV verification, backup, overlay module, p2p GASP, testkit.
-	"archive": 2,
-	"backup":  2,
-	"chain":   2,
-	"memrepo": 2,
+	"archive":     2,
+	"backup":      2,
+	"chain":       2,
+	"krtransport": 2,
+	"memrepo":     2,
 	"module":  2,
 	"p2pgasp": 2,
 	"signer":  2,
@@ -337,6 +339,7 @@ func TestArchPackageSizeRatchet(t *testing.T) {
 func TestArchAllowedDependencies(t *testing.T) {
 	allowed := map[string]map[string]bool{
 		"core":        {},
+		"clientcat":   {},
 		"ipc":         {},
 		"sysutil":     {},
 		"buildinfo":   {},
@@ -359,14 +362,15 @@ func TestArchAllowedDependencies(t *testing.T) {
 		"archive":     {"abox": true, "contracts": true, "core": true, "merkle": true, "protocol": true},
 		"bstack":      {"artifactsig": true, "core": true, "guard": true, "merkle": true, "protocol": true, "sqliteutil": true, "sysutil": true},
 		"chain":       {"contracts": true, "core": true, "merkle": true, "protocol": true, "spendguard": true, "sysutil": true, "wallet": true},
-		"lattice":     {"bstack": true, "core": true, "merkle": true, "protocol": true},
+		"lattice":     {"core": true, "merkle": true, "protocol": true},
+		"krtransport": {"bstack": true, "core": true, "lattice": true},
 		"module":      {"bstack": true, "buildinfo": true, "core": true, "protocol": true, "sysutil": true},
 		"p2pgasp":     {"bstack": true, "core": true, "protocol": true, "sysutil": true},
 		"signer":      {"core": true, "ipc": true, "lattice": true, "sysutil": true},
 		"testkit":     {"bstack": true, "module": true},
 		"backup":      {"bstack": true, "chain": true, "core": true, "protocol": true, "sqliteutil": true, "store": true, "sysutil": true, "wallet": true},
 		"memrepo":     {"abox": true, "archive": true, "bstack": true, "chain": true, "contracts": true, "core": true, "merkle": true, "protocol": true, "store": true, "sysutil": true},
-		"memengine":   {"abox": true, "archive": true, "bstack": true, "chain": true, "contracts": true, "core": true, "eventbus": true, "guard": true, "lattice": true, "memrepo": true, "merkle": true, "protocol": true, "receipt": true, "spendguard": true, "store": true, "sysutil": true, "wallet": true},
+		"memengine":   {"abox": true, "archive": true, "bstack": true, "chain": true, "contracts": true, "core": true, "eventbus": true, "guard": true, "krtransport": true, "lattice": true, "memrepo": true, "merkle": true, "protocol": true, "receipt": true, "spendguard": true, "store": true, "sysutil": true, "wallet": true},
 		"discovery":   {"bstack": true, "buildinfo": true, "chain": true, "core": true, "fabric": true, "memengine": true, "memrepo": true, "merkle": true, "protocol": true, "spendguard": true, "sqliteutil": true, "store": true, "sysutil": true, "wallet": true},
 		"hub":         {"bstack": true, "buildinfo": true, "chain": true, "contracts": true, "core": true, "eventbus": true, "fabric": true, "guard": true, "merkle": true, "module": true, "p2pgasp": true, "protocol": true, "spendguard": true, "sqliteutil": true, "sysutil": true, "telemetry": true, "wallet": true},
 	}
@@ -407,10 +411,9 @@ func TestArchFileFanOutAndNoInitSpaghetti(t *testing.T) {
 		"memengine/memory_anchor.go": 9,
 	}
 	allowedLegacyInits := map[string]bool{
-		"chain/spv_verify.go":       true,
 		"core/ecverify.go":          true,
 		"core/schema_provenance.go": true,
-		"hub/hub.go":                true,
+		"hub/hub_oemodule_unix.go":  true,
 		"ilangcore/verbs.go":        true,
 		"merkle/smt.go":             true,
 	}

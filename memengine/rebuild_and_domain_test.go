@@ -11,7 +11,7 @@ func TestFirstClassDomainAndRebuildMemRepoProjection(t *testing.T) {
 	ctx := context.Background()
 	svc := newTestMemoryForChain(t)
 
-	// 1. First-class Domain persisted directly on fragments.domain (Public + Working Memory).
+	// 1. First-class Domain persisted directly on fragments.domain (Public + Context).
 	r1, err := svc.Remember(ctx, RememberInput{
 		Shard: "dom-rebuild", Path: "a.md", Text: "Shared body text for fragment A.", Domain: "legal", Public: true,
 	})

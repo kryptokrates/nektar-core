@@ -133,8 +133,6 @@ func (n *Node) Lookups() []string {
 	return out
 }
 
-func (n *Node) OverlayEngine() *engine.Engine { return n.oeEngine }
-
 func (n *Node) Store() *OverlayStore { return n.oeStore }
 
 func (n *Node) DataDir() string { return n.dataDir }
@@ -143,21 +141,11 @@ func (n *Node) MarketLookup() *bstack.MarketLookupService { return n.marketLS }
 
 func (n *Node) FabricServer() *fabric.HubInterestServer { return n.fabricSrv }
 
-func (n *Node) LanRelayServer() *fabric.LanRelayServer { return n.lanRelay }
-
 func (n *Node) PoisonFramesSkipped() uint64 { return n.poisonSkipped.Load() }
 
 func (n *Node) Ready() bool { return n != nil && n.ready.Load() }
 
 func (n *Node) DefaultBboxOffice() string { return n.defaultBboxOffice }
-
-func (n *Node) DefaultBstoreBucket() string { return n.defaultBstoreBucket }
-
-func (n *Node) DefaultBorgHall() string { return n.defaultBorgHall }
-
-func (n *Node) DefaultBsecretCrypt() string { return n.defaultBsecretCrypt }
-
-func (n *Node) DefaultBlogsStream() string { return n.defaultBlogsStream }
 
 func (n *Node) PeerPushStats() PeerPushStats {
 	if n == nil || n.peerPusher == nil {

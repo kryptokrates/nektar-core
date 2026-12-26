@@ -3,10 +3,8 @@ package sqliteutil
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -147,103 +145,3 @@ func RunAtomicMigrationTx(ctx context.Context, sqlDB *sql.DB, component string, 
 	return nil
 }
 
-type schemaEpochMarker struct {
-	Component string `json:"component"`
-	Epoch     int    `json:"epoch"`
-	UpdatedAt int64  `json:"updatedAt"`
-}
-
-func checkSchemaEpochFile(metaPath, indexFilePath, component string, latestEpoch int) (bool, error) {
-	raw, err := os.ReadFile(metaPath)
-	if errors.Is(err, os.ErrNotExist) || (err == nil && len(raw) == 0) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	var cur schemaEpochMarker
-	if jErr := json.Unmarshal(raw, &cur); jErr != nil {
-		return false, fmt.Errorf("%s: corrupt schema marker %s: %w", component, metaPath, jErr)
-	}
-	if cur.Epoch > latestEpoch {
-		return false, fmt.Errorf(
-			"%w: %s at %q is at epoch v%d, max supported by this binary is v%d — upgrade nektar",
-			ErrDatabaseNewerThanBinary, component, metaPath, cur.Epoch, latestEpoch,
-		)
-	}
-	if cur.Epoch == latestEpoch {
-		return true, nil
-	}
-	if cur.Epoch > 0 && indexFilePath != "" {
-		if err := copyFileForPreUpgrade(indexFilePath, component, cur.Epoch); err != nil {
-			return false, err
-		}
-	}
-	return false, nil
-}
-
-// GuardAndSnapshotDirEpoch guards non-SQLite or engine-managed stores (e.g. hub_host/overlay/index.sqlite)
-// against binary downgrades and copies indexFilePath (if present) into pre-upgrade/ before epoch upgrades.
-func GuardAndSnapshotDirEpoch(metaPath, indexFilePath, component string, latestEpoch int) error {
-	if strings.TrimSpace(metaPath) == "" {
-		return nil
-	}
-	if upToDate, err := checkSchemaEpochFile(metaPath, indexFilePath, component, latestEpoch); err != nil {
-		return err
-	} else if upToDate {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(metaPath), 0o700); err != nil {
-		return err
-	}
-	body, _ := json.MarshalIndent(schemaEpochMarker{
-		Component: component,
-		Epoch:     latestEpoch,
-		UpdatedAt: time.Now().UTC().Unix(),
-	}, "", "  ")
-	tmp := metaPath + ".tmp"
-	if err := os.WriteFile(tmp, body, 0o600); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	_ = sysutil.HardenSecretFileACL(tmp)
-	return os.Rename(tmp, metaPath)
-}
-
-func copyFileForPreUpgrade(srcPath, component string, fromEpoch int) error {
-	fi, err := os.Stat(srcPath)
-	if err != nil || fi.IsDir() {
-		return nil
-	}
-	snapDir := filepath.Join(filepath.Dir(srcPath), "pre-upgrade")
-	if err := os.MkdirAll(snapDir, 0o700); err != nil {
-		return err
-	}
-	fileSize := uint64(max(fi.Size(), int64(0))) // #nosec G115 -- clamped non-negative file size
-	if err := sysutil.CheckDiskCircuitBreaker(snapDir, fileSize*2+16<<20, 0); err != nil {
-		return fmt.Errorf("%s: pre-upgrade snapshot aborted: %w", component, err)
-	}
-	base := filepath.Base(srcPath)
-	dst := filepath.Join(snapDir, fmt.Sprintf("%s.v%d.%d.sqlite", base, fromEpoch, time.Now().UTC().UnixNano()))
-	in, err := os.Open(srcPath)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(dst)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(dst)
-		return err
-	}
-	_ = sysutil.HardenSecretFileACL(dst)
-	pruneOldPreUpgradeSnapshots(snapDir, base+".v")
-	return nil
-}

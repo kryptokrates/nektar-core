@@ -2,7 +2,6 @@ package telemetry
 
 import (
 	"bytes"
-	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/prometheus/common/expfmt"
 )
 
@@ -178,14 +176,6 @@ func (c *Collector) Network() string {
 	return c.network
 }
 
-// Registry returns the underlying isolated *prometheus.Registry.
-func (c *Collector) Registry() *prometheus.Registry {
-	if c == nil {
-		return nil
-	}
-	return c.reg
-}
-
 // EnableRuntimeCollectors registers Go runtime collectors once on the isolated registry.
 func (c *Collector) EnableRuntimeCollectors() {
 	if c == nil {
@@ -216,14 +206,6 @@ func (c *Collector) SetPostageDepth(tree string, depth int) {
 		depth = 0
 	}
 	c.postageTreeDepth.WithLabelValues(strings.TrimSpace(tree)).Set(float64(depth))
-}
-
-// IncSweepError increments nektar_sweep_errors_total by 1.
-func (c *Collector) IncSweepError() {
-	if c == nil {
-		return
-	}
-	c.sweepErrorsTotal.Inc()
 }
 
 // SyncSweepErrors monotonically advances nektar_sweep_errors_total to match an external atomic counter.
@@ -355,9 +337,3 @@ func (c *Collector) GatherText() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// HTTPHandler returns a Prometheus/OpenMetrics HTTP handler for this Collector's isolated registry.
-func (c *Collector) HTTPHandler() http.Handler {
-	return promhttp.HandlerFor(c.reg, promhttp.HandlerOpts{
-		EnableOpenMetrics: true,
-	})
-}

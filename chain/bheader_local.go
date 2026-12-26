@@ -6,15 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
+	bhchain "github.com/lightwebinc/bheader/chain"
+	bhsource "github.com/lightwebinc/bheader/source"
+	bhtracker "github.com/lightwebinc/bheader/tracker"
+
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // DefaultLocalBHeaderURL is the default loopback address of Lightweb's local bheaderd daemon.
@@ -66,6 +70,9 @@ func (c *BHeaderClient) Tip(ctx context.Context) (*BHeaderTip, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusServiceUnavailable {
+		return nil, fmt.Errorf("%w: bheaderd catching up (HTTP 503)", ErrTrackerUnavailable)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("bheaderd /v1/tip returned HTTP %d", resp.StatusCode)
 	}
@@ -93,22 +100,33 @@ func (c *BHeaderClient) CurrentHeight(ctx context.Context) (uint32, error) {
 }
 
 // IsValidRootForHeight implements chaintracker.ChainTracker via GET /v1/root/<height>.
-// Accepts both JSON responses ({"merkleRoot":"..."} or {"root":"..."}) and plain 64-hex text.
+// Per 1BSV Paper 011 §7.3, HTTP 503 (catching up) and near-tip HTTP 404 (height > tip) return
+// a retryable ErrTrackerUnavailable ("cannot say yet") rather than (false, nil) forged-BUMP.
 func (c *BHeaderClient) IsValidRootForHeight(ctx context.Context, root *chainhash.Hash, height uint32) (bool, error) {
 	if root == nil {
 		return false, errors.New("bheaderd: nil merkle root")
 	}
 	reqURL := fmt.Sprintf("%s/v1/root/%d", c.BaseURL, height)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil) //nolint:gosec // G704: loopback/operator-configured bheaderd URL
 	if err != nil {
 		return false, err
 	}
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.HTTP.Do(req) //nolint:gosec // G704: loopback/operator-configured bheaderd URL
 	if err != nil {
 		return false, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusServiceUnavailable {
+		return false, fmt.Errorf("%w: bheaderd /v1/root/%d catching up (HTTP 503)", ErrTrackerUnavailable, height)
+	}
 	if resp.StatusCode == http.StatusNotFound {
+		tip, tErr := c.Tip(ctx)
+		if tErr != nil {
+			return false, fmt.Errorf("%w: bheaderd /v1/root/%d 404 and tip check failed: %w", ErrTrackerUnavailable, height, tErr)
+		}
+		if height > tip.Height {
+			return false, fmt.Errorf("%w: block height %d ahead of local bheaderd tip %d", ErrTrackerUnavailable, height, tip.Height)
+		}
 		return false, nil
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -171,7 +189,7 @@ func DiscoverLocalBHeaderd(ctx context.Context, network string, httpClient *http
 	} else {
 		probeTimeout = 750 * time.Millisecond
 	}
-	if explicitURL == "" && !isLoopbackURL(candidate) {
+	if explicitURL == "" && !sysutil.IsLoopbackEndpointURL(candidate) {
 		return nil, nil, false
 	}
 
@@ -194,15 +212,130 @@ func DiscoverLocalBHeaderd(ctx context.Context, network string, httpClient *http
 	return cli, tip, true
 }
 
-func isLoopbackURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		return false
+// EmbeddedBHeaderTracker embeds Lightweb's pure-Go stdlib `bheader v0.5.0` full-DAA PoW header
+// tracker directly in-process (genesis-to-tip cumulative work, post-504,032 144-block median-3 DAA,
+// 11-block MedianTimePast, checkpoints, and zero-leakage local `<Dir>/<network>.headers` SPV).
+type EmbeddedBHeaderTracker struct {
+	tr     *bhtracker.Tracker
+	cancel context.CancelFunc
+}
+
+var _ chaintracker.ChainTracker = (*EmbeddedBHeaderTracker)(nil)
+
+// OpenEmbeddedBHeaderTracker opens an embedded `bheader/tracker.Tracker` for `"main"` or `"testnet"`
+// persisted in `dir` (or in-memory when `dir == ""`), optionally launching background header sources.
+func OpenEmbeddedBHeaderTracker(parentCtx context.Context, network, dir string, sources ...bhsource.Source) (*EmbeddedBHeaderTracker, error) {
+	var params *bhchain.Params
+	switch normalizeNetworkName(network) {
+	case "main":
+		params = bhchain.Mainnet()
+	case "testnet":
+		params = bhchain.Testnet()
+	default:
+		return nil, fmt.Errorf("bheader: unsupported embedded network %q (want main or testnet)", network)
 	}
-	host := u.Hostname()
-	if strings.EqualFold(host, "localhost") {
-		return true
+	cleanDir := strings.TrimSpace(dir)
+	if cleanDir != "" {
+		if err := os.MkdirAll(filepath.Clean(cleanDir), 0o700); err != nil {
+			return nil, fmt.Errorf("bheader: mkdir %s: %w", cleanDir, err)
+		}
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	tr, err := bhtracker.New(bhtracker.Options{
+		Params: params,
+		Dir:    cleanDir,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("bheader: open tracker: %w", err)
+	}
+	ctx, cancel := context.WithCancel(parentCtx)
+	for _, src := range sources {
+		if src == nil {
+			continue
+		}
+		s := src
+		go func() {
+			_ = s.Run(ctx, tr)
+		}()
+	}
+	return &EmbeddedBHeaderTracker{tr: tr, cancel: cancel}, nil
+}
+
+// Tracker returns the underlying `bheader/tracker.Tracker` for direct header offering (`Offer` / `OfferAll`).
+func (e *EmbeddedBHeaderTracker) Tracker() *bhtracker.Tracker {
+	if e == nil {
+		return nil
+	}
+	return e.tr
+}
+
+// Ready reports whether the embedded chain has passed all compiled checkpoints and minimum cumulative PoW.
+func (e *EmbeddedBHeaderTracker) Ready() bool {
+	return e != nil && e.tr != nil && e.tr.Ready()
+}
+
+// CurrentHeight implements chaintracker.ChainTracker, failing closed with ErrTrackerUnavailable until Ready.
+func (e *EmbeddedBHeaderTracker) CurrentHeight(_ context.Context) (uint32, error) {
+	if e == nil || e.tr == nil {
+		return 0, ErrTrackerUnavailable
+	}
+	if !e.tr.Ready() {
+		return 0, fmt.Errorf("%w: %w", ErrTrackerUnavailable, bhtracker.ErrNotReady)
+	}
+	return e.tr.Tip().Height, nil
+}
+
+// HashAt returns the PoW-verified block hash at height (satisfying `borg/reader.Headers`).
+func (e *EmbeddedBHeaderTracker) HashAt(_ context.Context, height uint32) (chainhash.Hash, error) {
+	var out chainhash.Hash
+	if e == nil || e.tr == nil || !e.tr.Ready() {
+		return out, fmt.Errorf("%w: %w", ErrTrackerUnavailable, bhtracker.ErrNotReady)
+	}
+	in, ok := e.tr.ByHeight(height)
+	if !ok {
+		return out, fmt.Errorf("%w: height %d not held by local bheader tracker", ErrTrackerUnavailable, height)
+	}
+	copy(out[:], in.Hash[:])
+	return out, nil
+}
+
+// IsValidRootForHeight verifies root against the embedded full-DAA header chain.
+// Heights above the current local tip or queries before Ready return ErrTrackerUnavailable ("cannot say yet")
+// rather than misclassifying a freshly mined block as a forged BUMP (`false, nil`).
+func (e *EmbeddedBHeaderTracker) IsValidRootForHeight(_ context.Context, root *chainhash.Hash, height uint32) (bool, error) {
+	if root == nil {
+		return false, errors.New("bheader: nil merkle root")
+	}
+	if e == nil || e.tr == nil {
+		return false, ErrTrackerUnavailable
+	}
+	var bhRoot bhchain.Hash
+	copy(bhRoot[:], root[:])
+	ok, err := e.tr.Verify(bhRoot, height)
+	if err != nil {
+		if errors.Is(err, bhtracker.ErrNotReady) {
+			return false, fmt.Errorf("%w: %w", ErrTrackerUnavailable, err)
+		}
+		return false, err
+	}
+	if !ok {
+		tip := e.tr.Tip().Height
+		if height > tip {
+			return false, fmt.Errorf("%w: block height %d ahead of embedded bheader tip %d", ErrTrackerUnavailable, height, tip)
+		}
+	}
+	return ok, nil
+}
+
+// Close stops background header sources and closes the backing `<network>.headers` file.
+func (e *EmbeddedBHeaderTracker) Close() error {
+	if e == nil {
+		return nil
+	}
+	if e.cancel != nil {
+		e.cancel()
+	}
+	if e.tr != nil {
+		return e.tr.Close()
+	}
+	return nil
 }

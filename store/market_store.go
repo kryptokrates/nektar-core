@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/kryptokrates/nektar-core/sqliteutil"
 )
 
 // HostRecord tracks a configured, discovered, or user-blocked hub host URL.
@@ -113,15 +111,6 @@ CREATE TABLE IF NOT EXISTS payment_claim_inputs (
 );
 CREATE INDEX IF NOT EXISTS idx_payment_claim_inputs_txid ON payment_claim_inputs(txid);
 `
-
-func (d *DB) migrateMarket() error {
-	ctx := context.Background()
-	var userVer int
-	_ = d.sql.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&userVer)
-	return sqliteutil.RunAtomicMigrationTx(ctx, d.sql, "nektar.sqlite", latestStoreUserVersion, func(tx *sql.Tx) error {
-		return migrateMarketTx(tx, userVer)
-	})
-}
 
 func migrateMarketTx(tx *sql.Tx, userVer int) error {
 	if _, err := tx.ExecContext(context.Background(), marketBaseSchema); err != nil {

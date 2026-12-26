@@ -1050,27 +1050,3 @@ func (w *SessionAuditWriter) SnapshotRoot() (root [32]byte, count int) {
 	return commit.RootOfBytes(w.lines), len(w.lines)
 }
 
-// ProveLine builds and verifies an RFC-6962 inclusion proof (`bcommon/commit.ProveBytes` + `commit.VerifyBytes`) for line idx.
-func (w *SessionAuditWriter) ProveLine(idx int) (root [32]byte, leaf [32]byte, path [][32]byte, err error) {
-	if w == nil {
-		return [32]byte{}, [32]byte{}, nil, errors.New("blogs: nil SessionAuditWriter")
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if idx < 0 || idx >= len(w.lines) {
-		return [32]byte{}, [32]byte{}, nil, fmt.Errorf("blogs: audit line index %d out of range [0, %d)", idx, len(w.lines))
-	}
-	r := commit.RootOfBytes(w.lines)
-	proof, pErr := commit.ProveBytes(w.lines, idx)
-	if pErr != nil {
-		return [32]byte{}, [32]byte{}, nil, pErr
-	}
-	if !commit.VerifyBytes(w.lines[idx], proof, r) {
-		return [32]byte{}, [32]byte{}, nil, errors.New("blogs: internal commit.VerifyBytes failure")
-	}
-	siblings := make([][32]byte, len(proof))
-	for i := range proof {
-		siblings[i] = proof[i].Hash
-	}
-	return r, commit.HashLeaf(w.lines[idx]), siblings, nil
-}
