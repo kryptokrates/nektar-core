@@ -121,6 +121,7 @@ type SyncDeltaEnvelope struct {
 type SyncEpochRotation struct {
 	NewEpoch        uint64   `json:"newEpoch"`
 	NewEpochKeyB64  string   `json:"newEpochKeyB64"`
+	NextGroupTag    string   `json:"nextGroupTag,omitempty"`
 	RevokedPubs     []string `json:"revokedPubs,omitempty"`
 	RevokedDeviceID string   `json:"revokedDeviceId,omitempty"`
 }
@@ -129,6 +130,16 @@ type SyncEpochRotation struct {
 // Hubs index strictly on GroupTag and never learn GroupID, Rules names, or group keys.
 func DeriveSyncGroupTag(groupID string) string {
 	sum := sha256.Sum256([]byte("nektar-sync-tag-v1:" + strings.TrimSpace(groupID)))
+	return hex.EncodeToString(sum[:])
+}
+
+// DeriveSyncGroupTagAtEpoch derives an epoch-scoped blinded Hub routing tag so post-revocation
+// traffic unlinks from pre-revocation Hub GroupTag subscriptions (Paper §7.1 & §10).
+func DeriveSyncGroupTagAtEpoch(groupID string, epoch uint64) string {
+	if epoch <= 1 {
+		return DeriveSyncGroupTag(groupID)
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("nektar-sync-tag-v2:%s:e%d", strings.TrimSpace(groupID), epoch)))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -484,6 +495,7 @@ func (g *SyncGroupConfig) RevokeDevice(target string, now time.Time) (*SyncEpoch
 	return &SyncEpochRotation{
 		NewEpoch:        g.Epoch,
 		NewEpochKeyB64:  newKeyB64,
+		NextGroupTag:    DeriveSyncGroupTagAtEpoch(g.GroupID, g.Epoch),
 		RevokedPubs:     revokedPubs,
 		RevokedDeviceID: g.Devices[foundIdx].DeviceID,
 	}, nil

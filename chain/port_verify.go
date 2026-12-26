@@ -393,6 +393,66 @@ func (p *Port) SigningPubKeyHex(ctx context.Context) (string, error) {
 	return strings.ToLower(hex.EncodeToString(pub.Compressed())), nil
 }
 
+func spaceProvenanceKeyID(space string) (string, error) {
+	s := strings.ToLower(strings.TrimSpace(space))
+	if s == "" {
+		return "", errors.New("chain: non-empty space required for isolated space provenance key")
+	}
+	return "space:" + core.ToHex(core.SHA256([]byte("nektar-space-prov-v1:" + s)))[:24], nil
+}
+
+// SigningPubKeyForSpace derives an isolated BRC-43 public key scoped to a single Space so exporting
+// one Public Space or MemoryPacket never correlates across unrelated Spaces (Paper §7.1).
+func (p *Port) SigningPubKeyForSpace(ctx context.Context, space string) (string, error) {
+	if p == nil || p.signer == nil {
+		return "", errors.New("chain: signer unavailable for SigningPubKeyForSpace")
+	}
+	keyID, err := spaceProvenanceKeyID(space)
+	if err != nil {
+		return "", err
+	}
+	res, err := p.signer.GetPublicKey(ctx, sdkwallet.GetPublicKeyArgs{
+		ProtocolID: sdkwallet.Protocol{SecurityLevel: sdkwallet.SecurityLevelEveryApp, Protocol: "nektar provenance"},
+		KeyID:      keyID,
+		Counterparty: sdkwallet.Counterparty{
+			Type: sdkwallet.CounterpartyTypeSelf,
+		},
+	}, Originator)
+	if err != nil || res == nil || res.PublicKey == nil {
+		if err == nil {
+			err = errors.New("nil space signing public key")
+		}
+		return "", err
+	}
+	return strings.ToLower(hex.EncodeToString(res.PublicKey.Compressed())), nil
+}
+
+// SignDigestForSpace signs digest with the isolated BRC-43 provenance key derived for space.
+func (p *Port) SignDigestForSpace(ctx context.Context, space string, digest []byte) ([]byte, error) {
+	if p == nil || p.signer == nil {
+		return nil, errors.New("chain: signer unavailable for SignDigestForSpace")
+	}
+	keyID, err := spaceProvenanceKeyID(space)
+	if err != nil {
+		return nil, err
+	}
+	res, err := p.signer.CreateSignature(ctx, sdkwallet.CreateSignatureArgs{
+		ProtocolID: sdkwallet.Protocol{SecurityLevel: sdkwallet.SecurityLevelEveryApp, Protocol: "nektar provenance"},
+		KeyID:      keyID,
+		Counterparty: sdkwallet.Counterparty{
+			Type: sdkwallet.CounterpartyTypeSelf,
+		},
+		HashToDirectlySign: digest,
+	}, Originator)
+	if err != nil || res == nil || res.Signature == nil {
+		if err == nil {
+			err = errors.New("chain: empty space signature response")
+		}
+		return nil, err
+	}
+	return res.Signature.Serialize(), nil
+}
+
 // SignProvenanceBlock signs a Mem-Forever / iLang declaration block (`::PROGRESS`, `::BOUNDARY`, `::DECIDE`, etc.)
 // with this Port's BRC-100 provenance key (`Protocol: "nektar provenance"`), returning `(signedLine, signingPubHex, error)`.
 func (p *Port) SignProvenanceBlock(ctx context.Context, space, rawBlockLine string, kvOverrides map[string]string) (string, string, error) {

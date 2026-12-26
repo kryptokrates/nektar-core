@@ -376,6 +376,10 @@ func (m *Manager) buildClearanceGrant(ctx context.Context, gr KeyRingGrantReques
 	}, sc, nil
 }
 
+// DefaultKeyRingTTLSeconds enforces Paper §7 bounded-lifetime key discipline (30 days)
+// whenever an exported KeyRing omits an explicit ExpiresAt timestamp.
+const DefaultKeyRingTTLSeconds int64 = 30 * 24 * 3600
+
 // IssueKeyRing provisions a multi-shard, epoch-interval-bounded GGM KeyRing signed by the authority signer.
 // Only the exact requested (tier, domain) GGM subtree covers for [MinEpoch, MaxEpoch] are emitted.
 func (m *Manager) IssueKeyRing(
@@ -388,6 +392,19 @@ func (m *Manager) IssueKeyRing(
 	}
 	if len(req.Grants) == 0 {
 		return nil, errors.New("lattice: KeyRing requires at least one grant")
+	}
+	if req.IssuedAt <= 0 {
+		req.IssuedAt = time.Now().Unix()
+	}
+	if req.IssuedAt > time.Now().Unix()+300 {
+		return nil, errors.New("lattice: KeyRing issuedAt too far in the future")
+	}
+	if !req.AllowOwnerVaultInternal && req.ExpiresAt <= 0 {
+		expBase := max(req.IssuedAt, time.Now().Unix())
+		req.ExpiresAt = expBase + DefaultKeyRingTTLSeconds
+	}
+	if req.ExpiresAt > 0 && req.ExpiresAt < req.IssuedAt {
+		return nil, errors.New("lattice: KeyRing expiresAt < issuedAt")
 	}
 	grants := make([]ClearanceGrant, 0, len(req.Grants))
 	scopes := make([]ClearanceGrantScope, 0, len(req.Grants))
@@ -468,8 +485,16 @@ func VerifyKeyRingSignatureAt(kr *KeyRing, expectedIssuerPubHex string, nowUnix 
 	if err := verifyKeyRingGrantsParity(kr); err != nil {
 		return err
 	}
-	if nowUnix > 0 && kr.Scope.ExpiresAt > 0 && nowUnix > kr.Scope.ExpiresAt {
-		return fmt.Errorf("lattice: KeyRing expired at %d (now %d)", kr.Scope.ExpiresAt, nowUnix)
+	if kr.Scope.ExpiresAt > 0 && kr.Scope.ExpiresAt < kr.Scope.IssuedAt {
+		return fmt.Errorf("lattice: KeyRing expiresAt %d < issuedAt %d", kr.Scope.ExpiresAt, kr.Scope.IssuedAt)
+	}
+	if nowUnix > 0 {
+		if kr.Scope.IssuedAt > nowUnix+300 {
+			return fmt.Errorf("lattice: KeyRing issuedAt %d is in the future (now %d)", kr.Scope.IssuedAt, nowUnix)
+		}
+		if kr.Scope.ExpiresAt > 0 && nowUnix > kr.Scope.ExpiresAt {
+			return fmt.Errorf("lattice: KeyRing expired at %d (now %d)", kr.Scope.ExpiresAt, nowUnix)
+		}
 	}
 	if strings.TrimSpace(kr.IssuerPubHex) == "" || strings.TrimSpace(kr.SignatureHex) == "" {
 		return errors.New("lattice: KeyRing requires non-empty issuerPubHex and ECDSA signatureHex")
