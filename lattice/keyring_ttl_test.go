@@ -2,7 +2,9 @@ package lattice
 
 import (
 	"context"
+	"encoding/hex"
 	"testing"
+	"time"
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
@@ -39,8 +41,28 @@ func TestIssueKeyRingDefaultBoundedTTLAndExpiry(t *testing.T) {
 	if err := VerifyKeyRingSignatureAt(kr, "", kr.Scope.ExpiresAt+1); err == nil {
 		t.Fatal("expected KeyRing to fail closed after default TTL expiry")
 	}
-	if err := VerifyKeyRingSignatureAt(kr, "", kr.Scope.IssuedAt-3600); err == nil {
-		t.Fatal("expected future-issued KeyRing (issuedAt > now+300) to fail closed")
+	if err := VerifyKeyRingSignatureAt(kr, "", 1231071305); err != nil {
+		t.Fatalf("expected currently-valid KeyRing to support historical anchor replay: %v", err)
+	}
+	kr.Scope.IssuedAt = time.Now().Unix() + 7200
+	futRoot, rErr := ComputeClearanceRoot(kr.Scope)
+	if rErr != nil {
+		t.Fatal(rErr)
+	}
+	kr.ClearanceRoot = futRoot
+	digest, _ := hex.DecodeString(futRoot)
+	kr.SignatureHex, kr.IssuerPubHex, err = testKeyRingSigner(issuerKey)(digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyKeyRingSignatureAt(kr, "", time.Now().Unix()); err == nil {
+		t.Fatal("expected future-issued KeyRing (issuedAt > wallNow+300) to fail closed")
+	}
+	if _, err := mgr.IssueKeyRing(ctx, KeyRingRequest{
+		IssuedAt: time.Now().Unix() + 7200,
+		Grants:   []KeyRingGrantRequest{{Shard: "personal", MinEpoch: 1, MaxEpoch: 2, AllowedTiers: []int{0}}},
+	}, testKeyRingSigner(issuerKey)); err == nil {
+		t.Fatal("expected IssueKeyRing to reject future issuedAt > now+300")
 	}
 	if _, err := mgr.IssueKeyRing(ctx, KeyRingRequest{
 		IssuedAt:  1000,

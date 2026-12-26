@@ -489,8 +489,9 @@ func VerifyKeyRingSignatureAt(kr *KeyRing, expectedIssuerPubHex string, nowUnix 
 		return fmt.Errorf("lattice: KeyRing expiresAt %d < issuedAt %d", kr.Scope.ExpiresAt, kr.Scope.IssuedAt)
 	}
 	if nowUnix > 0 {
-		if kr.Scope.IssuedAt > nowUnix+300 {
-			return fmt.Errorf("lattice: KeyRing issuedAt %d is in the future (now %d)", kr.Scope.IssuedAt, nowUnix)
+		wallNow := time.Now().Unix()
+		if kr.Scope.IssuedAt > wallNow+300 {
+			return fmt.Errorf("lattice: KeyRing issuedAt %d is in the future (wallNow %d)", kr.Scope.IssuedAt, wallNow)
 		}
 		if kr.Scope.ExpiresAt > 0 && nowUnix > kr.Scope.ExpiresAt {
 			return fmt.Errorf("lattice: KeyRing expired at %d (now %d)", kr.Scope.ExpiresAt, nowUnix)
