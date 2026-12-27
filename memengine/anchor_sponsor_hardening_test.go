@@ -389,7 +389,7 @@ func TestSponsoredAnchorUpgradeUnsettledToMined(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExportMemoryPacket: %v", err)
 	}
-	_, rep, err := memrepo.VerifyCapsuleStream(ctx, bytes.NewReader(bundleBytes), memrepo.CapsuleVerifyOpts{
+	_, rep, err := memrepo.VerifyMemoryPacketStream(ctx, bytes.NewReader(bundleBytes), memrepo.PacketVerifyOpts{
 		Tracker: tracker,
 	})
 	if err != nil || rep == nil || !rep.OK || rep.AnchorsVerified != 1 || rep.SettledAnchors != 1 {

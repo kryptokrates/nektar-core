@@ -439,6 +439,21 @@ type Receipt struct {
 	IssuerSig           string                  `json:"issuerSig,omitempty"`
 	Quorum              *core.QuorumAttestation `json:"quorum,omitempty"`
 	HistoricalCommits   map[string]string       `json:"historicalCommits,omitempty"`
+	SweepCoverage       *SweepCoverageProof     `json:"sweepCoverage,omitempty"`
+}
+
+// SweepCoverageProof attests outside the LLM that an exhaustive recall sweep traversed
+// 100% of the canonical active fragment set (SetDigest) at the declared Epistemic Stratum.
+type SweepCoverageProof struct {
+	Space        string `json:"space"`
+	Domain       string `json:"domain,omitempty"`
+	Branch       string `json:"branch,omitempty"`
+	Stratum      string `json:"stratum"`   // primary | verified | agent | all
+	SetDigest    string `json:"setDigest"` // sha256:<64-hex> over sorted active (space#seq:hdp)
+	MaxSeq       int64  `json:"maxSeq"`
+	TotalActive  int    `json:"totalActive"`
+	VerifiedRead int    `json:"verifiedRead"`
+	Complete     bool   `json:"complete"`
 }
 
 // ReceiptSignDigest computes the domain-separated CBOR digest signed by the issuing agent (TagReceiptSig)

@@ -574,19 +574,23 @@ func (s *Service) AnchorShard(ctx context.Context, shard string) (retBatch *stor
 	if err != nil {
 		return nil, err
 	}
+	now := time.Now().Unix()
+	_, maxAdjSeq, _ := s.db.LatestAdjudicationPostStateRoot(shard)
+	// Release shardLocks immediately after capturing the local batch snapshot while keeping anchorLocks
+	// held so checkExistingPendingAnchor, planAnchorDeployment, buildAnchorTx, and Hub/ARC network I/O
+	// NEVER stall concurrent Adjudicate / Remember / nektar hook calls on slow or offline networks.
+	releaseShard()
+
 	if recBatch, pErr := s.checkExistingPendingAnchor(ctx, shard, step.nextN, shardID); pErr != nil || recBatch != nil {
 		return recBatch, pErr
 	}
 
-	now := time.Now().Unix()
-	_, maxAdjSeq, _ := s.db.LatestAdjudicationPostStateRoot(shard)
 	sponsorSpec := sponsorBatchIn{
 		shard: shard, shardID: shardID, nextN: step.nextN, nowUnix: now,
 		leaves: leaves, seqs: seqs, root: root, rp: step.rp,
 		nextStateQ: nextStateQ, mmrRoot: step.mmrRoot, maxAdjSeq: maxAdjSeq, baseMetaStruct: batchMetaStruct,
 	}
 	if s.shouldSponsorZeroWalletSpace(shard) {
-		releaseShard()
 		return s.anchorShardViaSponsorRelay(ctx, sponsorSpec)
 	}
 

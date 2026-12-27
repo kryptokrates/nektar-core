@@ -10,7 +10,7 @@ import (
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
-	"github.com/lightwebinc/bbox/boxrec"
+	"github.com/lightwebinc/bcommon/boxrec"
 	"github.com/lightwebinc/bcommon/bwallet"
 	"github.com/lightwebinc/bcommon/cbor"
 	"github.com/lightwebinc/bcommon/record"

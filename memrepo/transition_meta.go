@@ -10,7 +10,7 @@ import (
 	"github.com/kryptokrates/nektar-core/store"
 )
 
-func verifyCapsuleMetanetEdges(cap *MemoryCapsule, opts CapsuleVerifyOpts, rep *CapsuleVerifyReport) bool {
+func verifyPacketMetanetEdges(cap *MemoryPacket, opts PacketVerifyOpts, rep *PacketVerifyReport) bool {
 	originByHDP, originByShardSeq := make(map[string]PacketOriginEntry, len(cap.Origins)), make(map[string]PacketOriginEntry, len(cap.Origins))
 	for _, orig := range cap.Origins {
 		if orig.OriginHDP != "" {
@@ -39,7 +39,7 @@ func verifyCapsuleMetanetEdges(cap *MemoryCapsule, opts CapsuleVerifyOpts, rep *
 	return true
 }
 
-func verifyNoForgottenFragmentResurrection(cap *MemoryCapsule, rep *CapsuleVerifyReport) bool {
+func verifyNoForgottenFragmentResurrection(cap *MemoryPacket, rep *PacketVerifyReport) bool {
 	forgottenSeq, forgottenHDP := make(map[int64]bool), make(map[string]bool)
 	for _, f := range cap.Fragments {
 		if f.Forgotten {
@@ -58,7 +58,7 @@ func verifyNoForgottenFragmentResurrection(cap *MemoryCapsule, rep *CapsuleVerif
 	return true
 }
 
-func verifyCapsuleAutomaton(cap *MemoryCapsule, rep *CapsuleVerifyReport) bool {
+func verifyPacketAutomaton(cap *MemoryPacket, rep *PacketVerifyReport) bool {
 	if !verifyNoForgottenFragmentResurrection(cap, rep) {
 		return false
 	}
@@ -87,7 +87,7 @@ func verifyCapsuleAutomaton(cap *MemoryCapsule, rep *CapsuleVerifyReport) bool {
 		rep.OK, rep.Reason = false, fmt.Sprintf("merkle automaton transition replay failed: %v", err)
 		return false
 	}
-	if isFull && capsuleHasV4AnchorMeta(cap.Anchors) && capsuleAllAnchored(cap.Fragments) && !core.HasAcceptingPhase(cap.Transitions) {
+	if isFull && packetHasV4AnchorMeta(cap.Anchors) && packetAllAnchored(cap.Fragments) && !core.HasAcceptingPhase(cap.Transitions) {
 		rep.OK, rep.Reason = false, fmt.Sprintf("merkle automaton transition replay failed: %v: phase=%q", core.ErrTransitionNotAccepting, res.FinalPhase)
 		return false
 	}
@@ -106,7 +106,7 @@ func verifyCapsuleAutomaton(cap *MemoryCapsule, rep *CapsuleVerifyReport) bool {
 	return true
 }
 
-func capsuleAllAnchored(frags []store.FragmentRecord) bool {
+func packetAllAnchored(frags []store.FragmentRecord) bool {
 	for _, f := range frags {
 		if f.BatchN < 0 {
 			return false
@@ -115,7 +115,7 @@ func capsuleAllAnchored(frags []store.FragmentRecord) bool {
 	return len(frags) > 0
 }
 
-func capsuleHasV4AnchorMeta(anchors []store.BatchAnchor) bool {
+func packetHasV4AnchorMeta(anchors []store.BatchAnchor) bool {
 	for _, a := range anchors {
 		if protocol.IsV4BatchMetaJSON(a.BatchMetaJSON) {
 			return true

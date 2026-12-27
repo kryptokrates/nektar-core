@@ -150,9 +150,9 @@ func TestBlobTreeCommitAndVerify(t *testing.T) {
 		t.Fatalf("FinalizeCommit c2: %v", err)
 	}
 
-	// 4. Encode, decode, verify MemoryCapsule + export real .git workspace!
-	cap := &MemoryCapsule{
-		Format:     CapsuleFormatVersion,
+	// 4. Encode, decode, verify MemoryPacket + export real .git workspace!
+	cap := &MemoryPacket{
+		Format:     MemoryPacketFormat,
 		Repo:       "bsv-research",
 		Branch:     "main",
 		OwnerPub:   pubHex,
@@ -162,20 +162,20 @@ func TestBlobTreeCommitAndVerify(t *testing.T) {
 		Trees:      map[string]TreeObject{t1.TreeHash: *t1, t2.TreeHash: *t2},
 		Blobs:      map[string]BlobObject{small.BlobHash: *small, big.BlobHash: *big},
 	}
-	raw, err := EncodeCapsule(cap)
+	raw, err := EncodeMemoryPacket(cap)
 	if err != nil {
-		t.Fatalf("EncodeCapsule: %v", err)
+		t.Fatalf("EncodeMemoryPacket: %v", err)
 	}
-	if !IsCapsuleBytes(raw) {
-		t.Fatal("IsCapsuleBytes returned false for encoded capsule")
+	if !IsMemoryPacketBytes(raw) {
+		t.Fatal("IsMemoryPacketBytes returned false for encoded capsule")
 	}
-	decoded, err := DecodeCapsule(raw)
+	decoded, err := DecodeMemoryPacket(raw)
 	if err != nil {
-		t.Fatalf("DecodeCapsule: %v", err)
+		t.Fatalf("DecodeMemoryPacket: %v", err)
 	}
-	rep, err := VerifyCapsule(context.Background(), decoded, store, nil, true)
+	rep, err := VerifyMemoryPacket(context.Background(), decoded, store, nil, true)
 	if err != nil || !rep.OK || rep.CommitsVerified != 2 || rep.BlobsVerified != 2 {
-		t.Fatalf("VerifyCapsule failed: err=%v rep=%+v", err, rep)
+		t.Fatalf("VerifyMemoryPacket failed: err=%v rep=%+v", err, rep)
 	}
 
 	dir := filepath.Join(t.TempDir(), "bsv-research")

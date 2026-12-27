@@ -112,8 +112,8 @@ github.com/lightwebinc/overlay-bridge v0.26.2 h1:5QkflXQWYtKf0JtTbRP2TFxFqiHucFt
 github.com/lightwebinc/overlay-bridge v0.26.2/go.mod h1:ty/qOxeQ6icpqfBLXLNc0UwkdxvjB2zYtx1hXFudFEw=
 github.com/lightwebinc/overlay-engine v0.40.1 h1:MaHVMxoCTtNQxBaR5mWuNzLlqyGq6TQ/HXRcFUCkrt4=
 github.com/lightwebinc/overlay-engine v0.40.1/go.mod h1:8c2ycMWThKJPrU3VU53+ycuzLQWvwV+eHCz5aAk25Io=
-github.com/lightwebinc/shard-common v0.33.0 h1:QYR/EKFwgysYP3a2ku2wDdfLTOVYQl8nchH0fcD3ZWo=
-github.com/lightwebinc/shard-common v0.33.0/go.mod h1:Vgc53QrB3rgh7YKwZCRl92a7g0fizzRMm9wJ6v/fJCI=
+github.com/lightwebinc/shard-common v0.34.0 h1:W1xMqSmRrV9Gw5Zsl+TPQRcD8RNlqu2CUameTU2Z70g=
+github.com/lightwebinc/shard-common v0.34.0/go.mod h1:Vgc53QrB3rgh7YKwZCRl92a7g0fizzRMm9wJ6v/fJCI=
 github.com/lightwebinc/teranode-bridge v0.13.6 h1:SEI5cZ+8Dq3z/QtpL65il/Wk1UB80LSw29PZodvdax0=
 github.com/lightwebinc/teranode-bridge v0.13.6/go.mod h1:fzbdeXFXQumgfcRxAkxU3UiYSILYzTzO/Rq80Y8U9NQ=
 github.com/mattn/go-isatty v0.0.24 h1:tGZZoVgT/KiqK1c8ocVLeDS8BSWMRd47J3Lbz7vsReI=

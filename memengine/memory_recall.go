@@ -70,9 +70,10 @@ type RecalledFragment struct {
 	CodePins       []core.CodePinRef       `json:"codePins,omitempty"`
 	AnchorTxID     string                  `json:"anchorTxid,omitempty"`
 	AnchorState    string                  `json:"anchorState,omitempty"`
-	Tainted        bool                    `json:"tainted,omitempty"`
-	OriginTier     string                  `json:"originTier,omitempty"` // self | purchased | imported_capsule | external
-	Distilled      bool                    `json:"distilled,omitempty"`
+	Tainted        bool                         `json:"tainted,omitempty"`
+	OriginTier     string                       `json:"originTier,omitempty"` // self | purchased | imported_packet | external
+	Provenance     *memrepo.CrossUserProvenance `json:"provenance,omitempty"`
+	Distilled      bool                         `json:"distilled,omitempty"`
 	OntologyID     string                  `json:"ontologyId,omitempty"`
 	Score          float64                 `json:"score,omitempty"`
 	VectorScore    float64                 `json:"vectorScore,omitempty"`
@@ -395,6 +396,7 @@ func (s *Service) buildRecalledFragment(ctx context.Context, r store.FragmentRec
 		AnchorTxID:     r.AnchorTxID,
 		Tainted:        r.Tainted,
 		OriginTier:     originTier,
+		Provenance:     memrepo.BuildCrossUserProvenance(r, refines, s.lookupProvenanceParent),
 		Distilled:      r.Distilled,
 		OntologyID:     r.OntologyID,
 		CreatedAt:      r.CreatedAt,
@@ -421,6 +423,27 @@ func (s *Service) buildRecalledFragment(ctx context.Context, r store.FragmentRec
 		}
 	}
 	return item
+}
+
+func (s *Service) lookupProvenanceParent(shard string, seq int64, hdp string) (store.FragmentRecord, bool) {
+	if s == nil || s.db == nil {
+		return store.FragmentRecord{}, false
+	}
+	if shard != "" && seq > 0 {
+		if f, err := s.db.GetFragment(shard, seq); err == nil && !f.Forgotten {
+			return f, true
+		}
+	}
+	if len(hdp) == 64 && shard != "" {
+		if all, err := s.db.ListFragments(shard); err == nil {
+			for _, f := range all {
+				if !f.Forgotten && strings.EqualFold(f.HDP, hdp) {
+					return f, true
+				}
+			}
+		}
+	}
+	return store.FragmentRecord{}, false
 }
 
 func (s *Service) loadRecallIndex(shard string) (anchorSettled map[int64]bool) {

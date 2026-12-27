@@ -201,19 +201,11 @@ func (n *Node) SetHandleRegistrar(fn http.HandlerFunc) {
 	n.mu.Unlock()
 }
 
-// CloseSSE disconnects active /v1/events/topics and /v1/offers/tunnel/stream SSE streams immediately
+// CloseSSE disconnects active /v1/events/topics SSE streams immediately
 // so http.Server.Shutdown does not stall waiting for long-lived clients before storage/journal close.
 func (n *Node) CloseSSE() {
 	if n != nil && n.sseTopics != nil {
 		n.sseTopics.Close()
-	}
-	if n != nil {
-		n.offerTunnelMu.Lock()
-		bt := n.offerTunnel
-		n.offerTunnelMu.Unlock()
-		if bt != nil {
-			bt.Close()
-		}
 	}
 }
 
@@ -233,9 +225,6 @@ func (n *Node) Close() error {
 	n.wg.Wait()
 	if not := n.activeNotarizer(); not != nil {
 		not.Close()
-	}
-	if n.turnSrv != nil {
-		_ = n.turnSrv.Close()
 	}
 	if n.stunSrv != nil {
 		_ = n.stunSrv.Close()

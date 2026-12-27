@@ -28,7 +28,7 @@ func TestExportLedgerCSVAndJSON(t *testing.T) {
 
 	meta := map[string]LedgerTxContext{
 		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
-			Category:           "capsule_buy",
+			Category:           "packet_buy",
 			ItemName:           "market/ops",
 			CounterpartyHandle: "alice@nektar.run",
 			CounterpartyPub:    "021111111111111111111111111111111111111111111111111111111111111111",
@@ -47,7 +47,7 @@ func TestExportLedgerCSVAndJSON(t *testing.T) {
 	if entries[0].Direction != "in" || entries[0].NetSats != 5000 {
 		t.Fatalf("unexpected entry[0]: %+v", entries[0])
 	}
-	if entries[1].Direction != "out" || entries[1].Category != "capsule_buy" || entries[1].CounterpartyHandle != "alice@nektar.run" || entries[1].NetSats != -155 {
+	if entries[1].Direction != "out" || entries[1].Category != "packet_buy" || entries[1].CounterpartyHandle != "alice@nektar.run" || entries[1].NetSats != -155 {
 		t.Fatalf("unexpected entry[1]: %+v", entries[1])
 	}
 	if entries[2].Direction != "self" || entries[2].Category != "fuel" || entries[2].NetSats != -12 {
@@ -62,7 +62,7 @@ func TestExportLedgerCSVAndJSON(t *testing.T) {
 	if err != nil || len(recs) != 4 {
 		t.Fatalf("expected header + 3 CSV rows, got %d err=%v", len(recs), err)
 	}
-	if recs[2][6] != "capsule_buy" || recs[2][8] != "alice@nektar.run" {
+	if recs[2][6] != "packet_buy" || recs[2][8] != "alice@nektar.run" {
 		t.Fatalf("unexpected CSV row 2: %v", recs[2])
 	}
 }

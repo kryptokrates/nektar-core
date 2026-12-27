@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/lightwebinc/bbox/boxrec"
+	"github.com/lightwebinc/bcommon/boxrec"
 	"github.com/lightwebinc/bcommon/guard"
 	"github.com/lightwebinc/bcommon/pushdrop"
 

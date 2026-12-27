@@ -26,12 +26,11 @@ require (
 	github.com/lightwebinc/interest-relay v0.4.1
 	github.com/lightwebinc/overlay-bridge v0.26.2
 	github.com/lightwebinc/overlay-engine v0.40.1
-	github.com/lightwebinc/shard-common v0.33.0
+	github.com/lightwebinc/shard-common v0.34.0
 	github.com/lightwebinc/teranode-bridge v0.13.6
 	github.com/pion/ice/v4 v4.4.10
 	github.com/pion/logging v0.2.4
 	github.com/pion/stun/v4 v4.0.1
-	github.com/pion/turn/v5 v5.1.2
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/common v0.73.0
 	github.com/quic-go/quic-go v0.66.0
@@ -82,6 +81,7 @@ require (
 	github.com/pion/mdns/v2 v2.2.2 // indirect
 	github.com/pion/randutil v0.1.0 // indirect
 	github.com/pion/transport/v5 v5.0.1 // indirect
+	github.com/pion/turn/v5 v5.1.2 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // indirect
 	github.com/prometheus/client_model v0.6.3 // indirect

@@ -363,10 +363,10 @@ func FuzzReadEncryptedCapsuleStream(f *testing.F) {
 		if len(data) > 16384 {
 			return
 		}
-		_, _ = ReadCapsuleStream(bytes.NewReader(data), CapsuleVerifyOpts{
+		_, _ = ReadMemoryPacket(bytes.NewReader(data), PacketVerifyOpts{
 			MemoryMode:           true,
 			AllowMissingExternal: true,
-			UnwrapDEK: func(_ CapsuleEnvelopeHeader) ([]byte, error) {
+			UnwrapDEK: func(_ PacketEnvelopeHeader) ([]byte, error) {
 				return key[:], nil
 			},
 		})

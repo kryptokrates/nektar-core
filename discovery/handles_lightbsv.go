@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -73,17 +72,7 @@ func (s *Service) knownKeysDiskPath() string {
 }
 
 func loadKnownKeysFile(path string) ([]knownkeys.Record, error) {
-	recs, err := knownkeys.Load(path)
-	if err != nil && runtime.GOOS == "windows" && errors.Is(err, knownkeys.ErrPermissions) {
-		// On Windows, os.Stat reports 0666 for regular writable files regardless of NTFS ACLs.
-		f, oErr := os.Open(path)
-		if oErr != nil {
-			return nil, oErr
-		}
-		defer f.Close()
-		return knownkeys.Parse(f)
-	}
-	return recs, err
+	return bstack.LoadKnownKeysFileCompat(path)
 }
 
 func (s *Service) loadKnownKeysLocked() []knownkeys.Record {
@@ -249,63 +238,11 @@ func (s *Service) ResetHandlePin(acct string) error {
 //
 //nolint:revive // exported signature preserved for API compatibility
 func ParseAgentURI(raw string) (pubHex, hostBaseURL, bboxOffice string, isURI bool, err error) {
-	trimmed := strings.TrimSpace(raw)
-	if strings.HasPrefix(strings.ToLower(trimmed), "nektar://pub/") {
-		return parseNektarPubURI(trimmed[len("nektar://pub/"):])
-	}
-	// Bare `<66-hex>@<host>` shorthand.
-	pubPart, hostPart, ok := strings.Cut(trimmed, "@")
-	if ok && len(strings.TrimSpace(pubPart)) == 66 && strings.TrimSpace(hostPart) != "" {
-		if _, _, pErr := core.ParseStrictCompressedPubKey(strings.TrimSpace(pubPart)); pErr == nil {
-			hostURL := normalizeDirectHost(hostPart)
-			if hostURL == "" {
-				return "", "", "", true, fmt.Errorf("discovery: invalid host %q", hostPart)
-			}
-			return strings.ToLower(strings.TrimSpace(pubPart)), hostURL, "", true, nil
-		}
-	}
-	return "", "", "", false, nil
-}
-
-//nolint:revive // helper mirrors ParseAgentURI return tuple
-func parseNektarPubURI(rest string) (pubHex, hostBaseURL, bboxOffice string, isURI bool, err error) {
-	var queryPart string
-	if qIdx := strings.IndexByte(rest, '?'); qIdx >= 0 {
-		queryPart = rest[qIdx+1:]
-		rest = rest[:qIdx]
-	}
-	pubPart, hostPart, ok := strings.Cut(rest, "@")
-	if !ok || strings.TrimSpace(hostPart) == "" {
-		return "", "", "", true, errors.New("discovery: nektar://pub URI requires <66-hex-pubkey>@<host>")
-	}
-	if _, _, pErr := core.ParseStrictCompressedPubKey(strings.TrimSpace(pubPart)); pErr != nil {
-		return "", "", "", true, fmt.Errorf("discovery: invalid pubkey in nektar://pub URI: %w", pErr)
-	}
-	hostURL := normalizeDirectHost(hostPart)
-	if hostURL == "" {
-		return "", "", "", true, fmt.Errorf("discovery: invalid host %q in nektar://pub URI", hostPart)
-	}
-	if queryPart != "" {
-		if vals, qErr := url.ParseQuery(queryPart); qErr == nil {
-			bboxOffice = strings.TrimSpace(vals.Get("office"))
-		}
-	}
-	return strings.ToLower(strings.TrimSpace(pubPart)), hostURL, bboxOffice, true, nil
+	return bstack.ParseAgentURI(raw)
 }
 
 func normalizeDirectHost(rawHost string) string {
-	h := strings.TrimSpace(rawHost)
-	if h == "" {
-		return ""
-	}
-	if !strings.HasPrefix(h, "http://") && !strings.HasPrefix(h, "https://") {
-		if strings.HasPrefix(h, "127.0.0.1") || strings.HasPrefix(h, "localhost") || strings.HasPrefix(h, "[::1]") {
-			h = "http://" + h
-		} else {
-			h = "https://" + h
-		}
-	}
-	return normalizeHostURL(h)
+	return bstack.NormalizeDirectHost(rawHost)
 }
 
 // ResolveAgentCtx resolves any of the 3 LightBSV discovery tiers into a verified PeerInfo:

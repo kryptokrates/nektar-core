@@ -30,7 +30,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -41,7 +40,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/kryptokrates/nektar-core/protocol"
 	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
@@ -207,15 +205,6 @@ type Node struct {
 	adminTopicLeases    map[string]map[string]time.Time
 	gaspPeers           []string
 	gaspInterval        time.Duration
-	packsMu             sync.RWMutex
-	packs               map[string]HubRulebookPack
-	packZips            map[string][]byte
-	offersMu            sync.RWMutex
-	offers              map[string]RulebookServiceOffer
-	offerFraudProofs    map[string]protocol.OracleFraudProof
-	slashedProviders    map[string]string
-	offerTunnelMu       sync.Mutex
-	offerTunnel         *offerTunnelBroker
 	gaspConcurrency     int
 	gaspWakeCh          chan struct{}
 	gaspBudget          *termsroute.HandshakeBudget
@@ -226,10 +215,7 @@ type Node struct {
 	relayMgr            *hubRelayManager
 	bboxFastlane        *hubBboxFastlane
 	syncRing            *hubSyncRing
-	syncRendezvous      *hubSyncRendezvous
 	stunSrv             *p2pgasp.STUNServer
-	turnSrv             *p2pgasp.STUNTURNServer
-	turnMeter           *hubTURNMeter
 	notarizer           *hubSponsoredNotarizer
 	httpClient          *http.Client
 	metricsToken        string
@@ -485,63 +471,15 @@ func NewNode(cfg Config) (*Node, error) {
 	} else {
 		n.syncRing = sr
 	}
-	n.syncRendezvous = newHubSyncRendezvous()
 	stunListen := strings.TrimSpace(cfg.STUNListenAddr)
 	if stunListen == "" {
 		stunListen = strings.TrimSpace(getenv("NEKTAR_HUB_STUN_LISTEN"))
 	}
-	turnPubIPRaw := strings.TrimSpace(cfg.TURNPublicIP)
-	if turnPubIPRaw == "" {
-		turnPubIPRaw = strings.TrimSpace(getenv("NEKTAR_HUB_TURN_PUBLIC_IP"))
-	}
 	if stunListen != "" {
-		if turnPubIPRaw != "" || cfg.TURNAllowLoopback {
-			var pubIP net.IP
-			if turnPubIPRaw != "" {
-				pubIP = net.ParseIP(turnPubIPRaw)
-			}
-			minPort := cfg.TURNMinPort
-			if minPort == 0 {
-				if v := parsePositiveEnvInt(getenv, "NEKTAR_HUB_TURN_PORT_MIN", int(p2pgasp.DefaultTURNMinPort)); v > 0 && v <= 65535 {
-					minPort = uint16(v)
-				}
-			}
-			maxPort := cfg.TURNMaxPort
-			if maxPort == 0 {
-				if v := parsePositiveEnvInt(getenv, "NEKTAR_HUB_TURN_PORT_MAX", int(p2pgasp.DefaultTURNMaxPort)); v > 0 && v <= 65535 {
-					maxPort = uint16(v)
-				}
-			}
-			realm := strings.TrimSpace(cfg.TURNRealm)
-			if realm == "" {
-				realm = strings.TrimSpace(getenv("NEKTAR_HUB_TURN_REALM"))
-			}
-			ts, tErr := p2pgasp.StartSTUNTURNServer(p2pgasp.TURNConfig{
-				ListenAddr:    stunListen,
-				PublicIP:      pubIP,
-				Realm:         realm,
-				SharedSecret:  strings.TrimSpace(getenv("NEKTAR_HUB_TURN_SECRET")),
-				MinPort:       minPort,
-				MaxPort:       maxPort,
-				AllowLoopback: cfg.TURNAllowLoopback,
-			})
-			if tErr != nil {
-				log.Printf("hub: optional STUN/TURN server %s failed (%v); falling back to STUN-only", stunListen, tErr)
-				if ss, stErr := p2pgasp.StartSTUNServer(stunListen); stErr != nil {
-					log.Printf("hub: optional STUN server %s skipped: %v", stunListen, stErr)
-				} else {
-					n.stunSrv = ss
-				}
-			} else {
-				n.turnSrv = ts
-				n.turnMeter = newHubTURNMeter(getenv)
-			}
+		if ss, stErr := p2pgasp.StartSTUNServer(stunListen); stErr != nil {
+			log.Printf("hub: optional STUN server %s skipped: %v", stunListen, stErr)
 		} else {
-			if ss, stErr := p2pgasp.StartSTUNServer(stunListen); stErr != nil {
-				log.Printf("hub: optional STUN server %s skipped: %v", stunListen, stErr)
-			} else {
-				n.stunSrv = ss
-			}
+			n.stunSrv = ss
 		}
 	}
 	n.startSyncRingForwarder()
@@ -551,8 +489,6 @@ func NewNode(cfg Config) (*Node, error) {
 		n.wg.Go(func() { n.gaspSyncLoop() })
 	}
 	n.wg.Go(func() { n.blobGCLoop() })
-	n.initPacksFromDisk()
-	n.initOffersFromDisk()
 	return n, nil
 }
 
@@ -568,9 +504,6 @@ func (n *Node) blobGCLoop() {
 				pCtx, pCancel := context.WithTimeout(n.modCtx, 10*time.Second)
 				n.syncRing.pruneExpired(pCtx, time.Now())
 				pCancel()
-			}
-			if n.syncRendezvous != nil {
-				n.syncRendezvous.prune(time.Now())
 			}
 			if n.oeStore != nil {
 				gcCtx, cancel := context.WithTimeout(n.modCtx, 30*time.Second)

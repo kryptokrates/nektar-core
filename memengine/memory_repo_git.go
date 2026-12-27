@@ -122,7 +122,7 @@ func (s *Service) emitShardedOrFallbackTree(rawTr, fallback *memrepo.TreeObject,
 	}
 }
 
-type capsuleBlobFilter struct {
+type packetBlobFilter struct {
 	svc          *Service
 	repo         string
 	polText      string
@@ -131,7 +131,7 @@ type capsuleBlobFilter struct {
 	redactedMap  map[string]bool
 }
 
-func (f capsuleBlobFilter) shouldRedact(short string, e memrepo.TreeEntry, b *memrepo.BlobObject) bool {
+func (f packetBlobFilter) shouldRedact(short string, e memrepo.TreeEntry, b *memrepo.BlobObject) bool {
 	if b.Forgotten || b.Redacted || f.redactedMap[b.BlobHash] {
 		return true
 	}
@@ -149,10 +149,10 @@ func (f capsuleBlobFilter) shouldRedact(short string, e memrepo.TreeEntry, b *me
 	return err != nil || !dec.Allow
 }
 
-func (s *Service) collectCapsuleTreeBlobs(
+func (s *Service) collectPacketTreeBlobs(
 	tr *memrepo.TreeObject,
 	short string,
-	filter capsuleBlobFilter,
+	filter packetBlobFilter,
 	collectChirpHashes bool,
 	skipBlobs map[string]bool,
 	blobs map[string]memrepo.BlobObject,
@@ -183,21 +183,11 @@ func (s *Service) collectCapsuleTreeBlobs(
 	return chirpHashes
 }
 
-// collectCapsuleDAGObjects loads all trees and blobs referenced by commits while STRICTLY PRESERVING
+// collectPacketDAGObjectsSkipping loads all trees and blobs referenced by commits while STRICTLY PRESERVING
 // every TreeObject's cryptographic TreeHash (never mutating a committed TreeObject). Any blob that is
 // forgotten, redacted, Borg-disallowed, or Cedar-denied for principal is emitted as a hash-preserving
-// BlobStub (Redacted=true, Inline=nil, KeyedMeta=nil) so VerifyCapsule passes 100% offline.
-func (s *Service) collectCapsuleDAGObjects(
-	repo string,
-	commits []memrepo.CommitObject,
-	principal policy.Principal,
-	disallowBorg bool,
-	collectChirpHashes bool,
-) (map[string]memrepo.TreeObject, map[string]memrepo.BlobObject, [][32]byte) {
-	return s.collectCapsuleDAGObjectsSkipping(repo, commits, principal, disallowBorg, collectChirpHashes, nil)
-}
-
-func (s *Service) collectCapsuleDAGObjectsSkipping(
+// BlobStub (Redacted=true, Inline=nil, KeyedMeta=nil) so VerifyMemoryPacket passes 100% offline.
+func (s *Service) collectPacketDAGObjectsSkipping(
 	repo string,
 	commits []memrepo.CommitObject,
 	principal policy.Principal,
@@ -212,7 +202,7 @@ func (s *Service) collectCapsuleDAGObjectsSkipping(
 	polText := s.policyText
 	s.mu.RUnlock()
 	redactedMap, _ := s.db.ListRedactedBlobs()
-	filter := capsuleBlobFilter{
+	filter := packetBlobFilter{
 		svc:          s,
 		repo:         repo,
 		polText:      polText,
@@ -243,7 +233,7 @@ func (s *Service) collectCapsuleDAGObjectsSkipping(
 			trees[rawTr.TreeHash] = *rawTr
 		}
 		short := c.CommitHash[:min(7, len(c.CommitHash))]
-		chirpHashes = append(chirpHashes, s.collectCapsuleTreeBlobs(tr, short, filter, collectChirpHashes, skipBlobs, blobs)...)
+		chirpHashes = append(chirpHashes, s.collectPacketTreeBlobs(tr, short, filter, collectChirpHashes, skipBlobs, blobs)...)
 	}
 	return trees, blobs, chirpHashes
 }
@@ -471,8 +461,8 @@ func (s *Service) invalidateProjectionCache() {
 	}
 	s.projCacheMu.Unlock()
 	s.mergedCapMu.Lock()
-	if len(s.mergedCapsules) > 0 {
-		clear(s.mergedCapsules)
+	if len(s.mergedPackets) > 0 {
+		clear(s.mergedPackets)
 	}
 	s.mergedCapMu.Unlock()
 }

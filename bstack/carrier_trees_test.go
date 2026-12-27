@@ -9,7 +9,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
-	"github.com/lightwebinc/bbox/boxrec"
+	"github.com/lightwebinc/bcommon/boxrec"
 )
 
 func TestBboxProvenRootOnlyAndChirpLargePayload(t *testing.T) {

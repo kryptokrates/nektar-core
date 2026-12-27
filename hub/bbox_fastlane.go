@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lightwebinc/bbox/boxrec"
+	"github.com/lightwebinc/bcommon/boxrec"
 
 	"github.com/kryptokrates/nektar-core/bstack"
 
@@ -189,10 +189,11 @@ func (n *Node) handleBboxFastlaneSubmit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req struct {
-		Office      string `json:"office"`
-		EnvCBORB64  string `json:"envCborB64"`
-		PoW         string `json:"pow,omitempty"`
-		RelayBounty string `json:"relayBounty,omitempty"`
+		Office     string `json:"office"`
+		EnvCBORB64 string `json:"envCborB64"`
+		PoW        string `json:"pow,omitempty"`
+		Payment    string `json:"payment,omitempty"`
+		Postage    string `json:"postage,omitempty"`
 	}
 	if err := json.Unmarshal(rawBody, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
@@ -242,18 +243,16 @@ func (n *Node) handleBboxFastlaneSubmit(w http.ResponseWriter, r *http.Request) 
 	}
 	checkFreeQuota := false
 	if minFee > 0 {
-		// Paid Hub: require a real 0-conf SPV-verified NektarRelayBounty committed to sha256(envCBOR).
-		hdr := strings.TrimSpace(r.Header.Get(RelayBountyHeader))
-		if hdr == "" {
-			hdr = strings.TrimSpace(req.RelayBounty)
+		// Paid Hub: require standard LightBSV BRC-105 (`X-BSV-Payment`) or BRC-223 (`X-BSV-Postage`).
+		payHdr := strings.TrimSpace(r.Header.Get(PaymentHeader))
+		if payHdr == "" {
+			payHdr = strings.TrimSpace(req.Payment)
 		}
-		if hdr == "" {
-			n.relayMgr.refused402.Add(1)
-			n.writeRelay402Challenge(w)
-			return
+		postHdr := strings.TrimSpace(r.Header.Get(PostageHeader))
+		if postHdr == "" {
+			postHdr = strings.TrimSpace(req.Postage)
 		}
-		matched, _, vErr := n.verifyAndRecordHopBounty(r.Context(), envCommit, hdr, minFee)
-		if vErr != nil || !matched {
+		if err := n.verifyRelayPaymentOrPostage(r.Context(), callerPub, senderPubHex, minFee, payHdr, postHdr); err != nil {
 			n.relayMgr.refused402.Add(1)
 			n.writeRelay402Challenge(w)
 			return
@@ -365,8 +364,7 @@ func (n *Node) handleBboxFastlaneAck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		EnvCommitHex      string `json:"envCommitHex"`
-		DeliverySecretHex string `json:"deliverySecretHex,omitempty"`
+		EnvCommitHex string `json:"envCommitHex"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
@@ -377,13 +375,10 @@ func (n *Node) handleBboxFastlaneAck(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid envCommitHex"})
 		return
 	}
-	rec, found := n.bboxFastlane.ack(commitHex, callerPub)
+	_, found := n.bboxFastlane.ack(commitHex, callerPub)
 	if !found {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "alreadyRetired": true})
 		return
-	}
-	if sec, hasSec := bstack.DecodeRelaySecretHex(req.DeliverySecretHex); hasSec {
-		n.sweepRelayBountiesForSecrets(r.Context(), map[[32]byte][32]byte{rec.EnvCommit: sec})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":           true,

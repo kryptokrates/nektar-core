@@ -251,7 +251,7 @@ func TestVolumetricChirpBranchMergeCapsuleAndCrossNodeFork(t *testing.T) {
 
 // TestStrictUTXOLineageFailClosed verifies that NektarAnchor singleton UTXO spend lineage
 // (tx_{n-1}:0 -> tx_n:0) is the SOLE accepted provenance path across AnchorShard, VerifyFragment,
-// VerifyCapsule, and VerifyShardChain — disconnected UTXO anchors are rejected everywhere!
+// VerifyMemoryPacket, and VerifyShardChain — disconnected UTXO anchors are rejected everywhere!
 func TestStrictUTXOLineageFailClosed(t *testing.T) {
 	ctx := context.Background()
 	svc, port := newTestMemoryService(t)
@@ -334,7 +334,7 @@ func TestStrictUTXOLineageFailClosed(t *testing.T) {
 		t.Fatalf("expected VerifyFragment to reject disconnected n=1 anchor with UTXOLineageBroken, got %+v", vr)
 	}
 
-	// 2b. memrepo.VerifyCapsule MUST reject a capsule carrying the disconnected n=1 anchor!
+	// 2b. memrepo.VerifyMemoryPacket MUST reject a capsule carrying the disconnected n=1 anchor!
 	_, capObj, _, err := svc.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "strict", Branch: "main"})
 	if err != nil {
 		t.Fatalf("ExportMemoryPacket: %v", err)
@@ -344,8 +344,8 @@ func TestStrictUTXOLineageFailClosed(t *testing.T) {
 		RootHex: hex.EncodeToString(root1), ChainedHex: hex.EncodeToString(rp1),
 		TxID: forgedTxID, Beef: forgedBEEF, Settled: true,
 	})
-	if ver, err := memrepo.VerifyCapsule(ctx, capObj, svc.Objects(), port.Tracker(), true); err != nil || ver.OK {
-		t.Fatalf("expected VerifyCapsule to reject disconnected n=1 anchor, got ver=%+v err=%v", ver, err)
+	if ver, err := memrepo.VerifyMemoryPacket(ctx, capObj, svc.Objects(), port.Tracker(), true); err != nil || ver.OK {
+		t.Fatalf("expected VerifyMemoryPacket to reject disconnected n=1 anchor, got ver=%+v err=%v", ver, err)
 	}
 
 	// 2c. Persist the forged disconnected anchor into SQLite -> VerifyShardChain MUST catch broken UTXO lineage!

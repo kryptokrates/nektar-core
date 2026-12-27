@@ -20,7 +20,7 @@ type LedgerEntry struct {
 	Status             string  `json:"status"`
 	BlockHeight        uint32  `json:"blockHeight"`
 	Direction          string  `json:"direction"` // in | out | self
-	Category           string  `json:"category"`  // capsule_buy | capsule_sell | box_sell | anchor | fuel | transfer
+	Category           string  `json:"category"`  // packet_buy | packet_sell | box_sell | anchor | fuel | transfer
 	ItemName           string  `json:"itemName,omitempty"`
 	CounterpartyHandle string  `json:"counterpartyHandle,omitempty"`
 	CounterpartyPub    string  `json:"counterpartyPub,omitempty"`

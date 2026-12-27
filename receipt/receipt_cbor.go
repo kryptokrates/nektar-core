@@ -309,5 +309,23 @@ func EncodeReceiptCBOR(r Receipt) ([]byte, error) {
 		}
 		m = append(m, cbor.Pair{Key: uint64(28), Val: hm})
 	}
+	if r.SweepCoverage != nil {
+		scm := cbor.Map{
+			{Key: uint64(1), Val: r.SweepCoverage.Space},
+			{Key: uint64(2), Val: r.SweepCoverage.Stratum},
+			{Key: uint64(3), Val: r.SweepCoverage.SetDigest},
+			{Key: uint64(4), Val: r.SweepCoverage.MaxSeq},
+			{Key: uint64(5), Val: int64(r.SweepCoverage.TotalActive)},
+			{Key: uint64(6), Val: int64(r.SweepCoverage.VerifiedRead)},
+			{Key: uint64(7), Val: r.SweepCoverage.Complete},
+		}
+		if r.SweepCoverage.Domain != "" {
+			scm = append(scm, cbor.Pair{Key: uint64(8), Val: r.SweepCoverage.Domain})
+		}
+		if r.SweepCoverage.Branch != "" {
+			scm = append(scm, cbor.Pair{Key: uint64(9), Val: r.SweepCoverage.Branch})
+		}
+		m = append(m, cbor.Pair{Key: uint64(29), Val: scm})
+	}
 	return core.EncodeCBORWithMaxDepth(m, core.MaxProofCBORDepth)
 }

@@ -86,32 +86,8 @@ func (n *Node) Handler() http.Handler {
 		mux.Handle("GET /v1/sync/pull", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRingPull)))
 		mux.Handle("GET /v1/sync/head", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRingHead)))
 	}
-	if n.syncRendezvous != nil {
-		mux.Handle("POST /v1/sync/rendezvous", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRendezvousPost)))
-		mux.Handle("GET /v1/sync/rendezvous", n.withBRC104Optional(http.HandlerFunc(n.handleSyncRendezvousGet)))
-	}
-	if n.turnSrv != nil {
-		mux.Handle("POST /v1/sync/turn-credentials", n.withBRC104Optional(http.HandlerFunc(n.handleSyncTURNCredentials)))
-	}
 	mux.Handle("POST /v1/notarize/root", n.withBRC104Optional(http.HandlerFunc(n.handleNotarizeRoot)))
 	mux.HandleFunc("GET /v1/notarize/proof/{hubLeaf}", n.handleGetNotarizeProof)
-	mux.HandleFunc("GET /v1/packs", n.handleListPacks)
-	mux.HandleFunc("GET /v1/packs/{id}", n.handleGetPack)
-	mux.Handle("POST /v1/packs", n.withBRC104Optional(http.HandlerFunc(n.handlePublishPack)))
-	mux.HandleFunc("GET /v1/offers", n.handleListOffers)
-	mux.HandleFunc("GET /v1/offers/fraud-proofs", n.handleListOfferFraudProofs)
-	mux.HandleFunc("POST /v1/offers/fraud-proofs", n.handleReportOfferFraudProof)
-	mux.HandleFunc("GET /v1/offers/{id}/manifest", n.handleGetOfferManifest)
-	mux.Handle("POST /v1/offers", n.withBRC104Optional(http.HandlerFunc(n.handlePublishOffer)))
-	mux.Handle("DELETE /v1/offers/{id}", n.withBRC104Optional(http.HandlerFunc(n.handleRevokeOffer)))
-	mux.HandleFunc("GET /v1/offers/tunnel/stream", n.handleOfferTunnelStream)
-	mux.HandleFunc("POST /v1/offers/tunnel/reply", n.handleOfferTunnelReply)
-	mux.HandleFunc("POST /v1/offers/{id}/adjudicate", func(w http.ResponseWriter, r *http.Request) {
-		n.handleOfferTunnelRelay(w, r, "/v1/adjudicate")
-	})
-	mux.HandleFunc("POST /v1/offers/{id}/adjudicate/batch", func(w http.ResponseWriter, r *http.Request) {
-		n.handleOfferTunnelRelay(w, r, "/v1/adjudicate/batch")
-	})
 	if n.chirpHost != nil {
 		n.chirpHost.RegisterUploadAndObjectRoutes(mux)
 	}
@@ -128,7 +104,7 @@ func (n *Node) Handler() http.Handler {
 func withHubMaxBodyGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if p == "/v1/events/topics" || p == "/v1/offers/tunnel/stream" || strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+		if p == "/v1/events/topics" || strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
 			_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 		}
 		if r.Body != nil && r.Body != http.NoBody {
@@ -378,20 +354,8 @@ func (n *Node) buildHubMetricsPayload() []byte {
 		writeHubPromGauge(&b, "nektar_hub_sync_ring_frames", "Stored encrypted delta frames in the Hub sync ring.", netLbl, float64(srs.TotalRows))
 		writeHubPromGauge(&b, "nektar_hub_sync_ring_bytes", "Stored encrypted delta bytes in the Hub sync ring.", netLbl, float64(srs.TotalBytes))
 	}
-	if n.syncRendezvous != nil {
-		writeHubPromCounter(&b, "nektar_hub_sync_rendezvous_knocks_total", "Total ephemeral RAM-only ICE signaling knocks posted.", netLbl, float64(n.syncRendezvous.knocks.Load()))
-	}
 	if n.stunSrv != nil {
 		writeHubPromCounter(&b, "nektar_hub_stun_requests_total", "Total RFC 5389 STUN Binding responses served by this Hub.", netLbl, float64(n.stunSrv.Requests()))
-	}
-	if n.turnSrv != nil {
-		ts := n.turnStats()
-		writeHubPromGauge(&b, "nektar_hub_turn_allocations", "Active RFC 5766/8656 TURN relay allocations on this Hub.", netLbl, float64(ts.Allocations))
-		writeHubPromCounter(&b, "nektar_hub_turn_credentials_issued_total", "Total TURN REST credential leases issued.", netLbl, float64(ts.CredsIssued))
-		writeHubPromCounter(&b, "nektar_hub_turn_paid_leases_total", "Total BRC-105 paid TURN relay leases issued.", netLbl, float64(ts.PaidLeases))
-		writeHubPromCounter(&b, "nektar_hub_turn_refused_402_total", "Total unpaid TURN lease requests refused with HTTP 402.", netLbl, float64(ts.Refused402))
-		writeHubPromCounter(&b, "nektar_hub_turn_sats_earned_total", "Total satoshis earned from BRC-105 TURN relay leases.", netLbl, float64(ts.SatsEarned))
-		writeHubPromCounter(&b, "nektar_hub_turn_ssrf_denied_total", "Total TURN permission requests to private/loopback/metadata IPs denied.", netLbl, float64(ts.PermissionDenied))
 	}
 	ps := n.PeerPushStats()
 	writeHubPromCounter(&b, "nektar_hub_push_sent_total", "Total admitted carriers pushed asynchronously to sibling Hubs.", netLbl, float64(ps.Sent))
@@ -399,9 +363,9 @@ func (n *Node) buildHubMetricsPayload() []byte {
 	writeHubPromCounter(&b, "nektar_hub_push_shed_total", "Total sibling Hub push records shed due to bounded queue saturation.", netLbl, float64(ps.Shed))
 	writeHubPromCounter(&b, "nektar_hub_uptunnel_sent_total", "Total BRC-149 records confirmed over overlay-bridge/uptunnel.", netLbl, float64(ps.UptunnelSent))
 	rs := n.RelayBountyStats()
-	writeHubPromCounter(&b, "nektar_hub_relay_bounties_accepted_total", "Total sender-funded NektarRelayBounty outputs accepted by this Hub.", netLbl, float64(rs.Accepted))
-	writeHubPromCounter(&b, "nektar_hub_relay_bounties_claimed_total", "Total NektarRelayBounty outputs claimed on-chain upon bbr delivery receipt.", netLbl, float64(rs.Claimed))
-	writeHubPromCounter(&b, "nektar_hub_relay_sats_claimed_total", "Total satoshis claimed on-chain from NektarRelayBounty delivery receipts.", netLbl, float64(rs.SatsClaimed))
+	writeHubPromCounter(&b, "nektar_hub_relay_bounties_accepted_total", "Total paid relay and BRC-223 postage bbox submissions accepted by this Hub.", netLbl, float64(rs.Accepted))
+	writeHubPromCounter(&b, "nektar_hub_relay_bounties_claimed_total", "Total paid relay submissions settled by this Hub.", netLbl, float64(rs.Claimed))
+	writeHubPromCounter(&b, "nektar_hub_relay_sats_claimed_total", "Total satoshis settled from paid bbox relay submissions.", netLbl, float64(rs.SatsClaimed))
 	writeHubPromCounter(&b, "nektar_hub_relay_refused_402_total", "Total unpaid tm_bbox_* envelope submissions refused with HTTP 402.", netLbl, float64(rs.Refused402))
 
 	if n.dataDir != "" {
@@ -595,7 +559,8 @@ func (n *Node) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(PushNodeHeader, n.nodePushID)
 	}
 	hopMeta := parseIncomingPushHop(r, n.nodePushID, n.maxPushHops)
-	hopMeta.relayBountyHdr = strings.TrimSpace(r.Header.Get(RelayBountyHeader))
+	hopMeta.paymentHdr = strings.TrimSpace(r.Header.Get(PaymentHeader))
+	hopMeta.postageHdr = strings.TrimSpace(r.Header.Get(PostageHeader))
 	if callerPub, ok := n.BRC104Caller(r); ok {
 		hopMeta.callerPubHex = callerPub
 		if len(n.operatorPubKeys) > 0 && n.operatorPubKeys[callerPub] {
@@ -1036,18 +1001,6 @@ func (n *Node) ManifestObject(domainOrigin, overlayOrigin string) map[string]any
 		"supportedKinds":      []string{"want", "offer", "attestation", "retirement", "feed_update"},
 		"cborExtensionRule":   "rfc9413-even-critical",
 		"relay":               n.RelayDescriptor(),
-		"offers": map[string]any{
-			"catalogUrl":                 overlayOrigin + "/v1/offers",
-			"manifestUrlTemplate":        overlayOrigin + "/v1/offers/{id}/manifest",
-			"tunnelStreamUrl":            overlayOrigin + "/v1/offers/tunnel/stream",
-			"tunnelReplyUrl":             overlayOrigin + "/v1/offers/tunnel/reply",
-			"relayAdjudicateUrlTemplate": overlayOrigin + "/v1/offers/{id}/adjudicate",
-			"capabilityManifestSchema":   RulebookCapabilityManifestSchema,
-			"paymentProtocol":            "BRC-105",
-			"paymentVersion":             "1.0",
-			"count":                      n.offerCount(),
-			"allowExternalProviders":     true,
-		},
 	}
 	return map[string]any{"metanet": metanet}
 }
@@ -1094,20 +1047,12 @@ func (n *Node) handleManifestJSON(w http.ResponseWriter, r *http.Request) {
 	if n.syncRing != nil && metanet != nil {
 		metanet["sync"] = bareOrigin + "/v1/sync"
 		syncP2P := map[string]any{
-			"rendezvousUrl":    bareOrigin + "/v1/sync/rendezvous",
 			"transferUrl":      bareOrigin + "/v1/sync/transfer",
 			"maxTransferBytes": bstack.MaxSyncPayloadBytes,
 			"mailboxPriceSats": n.syncRing.priceSats,
 			"freeDailyFrames":  n.syncRing.freeDailyPerPub,
 		}
-		if n.turnSrv != nil {
-			syncP2P["stunAddr"] = n.turnSrv.Addr()
-			syncP2P["turnCredentialsUrl"] = bareOrigin + "/v1/sync/turn-credentials"
-			if n.turnMeter != nil {
-				syncP2P["turnPriceSats"] = n.turnMeter.priceSats
-				syncP2P["turnFreeDaily"] = n.turnMeter.freeDailyPerPub
-			}
-		} else if n.stunSrv != nil {
+		if n.stunSrv != nil {
 			syncP2P["stunAddr"] = n.stunSrv.Addr()
 		}
 		metanet["syncP2P"] = syncP2P

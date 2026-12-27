@@ -8,7 +8,7 @@ import (
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
-	"github.com/lightwebinc/bbox/boxrec"
+	"github.com/lightwebinc/bcommon/boxrec"
 )
 
 // TestBboxNativeBRC169AndAADFraming verifies pure LightBSV boxrec BRC-169 + BRC-78 sealing,

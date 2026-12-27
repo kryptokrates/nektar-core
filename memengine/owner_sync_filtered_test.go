@@ -37,9 +37,9 @@ func TestOwnerSyncFilteredExcludesTier80ByDefaultAndRejectsForcedInboundL80(t *t
 	}
 
 	// 1. Default maxLevel=79 exports Public (0) + Context (25) only; Level-80 Vault stays local!
-	expDefault, domDefault, rawDefault, err := svcA.ExportOwnerSyncCapsuleFiltered(ctx, shard, "main", "", 79)
+	expDefault, domDefault, rawDefault, err := svcA.ExportOwnerSyncPacketFiltered(ctx, shard, "main", "", 79)
 	if err != nil {
-		t.Fatalf("ExportOwnerSyncCapsuleFiltered(79): %v", err)
+		t.Fatalf("ExportOwnerSyncPacketFiltered(79): %v", err)
 	}
 	if expDefault.CommitCount != 3 || len(rawDefault) == 0 {
 		t.Fatalf("unexpected filtered export summary: %+v", expDefault)
@@ -48,9 +48,9 @@ func TestOwnerSyncFilteredExcludesTier80ByDefaultAndRejectsForcedInboundL80(t *t
 		t.Fatal("Vault L80 plaintext leaked into maxLevel=79 sync capsule!")
 	}
 
-	impDefault, err := svcB.ImportOwnerSyncCapsuleFiltered(ctx, rawDefault, shard, domDefault, 79)
+	impDefault, err := svcB.ImportOwnerSyncPacketFiltered(ctx, rawDefault, shard, domDefault, 79)
 	if err != nil {
-		t.Fatalf("ImportOwnerSyncCapsuleFiltered(79): %v", err)
+		t.Fatalf("ImportOwnerSyncPacketFiltered(79): %v", err)
 	}
 	if impDefault.ImportedFrags != 2 {
 		t.Fatalf("expected exactly 2 fragments (L0 + L25) imported on Device B, got %d", impDefault.ImportedFrags)
@@ -66,16 +66,16 @@ func TestOwnerSyncFilteredExcludesTier80ByDefaultAndRejectsForcedInboundL80(t *t
 	}
 
 	// 2. Defense-in-depth: if a peer sends a full maxLevel=100 capsule containing L80, a device with maxLevel=79 rejects it!
-	_, domFull, rawFull, err := svcA.ExportOwnerSyncCapsuleFiltered(ctx, shard, "main", "", 100)
+	_, domFull, rawFull, err := svcA.ExportOwnerSyncPacketFiltered(ctx, shard, "main", "", 100)
 	if err != nil {
-		t.Fatalf("ExportOwnerSyncCapsuleFiltered(100): %v", err)
+		t.Fatalf("ExportOwnerSyncPacketFiltered(100): %v", err)
 	}
 	svcC, _ := newTestMemoryService(t)
-	if _, err := svcC.ImportOwnerSyncCapsuleFiltered(ctx, rawFull, shard, domFull, 79); err == nil {
-		t.Fatal("expected ImportOwnerSyncCapsuleFiltered(79) to fail closed on inbound Level-80 fragment")
+	if _, err := svcC.ImportOwnerSyncPacketFiltered(ctx, rawFull, shard, domFull, 79); err == nil {
+		t.Fatal("expected ImportOwnerSyncPacketFiltered(79) to fail closed on inbound Level-80 fragment")
 	}
 	// When Device C explicitly opts in (maxLevel=100), all 3 fragments import and re-seal cleanly.
-	impOptIn, err := svcC.ImportOwnerSyncCapsuleFiltered(ctx, rawFull, shard, domFull, 100)
+	impOptIn, err := svcC.ImportOwnerSyncPacketFiltered(ctx, rawFull, shard, domFull, 100)
 	if err != nil || impOptIn.ImportedFrags != 3 {
 		t.Fatalf("expected opt-in maxLevel=100 import of 3 fragments, got res=%+v err=%v", impOptIn, err)
 	}

@@ -102,8 +102,7 @@ func (n *Node) submit(ctx context.Context, rawBEEF []byte, topics []string, skip
 		}
 	}
 
-	admittedRcpt, forwardRelayHdr, relayErr := n.inspectAndGateBboxRelayBounty(ctx, linked, cleanTopics, skipScripts)
-	if relayErr != nil {
+	if relayErr := n.inspectAndGateBboxRelay(ctx, linked, cleanTopics, skipScripts); relayErr != nil {
 		return nil, relayErr
 	}
 
@@ -226,14 +225,11 @@ func (n *Node) submit(ctx context.Context, rawBEEF []byte, topics []string, skip
 			admittedTopics = append(admittedTopics, t)
 		}
 	}
-	if admittedRcpt != nil {
-		n.sweepRelayBountiesForReceipt(ectx, admittedRcpt)
-	}
 	if len(admittedTopics) > 0 {
 		n.notifyLocalAdmissions(admittedTopics, atomicBytes)
 		if n.peerPusher != nil {
 			if nextTTL, visited, excludePeer, ok := resolveForwardPushHop(ctx, n.nodePushID, n.maxPushHops); ok {
-				n.peerPusher.OfferWithHopAndRelay(admittedTopics, atomicBytes, nextTTL, visited, excludePeer, forwardRelayHdr)
+				n.peerPusher.OfferWithHop(admittedTopics, atomicBytes, nextTTL, visited, excludePeer)
 			}
 		}
 	}

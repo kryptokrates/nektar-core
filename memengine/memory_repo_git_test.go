@@ -267,10 +267,10 @@ func TestInspectCapsuleReadOnlyAndFailClosed(t *testing.T) {
 		t.Fatalf("ExportMemoryPacket: %v", err)
 	}
 
-	// 1. Read-only InspectCapsule on Bob MUST verify OK and mutate ZERO local repos!
-	insp, err := bob.InspectCapsule(ctx, raw, "")
+	// 1. Read-only InspectPacket on Bob MUST verify OK and mutate ZERO local repos!
+	insp, err := bob.InspectPacket(ctx, raw, "")
 	if err != nil {
-		t.Fatalf("InspectCapsule(valid): %v", err)
+		t.Fatalf("InspectPacket(valid): %v", err)
 	}
 	if insp.Verification == nil || !insp.Verification.OK {
 		t.Fatalf("expected valid capsule verification, got %+v", insp.Verification)
@@ -280,7 +280,7 @@ func TestInspectCapsuleReadOnlyAndFailClosed(t *testing.T) {
 	}
 	bobRepos, err := bob.ListRepos(ctx)
 	if err != nil || len(bobRepos) != 0 {
-		t.Fatalf("InspectCapsule mutated Bob's SQLite state! repos=%+v err=%v", bobRepos, err)
+		t.Fatalf("InspectPacket mutated Bob's SQLite state! repos=%+v err=%v", bobRepos, err)
 	}
 
 	// 2. Tampered capsule MUST fail closed!
@@ -288,13 +288,13 @@ func TestInspectCapsuleReadOnlyAndFailClosed(t *testing.T) {
 	tamperedCommits := append([]memrepo.CommitObject(nil), capObj.Commits...)
 	tamperedCommits[0].Message = "FORGED MESSAGE"
 	tampered.Commits = tamperedCommits
-	badRaw, err := memrepo.EncodeCapsule(&tampered)
+	badRaw, err := memrepo.EncodeMemoryPacket(&tampered)
 	if err != nil {
 		t.Fatal(err)
 	}
-	badInsp, err := bob.InspectCapsule(ctx, badRaw, "")
+	badInsp, err := bob.InspectPacket(ctx, badRaw, "")
 	if err != nil {
-		t.Fatalf("InspectCapsule(tampered) unexpected error: %v", err)
+		t.Fatalf("InspectPacket(tampered) unexpected error: %v", err)
 	}
 	if badInsp.Verification == nil || badInsp.Verification.OK {
 		t.Fatalf("tampered capsule MUST fail verification, got %+v", badInsp.Verification)

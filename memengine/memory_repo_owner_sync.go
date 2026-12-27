@@ -29,24 +29,24 @@ func syncExportPrincipal(maxLevel int) policy.Principal {
 	}
 }
 
-// ExportOwnerSyncCapsule packages a full or incremental (`sinceCommit..head`) personal sync archive (.zip)
+// ExportOwnerSyncPacket packages a full or incremental (`sinceCommit..head`) personal sync archive (.zip)
 // containing ALL owner tiers (including Tier-0, Tier-25, and Tier-80 secrets) strictly in memory
 // for immediate E2E `NKSY` chunked encryption between paired devices owned by the same user.
-func (s *Service) ExportOwnerSyncCapsule(
+func (s *Service) ExportOwnerSyncPacket(
 	ctx context.Context,
 	repo, branch, sinceCommit string,
-) (*CapsuleExportResult, map[string]string, []byte, error) {
-	return s.ExportOwnerSyncCapsuleFiltered(ctx, repo, branch, sinceCommit, 100)
+) (*PacketExportResult, map[string]string, []byte, error) {
+	return s.ExportOwnerSyncPacketFiltered(ctx, repo, branch, sinceCommit, 100)
 }
 
-// ExportOwnerSyncCapsuleFiltered packages a full or incremental (`sinceCommit..head`) personal sync archive (.zip)
+// ExportOwnerSyncPacketFiltered packages a full or incremental (`sinceCommit..head`) personal sync archive (.zip)
 // capped at `maxLevel` (e.g. `maxLevel = 79` syncs Public + Context while emitting hash-preserving BlobStubs
 // and excluding Level >= 80 Vault fragments; `maxLevel >= 100` includes Vault fragments).
-func (s *Service) ExportOwnerSyncCapsuleFiltered(
+func (s *Service) ExportOwnerSyncPacketFiltered(
 	ctx context.Context,
 	repo, branch, sinceCommit string,
 	maxLevel int,
-) (*CapsuleExportResult, map[string]string, []byte, error) {
+) (*PacketExportResult, map[string]string, []byte, error) {
 	if err := ValidateShardName(repo, false); err != nil {
 		return nil, nil, nil, err
 	}
@@ -54,7 +54,7 @@ func (s *Service) ExportOwnerSyncCapsuleFiltered(
 		branch = "main"
 	}
 	exportPrin := syncExportPrincipal(maxLevel)
-	capObj, err := s.buildMemoryCapsule(ctx, repo, branch, sinceCommit, exportPrin, false)
+	capObj, err := s.buildMemoryPacket(ctx, repo, branch, sinceCommit, exportPrin, false)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -81,7 +81,7 @@ func (s *Service) ExportOwnerSyncCapsuleFiltered(
 		if f.LatticeEpoch > 0 && len(f.Data) == 0 {
 			if plain, ok := s.openFragmentPlaintext(ctx, f, openOpts); ok && len(plain) > 0 {
 				f.Data = plain
-				// Preserve f.Ciphertext intact so VerifyCapsule validates BSV Merkle proofs & HDP(f.Data, Provenance).
+				// Preserve f.Ciphertext intact so VerifyMemoryPacket validates BSV Merkle proofs & HDP(f.Data, Provenance).
 				// Clear source device's local KeyedMeta/LatticeEpoch so receiving device re-seals under its own CLKA GGM keys.
 				f.KeyedMeta = nil
 				f.LatticeEpoch = 0
@@ -94,7 +94,7 @@ func (s *Service) ExportOwnerSyncCapsuleFiltered(
 		return nil, nil, nil, err
 	}
 	var buf bytes.Buffer
-	encOpts := s.capsuleEncodeOpts(ctx, &CapsuleExportOpts{
+	encOpts := s.packetEncodeOpts(ctx, &PacketExportOpts{
 		SelfContained: true,
 		SignExport:    true,
 		Principal:     &owner,
@@ -103,7 +103,7 @@ func (s *Service) ExportOwnerSyncCapsuleFiltered(
 		return nil, nil, nil, err
 	}
 	encoded := buf.Bytes()
-	res := &CapsuleExportResult{
+	res := &PacketExportResult{
 		Repo:           capObj.Repo,
 		Branch:         capObj.Branch,
 		BaseCommit:     capObj.BaseCommit,
@@ -117,16 +117,16 @@ func (s *Service) ExportOwnerSyncCapsuleFiltered(
 	return res, domainsByHDP, encoded, nil
 }
 
-// ImportOwnerSyncCapsule verifies an authenticated peer-device sync capsule, re-seals every active
+// ImportOwnerSyncPacket verifies an authenticated peer-device sync capsule, re-seals every active
 // fragment under the local device's CLKA v4 GGM keys at the exact original (Tier, Domain) so zero
 // plaintext is written to SQLite, and performs a 3-way Git merge onto `main` (quarantining conflicts).
-func (s *Service) ImportOwnerSyncCapsule(
+func (s *Service) ImportOwnerSyncPacket(
 	ctx context.Context,
 	raw []byte,
 	targetRepo string,
 	domainsByHDP map[string]string,
-) (*CapsuleImportResult, error) {
-	return s.ImportOwnerSyncCapsuleFiltered(ctx, raw, targetRepo, domainsByHDP, 100)
+) (*PacketImportResult, error) {
+	return s.ImportOwnerSyncPacketFiltered(ctx, raw, targetRepo, domainsByHDP, 100)
 }
 
 func (s *Service) resealSyncedFragment(
@@ -199,19 +199,19 @@ func (s *Service) resealSyncedFragment(
 	return f, nil
 }
 
-// ImportOwnerSyncCapsuleFiltered verifies and imports a peer-device sync capsule while enforcing `maxLevel`
+// ImportOwnerSyncPacketFiltered verifies and imports a peer-device sync capsule while enforcing `maxLevel`
 // fail-closed on inbound fragments (so a device that did not opt into Vault sync rejects Level >= 80 items).
-func (s *Service) ImportOwnerSyncCapsuleFiltered(
+func (s *Service) ImportOwnerSyncPacketFiltered(
 	ctx context.Context,
 	raw []byte,
 	targetRepo string,
 	domainsByHDP map[string]string,
 	maxLevel int,
-) (*CapsuleImportResult, error) {
+) (*PacketImportResult, error) {
 	if maxLevel <= 0 {
 		maxLevel = 100
 	}
-	capObj, err := memrepo.ReadCapsuleStream(bytes.NewReader(raw), memrepo.CapsuleVerifyOpts{
+	capObj, err := memrepo.ReadMemoryPacket(bytes.NewReader(raw), memrepo.PacketVerifyOpts{
 		Objects: s.objects,
 	})
 	if err != nil {
@@ -230,7 +230,7 @@ func (s *Service) ImportOwnerSyncCapsuleFiltered(
 		return nil, err
 	}
 
-	preVer, failRes, err := s.verifyCapsuleForImport(ctx, capObj, nil, repo, "main", true)
+	preVer, failRes, err := s.verifyPacketForImport(ctx, capObj, nil, repo, "main", true)
 	if err != nil {
 		return failRes, err
 	}
@@ -246,7 +246,7 @@ func (s *Service) ImportOwnerSyncCapsuleFiltered(
 	}
 
 	owner := ownerPrincipal()
-	return s.importDecodedCapsule(ctx, importCapsuleReq{
+	return s.importDecodedPacket(ctx, importPacketReq{
 		capObj:        capObj,
 		preVer:        preVer,
 		targetRepo:    repo,

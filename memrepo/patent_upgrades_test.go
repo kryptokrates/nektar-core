@@ -313,20 +313,20 @@ func TestPatentItem2SubFragmentLockRedactionInMemoryPacket(t *testing.T) {
 	if err := RedactMemoryPacketAboveZone(pkt, core.AccessZoneWorkingMemory); err != nil {
 		t.Fatalf("RedactMemoryPacketAboveZone: %v", err)
 	}
-	encoded, err := EncodeCapsule(pkt)
+	encoded, err := EncodeMemoryPacket(pkt)
 	if err != nil {
-		t.Fatalf("EncodeCapsule: %v", err)
+		t.Fatalf("EncodeMemoryPacket: %v", err)
 	}
 	if bytes.Contains(encoded, []byte(dynSecret)) {
 		t.Fatal("SECURITY FAILURE: redacted MemoryPacket leaked [!LOCK] secret bytes")
 	}
 
 	// Offline verifier reconstructs R_seg and verifies untouched author signature + anchor batch leaf!
-	decoded, err := DecodeCapsule(encoded)
+	decoded, err := DecodeMemoryPacket(encoded)
 	if err != nil {
-		t.Fatalf("DecodeCapsule: %v", err)
+		t.Fatalf("DecodeMemoryPacket: %v", err)
 	}
-	rep, err := VerifyCapsuleWithOpts(ctx, decoded, CapsuleVerifyOpts{MemoryMode: true})
+	rep, err := VerifyMemoryPacketWithOpts(ctx, decoded, PacketVerifyOpts{MemoryMode: true})
 	if err != nil || !rep.OK {
 		t.Fatalf("expected redacted MemoryPacket to verify offline, got err=%v rep=%+v", err, rep)
 	}
@@ -341,7 +341,7 @@ func TestPatentItem2SubFragmentLockRedactionInMemoryPacket(t *testing.T) {
 	badPkt1 := *decoded
 	badPkt1.Fragments = append([]store.FragmentRecord(nil), decoded.Fragments...)
 	badPkt1.Fragments[0].Data = badTextBytes
-	if rep1, _ := VerifyCapsuleWithOpts(ctx, &badPkt1, CapsuleVerifyOpts{MemoryMode: true}); rep1.OK {
+	if rep1, _ := VerifyMemoryPacketWithOpts(ctx, &badPkt1, PacketVerifyOpts{MemoryMode: true}); rep1.OK {
 		t.Fatal("SECURITY FAILURE: 1-byte tamper of disclosed paragraph did not fail closed")
 	}
 
@@ -360,7 +360,7 @@ func TestPatentItem2SubFragmentLockRedactionInMemoryPacket(t *testing.T) {
 	badPkt2 := *decoded
 	badPkt2.Fragments = append([]store.FragmentRecord(nil), decoded.Fragments...)
 	badPkt2.Fragments[0].Data = badStubBytes
-	if rep2, _ := VerifyCapsuleWithOpts(ctx, &badPkt2, CapsuleVerifyOpts{MemoryMode: true}); rep2.OK {
+	if rep2, _ := VerifyMemoryPacketWithOpts(ctx, &badPkt2, PacketVerifyOpts{MemoryMode: true}); rep2.OK {
 		t.Fatal("SECURITY FAILURE: 1-byte tamper of redacted StubDigest did not fail closed")
 	}
 }
@@ -411,7 +411,7 @@ func TestPatentItem3MetanetNodePubAndParentEdgeAntiPoisoning(t *testing.T) {
 		t.Fatalf("expected distinct non-empty MetanetNodeIDs across versions, got %q vs %q", pkt.Origins[0].MetanetNodeID, pkt.Origins[1].MetanetNodeID)
 	}
 
-	rep, err := VerifyCapsuleWithOpts(ctx, pkt, CapsuleVerifyOpts{MemoryMode: true})
+	rep, err := VerifyMemoryPacketWithOpts(ctx, pkt, PacketVerifyOpts{MemoryMode: true})
 	if err != nil || !rep.OK {
 		t.Fatalf("expected valid Sig(P_parent) supersedes & refines packet to pass, got err=%v rep=%+v", err, rep)
 	}
@@ -446,7 +446,7 @@ func TestPatentItem3MetanetNodePubAndParentEdgeAntiPoisoning(t *testing.T) {
 			ParentNodePub: alicePub, Kind: "supersedes",
 		}},
 	}
-	if repBad1, _ := VerifyCapsuleWithOpts(ctx, badSup, CapsuleVerifyOpts{MemoryMode: true}); repBad1.OK {
+	if repBad1, _ := VerifyMemoryPacketWithOpts(ctx, badSup, PacketVerifyOpts{MemoryMode: true}); repBad1.OK {
 		t.Fatal("SECURITY FAILURE: third-party packet without k_parent attempting 'supersedes' passed")
 	}
 
@@ -462,7 +462,7 @@ func TestPatentItem3MetanetNodePubAndParentEdgeAntiPoisoning(t *testing.T) {
 		OriginShard: "alice/kb", OriginSeq: 1, TargetHDP: f1.HDP,
 		ParentNodePub: alicePub, ParentEdgeSigHex: hex.EncodeToString(mallorySigBytes), Kind: "refines",
 	}}
-	if repBad2, _ := VerifyCapsuleWithOpts(ctx, &badRef, CapsuleVerifyOpts{MemoryMode: true}); repBad2.OK {
+	if repBad2, _ := VerifyMemoryPacketWithOpts(ctx, &badRef, PacketVerifyOpts{MemoryMode: true}); repBad2.OK {
 		t.Fatal("SECURITY FAILURE: wrong-key Sig(k_Mallory) against P_Alice passed 'refines' check")
 	}
 
@@ -487,7 +487,7 @@ func TestPatentItem3MetanetNodePubAndParentEdgeAntiPoisoning(t *testing.T) {
 	if len(citesPkt.Parents) != 1 || citesPkt.Parents[0].Kind != "cites" {
 		t.Fatalf("expected foreign parent without k_parent to emit 'cites', got %+v", citesPkt.Parents)
 	}
-	if repCites, err := VerifyCapsuleWithOpts(ctx, citesPkt, CapsuleVerifyOpts{MemoryMode: true}); err != nil || !repCites.OK {
+	if repCites, err := VerifyMemoryPacketWithOpts(ctx, citesPkt, PacketVerifyOpts{MemoryMode: true}); err != nil || !repCites.OK {
 		t.Fatalf("expected 'cites' without k_parent to pass, got err=%v rep=%+v", err, repCites)
 	}
 }
@@ -587,7 +587,7 @@ func TestPatentItem5TagTreeV3ShardedSuperTree90PercentShrinkage(t *testing.T) {
 	}
 
 	// Verify pruned 3-fragment packet offline against untouched CommitObject.TreeHash!
-	rep, err := VerifyCapsuleWithOpts(ctx, pkt, CapsuleVerifyOpts{MemoryMode: true})
+	rep, err := VerifyMemoryPacketWithOpts(ctx, pkt, PacketVerifyOpts{MemoryMode: true})
 	if err != nil || !rep.OK {
 		t.Fatalf("expected pruned TagTreeV3 MemoryPacket to verify offline, got err=%v rep=%+v", err, rep)
 	}
@@ -597,8 +597,8 @@ func TestPatentItem5TagTreeV3ShardedSuperTree90PercentShrinkage(t *testing.T) {
 	badRoot.OpaqueShardSibs = append([]byte(nil), prunedRoot.OpaqueShardSibs...)
 	badRoot.OpaqueShardSibs[0] ^= 0xff
 	pkt.Trees[fullRoot.TreeHash] = badRoot
-	if repBad, _ := VerifyCapsuleWithOpts(ctx, pkt, CapsuleVerifyOpts{MemoryMode: true}); repBad.OK {
-		t.Fatal("SECURITY FAILURE: tampered OpaqueShardSibs passed VerifyCapsuleWithOpts")
+	if repBad, _ := VerifyMemoryPacketWithOpts(ctx, pkt, PacketVerifyOpts{MemoryMode: true}); repBad.OK {
+		t.Fatal("SECURITY FAILURE: tampered OpaqueShardSibs passed VerifyMemoryPacketWithOpts")
 	}
 
 	// Legacy read-only compatibility: TagTreeV1 & TagTreeV2 MUST still verify cleanly.
@@ -612,7 +612,7 @@ func TestPatentItem5TagTreeV3ShardedSuperTree90PercentShrinkage(t *testing.T) {
 	}
 }
 
-// Item #6 Adversarial Test: Compiled <= 256B DFA Anti-Resurrection in VerifyCapsuleWithOpts.
+// Item #6 Adversarial Test: Compiled <= 256B DFA Anti-Resurrection in VerifyMemoryPacketWithOpts.
 func TestPatentItem6CompiledDFAAntiResurrectionInMemoryPacket(t *testing.T) {
 	ctx := context.Background()
 	priv, _ := ec.NewPrivateKey()
@@ -651,7 +651,7 @@ func TestPatentItem6CompiledDFAAntiResurrectionInMemoryPacket(t *testing.T) {
 		BasePhase:   string(core.AutomatonPhaseForgotten),
 		Transitions: []core.TransitionRecord{decStep},
 	}
-	if rep, _ := VerifyCapsuleWithOpts(ctx, resurrectPhasePkt, CapsuleVerifyOpts{MemoryMode: true}); rep.OK {
+	if rep, _ := VerifyMemoryPacketWithOpts(ctx, resurrectPhasePkt, PacketVerifyOpts{MemoryMode: true}); rep.OK {
 		t.Fatal("SECURITY FAILURE: packet transitioning out of absorbing forgotten BasePhase passed")
 	}
 
@@ -676,7 +676,7 @@ func TestPatentItem6CompiledDFAAntiResurrectionInMemoryPacket(t *testing.T) {
 		BaseAnchorN: -1,
 		Fragments:   []store.FragmentRecord{tombFrag, activeFrag},
 	}
-	if rep2, _ := VerifyCapsuleWithOpts(ctx, resurrectFragPkt, CapsuleVerifyOpts{MemoryMode: true}); rep2.OK {
-		t.Fatal("SECURITY FAILURE: packet resurrecting a Forgotten fragment passed VerifyCapsuleWithOpts")
+	if rep2, _ := VerifyMemoryPacketWithOpts(ctx, resurrectFragPkt, PacketVerifyOpts{MemoryMode: true}); rep2.OK {
+		t.Fatal("SECURITY FAILURE: packet resurrecting a Forgotten fragment passed VerifyMemoryPacketWithOpts")
 	}
 }

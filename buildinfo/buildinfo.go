@@ -31,9 +31,9 @@ const (
 	MarketWireVersion       = 1
 	MinSupportedWireVersion = 1
 
-	// CapsuleFormatVersion is the canonical MemoryPacket schema version (wire format: "nektar-memory-packet").
-	CapsuleFormatVersion       = 2
-	MinSupportedCapsuleVersion = 2
+	// PacketFormatVersion is the canonical MemoryPacket schema version (wire format: "nektar-memory-packet").
+	PacketFormatVersion       = 2
+	MinSupportedPacketVersion = 2
 )
 
 var (
@@ -63,7 +63,7 @@ func Summary() map[string]any {
 		"minSupportedVersion": MinSupportedAPIVersion,
 		"wireVersion":         MarketWireVersion,
 		"minWireVersion":      MinSupportedWireVersion,
-		"capsuleVersion":      CapsuleFormatVersion,
+		"packetVersion":      PacketFormatVersion,
 	}
 }
 

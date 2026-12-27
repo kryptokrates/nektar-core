@@ -148,7 +148,7 @@ type Service struct {
 	projCacheMu         sync.RWMutex
 	projCache           map[string]*cachedGoGitProjection
 	mergedCapMu         sync.RWMutex
-	mergedCapsules      map[string]string
+	mergedPackets      map[string]string
 	db                  *store.DB
 	port                *chain.Port
 	groups              *bstack.GroupRegistry

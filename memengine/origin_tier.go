@@ -11,7 +11,7 @@ import (
 const (
 	OriginTierSelf            = "self"
 	OriginTierPurchased       = "purchased"
-	OriginTierImportedCapsule = "imported_capsule"
+	OriginTierImportedPacket = "imported_packet"
 	OriginTierExternal        = "external"
 )
 
@@ -23,13 +23,13 @@ func classifyOriginTier(r store.FragmentRecord, provSource string) string {
 	case strings.HasPrefix(src, "market:") || strings.HasPrefix(cls, "market:") || strings.HasPrefix(shard, "market/"):
 		return OriginTierPurchased
 	case r.Tainted:
-		return OriginTierImportedCapsule
+		return OriginTierImportedPacket
 	default:
 		return OriginTierSelf
 	}
 }
 
-func capsuleTriggersInboundQuarantine(capObj *memrepo.MemoryCapsule) bool {
+func packetTriggersInboundQuarantine(capObj *memrepo.MemoryPacket) bool {
 	if capObj == nil {
 		return false
 	}

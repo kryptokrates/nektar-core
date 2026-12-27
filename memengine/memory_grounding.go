@@ -41,6 +41,8 @@ type GroundedAnswerInput struct {
 	AtCommit              string                                                   `json:"atCommit,omitempty"`       // optional historical commit SHA/prefix or anchor/<N> tag for time-travel grounding
 	AtCommits             map[string]string                                        `json:"atCommits,omitempty"`      // optional per-memory historical commit SHA map (shard -> commitHash)
 	RestrictAtCommits     bool                                                     `json:"restrictAtCommits,omitempty"`
+	SweepCoverage         *reasoning.SweepCoverageProof                            `json:"sweepCoverage,omitempty"`
+	ValidateCitation      func(ref reasoning.FragmentRef) error                    `json:"-"`
 }
 
 // GroundedAnswerResult carries the grounded answer text and auditable receipt footer.
@@ -56,8 +58,9 @@ type GroundedAnswerResult struct {
 	Report           *reasoning.GroundingReport `json:"report"`
 	Receipt          *reasoning.Receipt         `json:"receipt,omitempty"`
 	AnchorTxID       string                     `json:"anchorTxid,omitempty"`
-	TruthNote        string                     `json:"truthNote,omitempty"`
-	DerivedVertex    *RememberResult            `json:"derivedVertex,omitempty"`
+	TruthNote        string                        `json:"truthNote,omitempty"`
+	DerivedVertex    *RememberResult               `json:"derivedVertex,omitempty"`
+	SweepCoverage    *reasoning.SweepCoverageProof `json:"sweepCoverage,omitempty"`
 }
 
 // verifyStoredFragmentLeaf checks that r's stored Leaf cryptographically matches unified core.ComputeLeaf.

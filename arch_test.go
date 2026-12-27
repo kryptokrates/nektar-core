@@ -21,6 +21,7 @@ var packageLayer = map[string]int{
 	"buildinfo":  0,
 	"clientcat":  0,
 	"core":       0,
+	"epistemic":  0,
 	"eventbus":   0,
 	"ilangcore":  0,
 	"ipc":        0,
@@ -37,9 +38,10 @@ var packageLayer = map[string]int{
 	"bstack":      1,
 	"contracts":   1,
 	"fabric":      1,
-	"guard":       1,
-	"lattice":     1,
-	"receipt":     1,
+	"guard":        1,
+	"lattice":      1,
+	"marketpolicy": 1,
+	"receipt":      1,
 	"spendguard":  1,
 	"wallet":      1,
 
@@ -240,7 +242,7 @@ func TestArchFileSizeRatchet(t *testing.T) {
 		"hub/sync_ring.go":                        1151,
 		"memengine/memory_anchor.go":              1114,
 		"memengine/memory_grounding_verify.go":    944,
-		"memengine/memory_repo_capsule_import.go": 862,
+		"memengine/memory_repo_packet_import.go": 862,
 		"p2pgasp/mesh.go":                         1160,
 		"testkit/overlay.go":                      802,
 		"wallet/engine_brc100_actions.go":         895,
@@ -290,9 +292,9 @@ func TestArchPackageSizeRatchet(t *testing.T) {
 		"memengine": 20040, // +memengine/automaton_lifecycle.go (§3) + Wave 2 DerivedFromIDs/keyless compat
 		"bstack":    16600,
 		"wallet":    13600,
-		"hub":       12500,
+		"hub":       10400,
 		"chain":     9100,
-		"discovery": 7500,
+		"discovery": 7300,
 	}
 
 	got := make(map[string]int)
@@ -339,6 +341,7 @@ func TestArchPackageSizeRatchet(t *testing.T) {
 func TestArchAllowedDependencies(t *testing.T) {
 	allowed := map[string]map[string]bool{
 		"core":        {},
+		"epistemic":   {"core": true},
 		"clientcat":   {},
 		"ipc":         {},
 		"sysutil":     {},
@@ -360,9 +363,10 @@ func TestArchAllowedDependencies(t *testing.T) {
 		"wallet":      {"core": true, "protocol": true, "spendguard": true, "sqliteutil": true, "sysutil": true},
 		"fabric":      {"eventbus": true},
 		"archive":     {"abox": true, "contracts": true, "core": true, "merkle": true, "protocol": true},
-		"bstack":      {"artifactsig": true, "core": true, "guard": true, "merkle": true, "protocol": true, "sqliteutil": true, "sysutil": true},
-		"chain":       {"contracts": true, "core": true, "merkle": true, "protocol": true, "spendguard": true, "sysutil": true, "wallet": true},
-		"lattice":     {"core": true, "merkle": true, "protocol": true},
+		"bstack":       {"artifactsig": true, "core": true, "guard": true, "merkle": true, "protocol": true, "sqliteutil": true, "sysutil": true},
+		"chain":        {"contracts": true, "core": true, "merkle": true, "protocol": true, "spendguard": true, "sysutil": true, "wallet": true},
+		"lattice":      {"core": true, "merkle": true, "protocol": true},
+		"marketpolicy": {"core": true, "guard": true},
 		"krtransport": {"bstack": true, "core": true, "lattice": true},
 		"module":      {"bstack": true, "buildinfo": true, "core": true, "protocol": true, "sysutil": true},
 		"p2pgasp":     {"bstack": true, "core": true, "protocol": true, "sysutil": true},

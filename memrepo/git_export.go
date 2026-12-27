@@ -2,20 +2,16 @@ package memrepo
 
 import (
 	"bytes"
-	"compress/zlib"
-	"crypto/sha1"
-	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/store"
+	"github.com/kryptokrates/nektar-core/sysutil"
 )
 
 // TreeDiffEntry represents a file/fact change between two Memory Repo commits.
@@ -166,7 +162,7 @@ type GitExportResult struct {
 	FileCount   int    `json:"fileCount"`
 }
 
-func buildGitCommitFiles(cap *MemoryCapsule, branch string, c CommitObject, objects bstack.ObjectStore) map[string][]byte {
+func buildGitCommitFiles(cap *MemoryPacket, branch string, c CommitObject, objects bstack.ObjectStore) map[string][]byte {
 	entries, _ := FlattenTreeFromMap(c.TreeHash, cap.Trees)
 	files := make(map[string][]byte, len(entries)+2)
 	var indexLines []string
@@ -211,8 +207,8 @@ func formatGitCommitBody(rootTreeOID string, c CommitObject, gitCommitByNektar m
 		}
 	}
 	if c.GitMeta != nil && (c.GitMeta.AuthorName != "" || c.GitMeta.RawMessage != "") {
-		fmt.Fprintf(&commitBody, "author %s <%s> %d %s\n", c.GitMeta.AuthorName, c.GitMeta.AuthorEmail, c.GitMeta.AuthorWhen, formatGitTZ(c.GitMeta.AuthorOffsetSec))
-		fmt.Fprintf(&commitBody, "committer %s <%s> %d %s\n\n", c.GitMeta.CommitterName, c.GitMeta.CommitterEmail, c.GitMeta.CommitterWhen, formatGitTZ(c.GitMeta.CommitterOffsetSec))
+		fmt.Fprintf(&commitBody, "author %s <%s> %d %s\n", c.GitMeta.AuthorName, c.GitMeta.AuthorEmail, c.GitMeta.AuthorWhen, sysutil.FormatGitTZ(c.GitMeta.AuthorOffsetSec))
+		fmt.Fprintf(&commitBody, "committer %s <%s> %d %s\n\n", c.GitMeta.CommitterName, c.GitMeta.CommitterEmail, c.GitMeta.CommitterWhen, sysutil.FormatGitTZ(c.GitMeta.CommitterOffsetSec))
 		commitBody.WriteString(c.GitMeta.RawMessage)
 		return commitBody.Bytes()
 	}
@@ -242,11 +238,11 @@ func formatGitCommitBody(rootTreeOID string, c CommitObject, gitCommitByNektar m
 	return commitBody.Bytes()
 }
 
-// ExportGitWorkspace materializes a MemoryCapsule into a real, standard `.git` repository +
+// ExportGitWorkspace materializes a MemoryPacket into a real, standard `.git` repository +
 // working tree on disk (pure Go, zero external `git` CLI required!).
 // Humans and AI coding agents (Claude Code, Codex, Cursor) can run `git log`, `git show`,
 // `git diff`, `grep`, or open the directory in VS Code immediately.
-func ExportGitWorkspace(dir string, cap *MemoryCapsule, objects bstack.ObjectStore) (*GitExportResult, error) {
+func ExportGitWorkspace(dir string, cap *MemoryPacket, objects bstack.ObjectStore) (*GitExportResult, error) {
 	if cap == nil {
 		return nil, errors.New("memrepo: nil capsule for git export")
 	}
@@ -261,206 +257,36 @@ func ExportGitWorkspace(dir string, cap *MemoryCapsule, objects bstack.ObjectSto
 	if err != nil {
 		return nil, fmt.Errorf("memrepo: resolve export dir: %w", err)
 	}
-	gitDir := filepath.Join(absDir, ".git")
-	refsHeadsDir := filepath.Join(gitDir, "refs", "heads")
-	for _, sub := range []string{
-		filepath.Join(gitDir, "objects"),
-		refsHeadsDir,
-		filepath.Join(gitDir, "refs", "tags"),
-	} {
-		if err := os.MkdirAll(sub, 0o750); err != nil {
-			return nil, fmt.Errorf("memrepo: mkdir git: %w", err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/"+branch+"\n"), 0o640); err != nil {
+	gitDir, refsHeadsDir, err := sysutil.InitGitRepoLayout(absDir, branch)
+	if err != nil {
 		return nil, err
 	}
-	const gitConfig = "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n"
-	if err := os.WriteFile(filepath.Join(gitDir, "config"), []byte(gitConfig), 0o640); err != nil {
-		return nil, err
-	}
-
-	// Build standard Git blob/tree/commit objects in chronological order so `git log` mirrors the DAG.
 	gitCommitByNektar := make(map[string]string, len(cap.Commits))
 	var headGitOID string
 	var headFiles map[string][]byte
-
 	for _, c := range cap.Commits {
 		files := buildGitCommitFiles(cap, branch, c, objects)
-		rootTreeOID, err := writeGitTreeRecursive(gitDir, files)
+		rootTreeOID, err := sysutil.WriteGitTreeRecursive(gitDir, files)
 		if err != nil {
 			return nil, err
 		}
-		commitBody := formatGitCommitBody(rootTreeOID, c, gitCommitByNektar)
-		gitOID, err := writeGitLooseObject(gitDir, "commit", commitBody)
+		gitOID, err := sysutil.WriteGitLooseObject(gitDir, "commit", formatGitCommitBody(rootTreeOID, c, gitCommitByNektar))
 		if err != nil {
 			return nil, err
 		}
-		gitCommitByNektar[c.CommitHash] = gitOID
-		headGitOID = gitOID
-		headFiles = files
+		gitCommitByNektar[c.CommitHash], headGitOID, headFiles = gitOID, gitOID, files
 	}
-
-	if headGitOID != "" {
-		refPath := filepath.Join(refsHeadsDir, filepath.FromSlash(branch))
-		if err := ensurePathContained(refsHeadsDir, refPath); err != nil {
-			return nil, fmt.Errorf("memrepo: unsafe ref path for branch %q: %w", branch, err)
-		}
-		if err := os.MkdirAll(filepath.Dir(refPath), 0o750); err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(refPath, []byte(headGitOID+"\n"), 0o640); err != nil {
-			return nil, err
-		}
+	if err := sysutil.WriteGitBranchRef(refsHeadsDir, branch, headGitOID); err != nil {
+		return nil, err
 	}
-
-	// Materialize working tree files AND write a real Git v2 .git/index so `git status` is clean!
-	written, err := materializeGitWorkspaceFiles(absDir, gitDir, headFiles)
+	written, err := sysutil.MaterializeGitWorkingTree(absDir, gitDir, headFiles, NormalizePath)
 	if err != nil {
 		return nil, err
 	}
-
 	return &GitExportResult{
-		Dir:         dir,
-		Repo:        cap.Repo,
-		Branch:      branch,
-		GitHeadOID:  headGitOID,
-		CommitCount: len(cap.Commits),
-		FileCount:   written,
+		Dir: dir, Repo: cap.Repo, Branch: branch, GitHeadOID: headGitOID,
+		CommitCount: len(cap.Commits), FileCount: written,
 	}, nil
-}
-
-type gitIndexEntry struct {
-	path    string
-	oid     [20]byte
-	size    uint32
-	mtimeS  uint32
-	mtimeNs uint32
-}
-
-func materializeGitWorkspaceFiles(absDir, gitDir string, headFiles map[string][]byte) (int, error) {
-	indexEntries := make([]gitIndexEntry, 0, len(headFiles))
-	for rel, content := range headFiles {
-		clean, err := NormalizePath(rel)
-		if err != nil {
-			return 0, fmt.Errorf("memrepo: unsafe path in exported workspace %q: %w", rel, err)
-		}
-		dst := filepath.Join(absDir, filepath.FromSlash(clean))
-		if err := ensurePathContained(absDir, dst); err != nil {
-			return 0, fmt.Errorf("memrepo: checkout path escape for %q: %w", rel, err)
-		}
-		if err := rejectSymlinkComponents(absDir, clean); err != nil {
-			return 0, err
-		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
-			return 0, err
-		}
-		if err := os.WriteFile(dst, content, 0o640); err != nil {
-			return 0, err
-		}
-		hdr := fmt.Sprintf("blob %d\x00", len(content))
-		sum := sha1.Sum(append([]byte(hdr), content...))
-		var mtS, mtNs uint32
-		if fi, sErr := os.Stat(dst); sErr == nil {
-			mt := fi.ModTime()
-			mtS = uint32(mt.Unix())
-			mtNs = uint32(mt.Nanosecond())
-		}
-		indexEntries = append(indexEntries, gitIndexEntry{
-			path:    clean,
-			oid:     sum,
-			size:    uint32(len(content)),
-			mtimeS:  mtS,
-			mtimeNs: mtNs,
-		})
-	}
-	if err := writeGitIndexV2(gitDir, indexEntries); err != nil {
-		return 0, err
-	}
-	return len(indexEntries), nil
-}
-
-func writeGitIndexV2(gitDir string, indexEntries []gitIndexEntry) error {
-	if len(indexEntries) == 0 {
-		return nil
-	}
-	sort.Slice(indexEntries, func(i, j int) bool { return indexEntries[i].path < indexEntries[j].path })
-	var idxBuf bytes.Buffer
-	idxBuf.WriteString("DIRC")
-	_ = binary.Write(&idxBuf, binary.BigEndian, uint32(2))
-	_ = binary.Write(&idxBuf, binary.BigEndian, uint32(len(indexEntries)))
-	for _, ent := range indexEntries {
-		start := idxBuf.Len()
-		_ = binary.Write(&idxBuf, binary.BigEndian, ent.mtimeS)  // ctime s
-		_ = binary.Write(&idxBuf, binary.BigEndian, ent.mtimeNs) // ctime ns
-		_ = binary.Write(&idxBuf, binary.BigEndian, ent.mtimeS)  // mtime s
-		_ = binary.Write(&idxBuf, binary.BigEndian, ent.mtimeNs) // mtime ns
-		_ = binary.Write(&idxBuf, binary.BigEndian, uint32(0))   // dev
-		_ = binary.Write(&idxBuf, binary.BigEndian, uint32(0))   // ino
-		_ = binary.Write(&idxBuf, binary.BigEndian, uint32(0o100644))
-		_ = binary.Write(&idxBuf, binary.BigEndian, uint32(0)) // uid
-		_ = binary.Write(&idxBuf, binary.BigEndian, uint32(0)) // gid
-		_ = binary.Write(&idxBuf, binary.BigEndian, ent.size)
-		idxBuf.Write(ent.oid[:])
-		nameLen := min(len(ent.path), 0x0fff)
-		_ = binary.Write(&idxBuf, binary.BigEndian, uint16(nameLen))
-		idxBuf.WriteString(ent.path)
-		idxBuf.WriteByte(0)
-		for (idxBuf.Len()-start)%8 != 0 {
-			idxBuf.WriteByte(0)
-		}
-	}
-	chk := sha1.Sum(idxBuf.Bytes())
-	idxBuf.Write(chk[:])
-	return os.WriteFile(filepath.Join(gitDir, "index"), idxBuf.Bytes(), 0o640)
-}
-
-func formatGitTZ(offsetSec int) string {
-	sign := "+"
-	if offsetSec < 0 {
-		sign = "-"
-		offsetSec = -offsetSec
-	}
-	h := offsetSec / 3600
-	m := (offsetSec % 3600) / 60
-	return fmt.Sprintf("%s%02d%02d", sign, h, m)
-}
-
-func ensurePathContained(baseDir, targetPath string) error {
-	absBase, err := filepath.Abs(baseDir)
-	if err != nil {
-		return err
-	}
-	absTarget, err := filepath.Abs(targetPath)
-	if err != nil {
-		return err
-	}
-	rel, err := filepath.Rel(absBase, absTarget)
-	if err != nil {
-		return err
-	}
-	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return fmt.Errorf("path %q escapes base %q", targetPath, baseDir)
-	}
-	return nil
-}
-
-func rejectSymlinkComponents(baseDir, cleanPosixPath string) error {
-	cur := baseDir
-	for seg := range strings.SplitSeq(cleanPosixPath, "/") {
-		cur = filepath.Join(cur, seg)
-		fi, err := os.Lstat(cur)
-		if err != nil {
-			if os.IsNotExist(err) {
-				return nil
-			}
-			return err
-		}
-		if fi.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("memrepo: refusing to traverse symlink %q", cur)
-		}
-	}
-	return nil
 }
 
 type lineageSummary struct {
@@ -485,7 +311,7 @@ type lineageAnchorRecord struct {
 	BEEFHex     string `json:"beefHex,omitempty"`
 }
 
-func buildLineageSummary(cap *MemoryCapsule, c CommitObject) lineageSummary {
+func buildLineageSummary(cap *MemoryPacket, c CommitObject) lineageSummary {
 	anchors := make([]lineageAnchorRecord, 0, len(cap.Anchors))
 	for _, a := range cap.Anchors {
 		anchors = append(anchors, toLineageAnchor(a))
@@ -502,114 +328,9 @@ func buildLineageSummary(cap *MemoryCapsule, c CommitObject) lineageSummary {
 	}
 }
 
-// toLineageAnchor emits lightweight on-chain anchor pointers into .nektar/lineage.json
-// without duplicating full AtomicBEEF blobs across every commit tree (avoiding O(N^2) bloat).
 func toLineageAnchor(a store.BatchAnchor) lineageAnchorRecord {
 	return lineageAnchorRecord{
-		N:           a.N,
-		Size:        a.Size,
-		TxID:        a.TxID,
-		RootHex:     a.RootHex,
-		ChainedHex:  a.ChainedHex,
-		Settled:     a.Settled,
-		BlockHeight: a.BlockHeight,
+		N: a.N, Size: a.Size, TxID: a.TxID, RootHex: a.RootHex,
+		ChainedHex: a.ChainedHex, Settled: a.Settled, BlockHeight: a.BlockHeight,
 	}
-}
-
-type gitTreeNode struct {
-	files map[string][]byte
-	dirs  map[string]*gitTreeNode
-}
-
-func newGitTreeNode() *gitTreeNode {
-	return &gitTreeNode{
-		files: make(map[string][]byte),
-		dirs:  make(map[string]*gitTreeNode),
-	}
-}
-
-func writeGitTreeRecursive(gitDir string, flat map[string][]byte) (string, error) {
-	root := newGitTreeNode()
-	for p, data := range flat {
-		parts := strings.Split(p, "/")
-		cur := root
-		for i := 0; i < len(parts)-1; i++ {
-			seg := parts[i]
-			if cur.dirs[seg] == nil {
-				cur.dirs[seg] = newGitTreeNode()
-			}
-			cur = cur.dirs[seg]
-		}
-		cur.files[parts[len(parts)-1]] = data
-	}
-	return encodeGitTreeNode(gitDir, root)
-}
-
-func encodeGitTreeNode(gitDir string, node *gitTreeNode) (string, error) {
-	type entry struct {
-		sortName string
-		mode     string
-		name     string
-		oidRaw   []byte
-	}
-	var entries []entry
-	for name, data := range node.files {
-		oidHex, err := writeGitLooseObject(gitDir, "blob", data)
-		if err != nil {
-			return "", err
-		}
-		oidRaw, _ := hex.DecodeString(oidHex)
-		entries = append(entries, entry{sortName: name, mode: "100644", name: name, oidRaw: oidRaw})
-	}
-	for name, sub := range node.dirs {
-		oidHex, err := encodeGitTreeNode(gitDir, sub)
-		if err != nil {
-			return "", err
-		}
-		oidRaw, _ := hex.DecodeString(oidHex)
-		// Git sorts directory entries as if suffixed with '/'.
-		entries = append(entries, entry{sortName: name + "/", mode: "40000", name: name, oidRaw: oidRaw})
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].sortName < entries[j].sortName })
-
-	var body bytes.Buffer
-	for _, e := range entries {
-		body.WriteString(e.mode)
-		body.WriteByte(' ')
-		body.WriteString(e.name)
-		body.WriteByte(0)
-		body.Write(e.oidRaw)
-	}
-	return writeGitLooseObject(gitDir, "tree", body.Bytes())
-}
-
-func writeGitLooseObject(gitDir, objType string, body []byte) (string, error) {
-	header := fmt.Sprintf("%s %d\x00", objType, len(body))
-	full := make([]byte, 0, len(header)+len(body))
-	full = append(full, header...)
-	full = append(full, body...)
-	sum := sha1.Sum(full)
-	oid := hex.EncodeToString(sum[:])
-
-	objDir := filepath.Join(gitDir, "objects", oid[:2])
-	objPath := filepath.Join(objDir, oid[2:])
-	if _, err := os.Stat(objPath); err == nil {
-		return oid, nil
-	}
-	if err := os.MkdirAll(objDir, 0o750); err != nil {
-		return "", err
-	}
-	var zbuf bytes.Buffer
-	zw := zlib.NewWriter(&zbuf)
-	if _, err := zw.Write(full); err != nil {
-		_ = zw.Close()
-		return "", err
-	}
-	if err := zw.Close(); err != nil {
-		return "", err
-	}
-	if err := os.WriteFile(objPath, zbuf.Bytes(), 0o640); err != nil {
-		return "", err
-	}
-	return oid, nil
 }

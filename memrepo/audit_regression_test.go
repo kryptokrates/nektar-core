@@ -249,8 +249,8 @@ func TestExportGitWorkspaceWritesValidIndexAndRejectsBadBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	capObj := &MemoryCapsule{
-		Format:     CapsuleFormatVersion,
+	capObj := &MemoryPacket{
+		Format:     MemoryPacketFormat,
 		Repo:       "demo",
 		Branch:     "main",
 		HeadCommit: c.CommitHash,

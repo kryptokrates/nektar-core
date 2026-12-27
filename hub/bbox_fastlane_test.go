@@ -21,22 +21,19 @@ import (
 
 	"github.com/kryptokrates/nektar-core/bstack"
 	"github.com/kryptokrates/nektar-core/chain"
-	"github.com/kryptokrates/nektar-core/contracts"
-	"github.com/kryptokrates/nektar-core/core"
 	"github.com/kryptokrates/nektar-core/hub"
-
 	"github.com/kryptokrates/nektar-core/protocol"
 )
 
-func makeTestBoxEnvelopeCBOR(t *testing.T, ctx context.Context, senderW sdkwallet.Interface, office, fromHex, toHex, relaySecretHex string, content []byte) ([]byte, [32]byte) {
+func makeTestBoxEnvelopeCBOR(t *testing.T, ctx context.Context, senderW sdkwallet.Interface, office, fromHex, toHex, _ string, content []byte) ([]byte, [32]byte) {
 	t.Helper()
 	now := uint64(time.Now().Unix())
 	aad := bstack.BboxAAD(office, fromHex, toHex, "", "inbox")
-	_, raw, err := bstack.SealNativeBboxEnvelopeWithRelaySecret(
-		ctx, senderW, office, "inbox", fromHex, toHex, aad, content, relaySecretHex, now, now+600,
+	_, raw, err := bstack.SealNativeBboxEnvelope(
+		ctx, senderW, office, "inbox", fromHex, toHex, aad, content, now, now+600,
 	)
 	if err != nil {
-		t.Fatalf("SealNativeBboxEnvelopeWithRelaySecret: %v", err)
+		t.Fatalf("SealNativeBboxEnvelope: %v", err)
 	}
 	return raw, sha256.Sum256(raw)
 }
@@ -266,7 +263,7 @@ func TestMonetizedHubPaidFastlaneAndVolumetricBstoreBRC105AutoPay(t *testing.T) 
 	ts := httptest.NewServer(hubNode.Handler())
 	defer ts.Close()
 
-	// --- PART 1: Paid 0-conf bbox Fast-Lane (NektarRelayBounty) ---
+	// --- PART 1: Paid 0-conf bbox Fast-Lane (Standard LightBSV BRC-105 + bcommon/acceptance + payee) ---
 	desc := hubNode.RelayDescriptor()
 	if !desc.Fastlane || desc.MinRelayFeeSats != 200 {
 		t.Fatalf("expected Fastlane=true and MinRelayFeeSats=200, got %+v", desc)
@@ -276,11 +273,7 @@ func TestMonetizedHubPaidFastlaneAndVolumetricBstoreBRC105AutoPay(t *testing.T) 
 		t.Fatalf("invalid hub pkh: %q", desc.HubPKHHex)
 	}
 
-	var secret [32]byte
-	_, _ = rand.Read(secret[:])
-	envCBOR, envCommit := makeTestBoxEnvelopeCBOR(t, ctx, senderPort.WalletInterface(), office, senderPort.IdentityPubHex(), recipPort.IdentityPubHex(), hex.EncodeToString(secret[:]), []byte("monetized-fastlane-0conf-envelope"))
-	delivCommit := contracts.RelayDeliveryCommitment(envCommit, secret)
-
+	envCBOR, envCommit := makeTestBoxEnvelopeCBOR(t, ctx, senderPort.WalletInterface(), office, senderPort.IdentityPubHex(), recipPort.IdentityPubHex(), "", []byte("monetized-fastlane-0conf-envelope"))
 	postBody, _ := json.Marshal(map[string]any{
 		"office":     office,
 		"envCborB64": base64.StdEncoding.EncodeToString(envCBOR),
@@ -289,61 +282,25 @@ func TestMonetizedHubPaidFastlaneAndVolumetricBstoreBRC105AutoPay(t *testing.T) 
 	senderAF := authhttp.New(senderPort.WalletInterface(), authhttp.WithHttpClient(ts.Client()), authhttp.WithoutLogging())
 	recipAF := authhttp.New(recipPort.WalletInterface(), authhttp.WithHttpClient(ts.Client()), authhttp.WithoutLogging())
 
-	// 1a. Unpaid POST -> fail-closed 402 Payment Required.
+	// 1a. Unpaid raw HTTP POST -> fail-closed 402 Payment Required with standard BRC-105 headers!
 	resp402, err := ts.Client().Post(ts.URL+"/v1/bbox/fastlane", "application/json", bytes.NewReader(postBody))
 	if err != nil {
 		t.Fatalf("unpaid fastlane POST: %v", err)
 	}
 	raw402, _ := io.ReadAll(resp402.Body)
 	resp402.Body.Close()
-	if resp402.StatusCode != http.StatusPaymentRequired {
-		t.Fatalf("expected 402 for unpaid fastlane on monetized hub, got %d: %s", resp402.StatusCode, string(raw402))
+	if resp402.StatusCode != http.StatusPaymentRequired || resp402.Header.Get("x-bsv-payment-version") != "1.0" {
+		t.Fatalf("expected standard BRC-105 402 for unpaid fastlane on monetized hub, got %d: %s", resp402.StatusCode, string(raw402))
 	}
 	if hubNode.RelayBountyStats().Refused402 != 1 {
 		t.Fatalf("expected Refused402=1, got %+v", hubNode.RelayBountyStats())
 	}
 
-	// 1b. Fund 0-conf NektarRelayBounty and POST -> 201 Created, then ACK -> Hub sweeps bounty!
-	depPKH := core.Hash160([]byte(senderPort.IdentityPubHex()))
-	bountyScript, err := contracts.EncodeRelayBountyLockingScript(contracts.RelayBountyParams{
-		HopPKH:         hubPKH,
-		DepositorPKH:   depPKH[:],
-		EnvelopeCommit: envCommit,
-		DeliveryCommit: delivCommit,
-		RefundAfter:    uint64(time.Now().Unix() + 3600),
-	})
-	if err != nil {
-		t.Fatalf("EncodeRelayBountyLockingScript: %v", err)
-	}
-	bountyTx, _, feeSats, spendSats, err := senderPort.BuildFundedTxWithMeta(ctx, []*transaction.TransactionOutput{{
-		Satoshis:      200,
-		LockingScript: bountyScript,
-	}}, "test fastlane relay bounty", []string{"relay-bounty"})
-	if err != nil {
-		t.Fatalf("BuildFundedTxWithMeta: %v", err)
-	}
-	if _, err := senderPort.Broadcast(ctx, bountyTx, feeSats, spendSats); err != nil {
-		t.Fatalf("Broadcast bountyTx: %v", err)
-	}
-	bountyBEEF, err := bountyTx.AtomicBEEF(false)
-	if err != nil {
-		t.Fatalf("bountyTx.AtomicBEEF: %v", err)
-	}
-	hdrVal, err := hub.EncodeRelayBountyHeader(hub.RelayBountyWire{
-		BountyBEEFB64: base64.StdEncoding.EncodeToString(bountyBEEF),
-	})
-	if err != nil {
-		t.Fatalf("EncodeRelayBountyHeader: %v", err)
-	}
-	paidBody, _ := json.Marshal(map[string]any{
-		"office":      office,
-		"envCborB64":  base64.StdEncoding.EncodeToString(envCBOR),
-		"relayBounty": hdrVal,
-	})
+	// 1b. Stock BRC-104/105 AuthFetch auto-pays the 200-sat BRC-105 402 challenge in 1 call -> 201 Created!
 	respPaid, err := senderAF.Fetch(ctx, ts.URL+"/v1/bbox/fastlane", &authhttp.SimplifiedFetchRequestOptions{
 		Method:  http.MethodPost,
 		Headers: map[string]string{"content-type": "application/json"},
-		Body:    paidBody,
+		Body:    postBody,
 	})
 	if err != nil {
 		t.Fatalf("paid fastlane POST: %v", err)
@@ -351,12 +308,11 @@ func TestMonetizedHubPaidFastlaneAndVolumetricBstoreBRC105AutoPay(t *testing.T) 
 	rawPaid, _ := io.ReadAll(respPaid.Body)
 	respPaid.Body.Close()
 	if respPaid.StatusCode != http.StatusCreated {
-		t.Fatalf("expected 201 for paid fastlane, got %d: %s", respPaid.StatusCode, string(rawPaid))
+		t.Fatalf("expected 201 for BRC-105 paid fastlane, got %d: %s", respPaid.StatusCode, string(rawPaid))
 	}
 
 	ackBody, _ := json.Marshal(map[string]string{
-		"envCommitHex":      hex.EncodeToString(envCommit[:]),
-		"deliverySecretHex": hex.EncodeToString(secret[:]),
+		"envCommitHex": hex.EncodeToString(envCommit[:]),
 	})
 	respAck, err := recipAF.Fetch(ctx, ts.URL+"/v1/bbox/fastlane/ack", &authhttp.SimplifiedFetchRequestOptions{
 		Method:  http.MethodPost,
@@ -371,8 +327,8 @@ func TestMonetizedHubPaidFastlaneAndVolumetricBstoreBRC105AutoPay(t *testing.T) 
 		t.Fatalf("expected 200 ACK, got %d", respAck.StatusCode)
 	}
 	rStats := hubNode.RelayBountyStats()
-	if rStats.Claimed != 1 || rStats.SatsClaimed == 0 || claimBroadcasts != 1 {
-		t.Fatalf("expected Hub to claim relay bounty on fastlane ACK, got stats=%+v broadcasts=%d", rStats, claimBroadcasts)
+	if rStats.Accepted != 1 || rStats.Claimed != 1 || rStats.SatsClaimed < 200 || claimBroadcasts != 1 {
+		t.Fatalf("expected Hub to settle 200-sat BRC-105 relay payment, got stats=%+v broadcasts=%d", rStats, claimBroadcasts)
 	}
 
 	// --- PART 2: Volumetric Hub bstore BRC-105 Auto-Pay ---

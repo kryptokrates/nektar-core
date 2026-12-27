@@ -69,6 +69,7 @@ var canonicalSpecs = []Spec{
 		ID: "devin", Label: "Devin", ShortLabel: "Devin",
 		Layer: "Desktop & CLI", TopTier: true, DockTier: "L2",
 		ConfigKind: "json", RootKey: "mcpServers", MCPMode: "stdio", HooksSupported: true, RequiresRestart: true,
+		ACPBinary: "devin", ACPArgs: []string{"acp"}, ACPNative: true,
 	},
 	{
 		ID: "windsurf", Label: "Windsurf", ShortLabel: "Windsurf",

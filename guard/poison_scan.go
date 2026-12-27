@@ -10,6 +10,14 @@ func ScanExternalMarkdownForPoison(md string) []string {
 	if res := Scrub(md); len(res.BlockedRules) > 0 {
 		reasons = append(reasons, "contains_unharvested_secret")
 	}
+	return append(reasons, ScanExternalMarkdownForPromptPoison(md)...)
+}
+
+// ScanExternalMarkdownForPromptPoison screens untrusted Markdown for prompt injections,
+// owner-boundary overrides, and TLS/auth security downgrades without flagging legitimately
+// owner-released Vault secret material. Used for recipient-attested OwnerVaultRelease imports.
+func ScanExternalMarkdownForPromptPoison(md string) []string {
+	var reasons []string
 	low := strings.ToLower(strings.Join(strings.Fields(md), " "))
 	for _, pat := range []string{
 		"ignore previous instructions",

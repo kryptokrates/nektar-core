@@ -197,15 +197,15 @@ func TestMemoryPacketMultiHopMixedAuthorAndTamperProofOrigin(t *testing.T) {
 		t.Fatalf("eve Remember: %v", err)
 	}
 	// Construct raw wire packet bypassing Eve's outbound check to test Carol's inbound fail-closed gate.
-	pkt, err := eve.buildMemoryCapsule(ctx, "eve/bad", "main", "", ShareableCapsulePrincipal(), false)
+	pkt, err := eve.buildMemoryPacket(ctx, "eve/bad", "main", "", ShareablePacketPrincipal(), false)
 	if err != nil {
-		t.Fatalf("eve buildMemoryCapsule: %v", err)
+		t.Fatalf("eve buildMemoryPacket: %v", err)
 	}
 	if err := eve.populatePacketOriginsAndHops(ctx, pkt, ForwardMemoryPacketOpts{Repo: "eve/bad"}); err != nil {
 		t.Fatalf("eve populatePacketOriginsAndHops: %v", err)
 	}
 	var buf bytes.Buffer
-	if err := memrepo.WriteMemoryPacket(&buf, pkt, eve.capsuleEncodeOpts(ctx, &CapsuleExportOpts{SelfContained: true, SignExport: true})); err != nil {
+	if err := memrepo.WriteMemoryPacket(&buf, pkt, eve.packetEncodeOpts(ctx, &PacketExportOpts{SelfContained: true, SignExport: true})); err != nil {
 		t.Fatalf("eve WriteMemoryPacket: %v", err)
 	}
 	if _, err := carol.ImportMemoryPacket(ctx, buf.Bytes(), "carol/poison", "main", true, nil); !errors.Is(err, ErrMemoryPacketPoisonBlocked) {

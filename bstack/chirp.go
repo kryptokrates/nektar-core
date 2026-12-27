@@ -23,7 +23,7 @@ type ObjectStore interface {
 const (
 	// MaxChirpObjectBytes caps any single CHIRP block/blob stored or served (4 MiB Profile 1 max).
 	MaxChirpObjectBytes = 4 << 20
-	// MaxChirpTotalBytes caps any single reassembled CHIRP closure (64 MiB, aligned with memrepo.MaxCapsuleDecodedBytes).
+	// MaxChirpTotalBytes caps any single reassembled CHIRP closure (64 MiB, aligned with memrepo.MaxPacketDecodedBytes).
 	MaxChirpTotalBytes = 64 << 20
 	// MaxChirpReferences caps total DAG references followed during CHIRP verification.
 	MaxChirpReferences = 512

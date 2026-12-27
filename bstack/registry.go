@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
-	"github.com/lightwebinc/bbox/boxrec"
+	"github.com/lightwebinc/bcommon/boxrec"
 	"github.com/lightwebinc/bcommon/pushdrop"
 	"github.com/lightwebinc/bcommon/record"
 	"github.com/lightwebinc/bstore/storerec"

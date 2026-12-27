@@ -42,15 +42,15 @@ func ThreeWayMergeTrees(
 	resolutions map[string]string,
 	strategy string,
 ) (*ThreeWayMergeResult, error) {
-	return ThreeWayMergeCapsuleTrees(proj, dstCommitHash, srcCommitHash, trees, blobs, nil, objects, resolutions, strategy)
+	return ThreeWayMergePacketTrees(proj, dstCommitHash, srcCommitHash, trees, blobs, nil, objects, resolutions, strategy)
 }
 
-// ThreeWayMergeCapsuleTrees performs an LCA 3-way merge while honoring `peerRedactedBlobs` (blob hashes
+// ThreeWayMergePacketTrees performs an LCA 3-way merge while honoring `peerRedactedBlobs` (blob hashes
 // that were exported as `Redacted: true` `BlobStub`s in the incoming capsule, even if `blobs` already
 // holds a local copy of the same hash from another peer).
 //
 //nolint:revive // exported API signature
-func ThreeWayMergeCapsuleTrees(
+func ThreeWayMergePacketTrees(
 	proj *GoGitProjection,
 	dstCommitHash, srcCommitHash string,
 	trees map[string]TreeObject,

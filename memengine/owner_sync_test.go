@@ -35,18 +35,18 @@ func TestOwnerSyncCapsuleRoundTripPreservesTier80ZeroPlaintext(t *testing.T) {
 		}
 	}
 
-	expRes, domains, raw, err := svcA.ExportOwnerSyncCapsule(ctx, "semir-trail", "main", "")
+	expRes, domains, raw, err := svcA.ExportOwnerSyncPacket(ctx, "semir-trail", "main", "")
 	if err != nil {
-		t.Fatalf("ExportOwnerSyncCapsule: %v", err)
+		t.Fatalf("ExportOwnerSyncPacket: %v", err)
 	}
 	if expRes.CommitCount != 3 || len(raw) == 0 {
 		t.Fatalf("unexpected export result: %+v", expRes)
 	}
 
 	// Device B (completely separate BSV wallet!) imports and re-seals under Device B's CLKA GGM keys.
-	impRes, err := svcB.ImportOwnerSyncCapsule(ctx, raw, "semir-trail", domains)
+	impRes, err := svcB.ImportOwnerSyncPacket(ctx, raw, "semir-trail", domains)
 	if err != nil {
-		t.Fatalf("ImportOwnerSyncCapsule: %v", err)
+		t.Fatalf("ImportOwnerSyncPacket: %v", err)
 	}
 	if impRes.ImportedFrags != 3 || impRes.QuarantineBranch != "" {
 		t.Fatalf("unexpected import result: %+v", impRes)
@@ -114,15 +114,15 @@ func TestOwnerSyncFastForwardAndConcurrentMergeConvergeWithZeroPingPong(t *testi
 		return br.HeadCommit
 	}
 
-	syncOneWay := func(src, dst *Service, since string) *CapsuleImportResult {
+	syncOneWay := func(src, dst *Service, since string) *PacketImportResult {
 		t.Helper()
-		_, domains, raw, err := src.ExportOwnerSyncCapsule(ctx, shard, "main", since)
+		_, domains, raw, err := src.ExportOwnerSyncPacket(ctx, shard, "main", since)
 		if err != nil {
-			t.Fatalf("ExportOwnerSyncCapsule(since=%q): %v", since, err)
+			t.Fatalf("ExportOwnerSyncPacket(since=%q): %v", since, err)
 		}
-		imp, err := dst.ImportOwnerSyncCapsule(ctx, raw, shard, domains)
+		imp, err := dst.ImportOwnerSyncPacket(ctx, raw, shard, domains)
 		if err != nil {
-			t.Fatalf("ImportOwnerSyncCapsule: %v", err)
+			t.Fatalf("ImportOwnerSyncPacket: %v", err)
 		}
 		if imp.QuarantineBranch != "" {
 			t.Fatalf("unexpected quarantine branch %q", imp.QuarantineBranch)
@@ -184,18 +184,18 @@ func TestOwnerSyncFastForwardAndConcurrentMergeConvergeWithZeroPingPong(t *testi
 	//    over the exact same merged tree. Exchanging M_A and M_B MUST converge to max(M_A, M_B) in ONE step with ZERO new merge commits!
 	_ = commitNote(svcA, "facts/f4a.json", `{"atoms":["fact_four(\"a\")"]}`)
 	_ = commitNote(svcB, "facts/f4b.json", `{"atoms":["fact_four(\"b\")"]}`)
-	_, domA4, rawA4, err := svcA.ExportOwnerSyncCapsule(ctx, shard, "main", m1)
+	_, domA4, rawA4, err := svcA.ExportOwnerSyncPacket(ctx, shard, "main", m1)
 	if err != nil {
 		t.Fatalf("export A4: %v", err)
 	}
-	_, domB4, rawB4, err := svcB.ExportOwnerSyncCapsule(ctx, shard, "main", m1)
+	_, domB4, rawB4, err := svcB.ExportOwnerSyncPacket(ctx, shard, "main", m1)
 	if err != nil {
 		t.Fatalf("export B4: %v", err)
 	}
-	if _, err := svcB.ImportOwnerSyncCapsule(ctx, rawA4, shard, domA4); err != nil {
+	if _, err := svcB.ImportOwnerSyncPacket(ctx, rawA4, shard, domA4); err != nil {
 		t.Fatalf("B import A4: %v", err)
 	}
-	if _, err := svcA.ImportOwnerSyncCapsule(ctx, rawB4, shard, domB4); err != nil {
+	if _, err := svcA.ImportOwnerSyncPacket(ctx, rawB4, shard, domB4); err != nil {
 		t.Fatalf("A import B4: %v", err)
 	}
 	mA := headOf(svcA)
@@ -208,18 +208,18 @@ func TestOwnerSyncFastForwardAndConcurrentMergeConvergeWithZeroPingPong(t *testi
 		wantWinner = mB
 	}
 	// Export both simultaneous merge commits BEFORE importing either (worst-case lockstep race!).
-	_, domMA, rawMA, err := svcA.ExportOwnerSyncCapsule(ctx, shard, "main", m1)
+	_, domMA, rawMA, err := svcA.ExportOwnerSyncPacket(ctx, shard, "main", m1)
 	if err != nil {
 		t.Fatalf("export MA: %v", err)
 	}
-	_, domMB, rawMB, err := svcB.ExportOwnerSyncCapsule(ctx, shard, "main", m1)
+	_, domMB, rawMB, err := svcB.ExportOwnerSyncPacket(ctx, shard, "main", m1)
 	if err != nil {
 		t.Fatalf("export MB: %v", err)
 	}
-	if _, err := svcB.ImportOwnerSyncCapsule(ctx, rawMA, shard, domMA); err != nil {
+	if _, err := svcB.ImportOwnerSyncPacket(ctx, rawMA, shard, domMA); err != nil {
 		t.Fatalf("B import MA: %v", err)
 	}
-	if _, err := svcA.ImportOwnerSyncCapsule(ctx, rawMB, shard, domMB); err != nil {
+	if _, err := svcA.ImportOwnerSyncPacket(ctx, rawMB, shard, domMB); err != nil {
 		t.Fatalf("A import MB: %v", err)
 	}
 	if headOf(svcA) != wantWinner || headOf(svcB) != wantWinner {

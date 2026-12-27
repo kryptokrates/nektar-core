@@ -28,7 +28,7 @@ func (s *Service) newLazyObjectSource(
 	repo string,
 	principal policy.Principal,
 	disallowBorg bool,
-	capOverlay *memrepo.MemoryCapsule,
+	capOverlay *memrepo.MemoryPacket,
 ) *sqliteLazyObjectSource {
 	if principal.ID == "" {
 		principal = ownerPrincipal()

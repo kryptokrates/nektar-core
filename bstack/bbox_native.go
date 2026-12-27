@@ -11,7 +11,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lightwebinc/bbox/boxrec"
+	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/lightwebinc/bcommon/boxrec"
 	"github.com/lightwebinc/bcommon/carrier"
 
 	"github.com/kryptokrates/nektar-core/core"
@@ -101,21 +102,6 @@ func SealNativeBboxEnvelope(
 	aad, plaintext []byte,
 	created, expires uint64,
 ) (*boxrec.Envelope, []byte, error) {
-	return SealNativeBboxEnvelopeWithRelaySecret(ctx, w, office, box, fromPubHex, toPubHex, aad, plaintext, "", created, expires)
-}
-
-// SealNativeBboxEnvelopeWithRelaySecret seals plaintext plus an optional 64-hex NektarRelayBounty
-// delivery secret (`nektarRelay`) into a canonical Lightweb BRC-169 + BRC-78 `boxrec.Envelope`.
-//
-//nolint:revive // exported API signature
-func SealNativeBboxEnvelopeWithRelaySecret(
-	ctx context.Context,
-	w boxrec.Sealer,
-	office, box, fromPubHex, toPubHex string,
-	aad, plaintext []byte,
-	relaySecretHex string,
-	created, expires uint64,
-) (*boxrec.Envelope, []byte, error) {
 	if w == nil {
 		return nil, nil, errors.New("bbox native: sealer wallet required")
 	}
@@ -143,7 +129,6 @@ func SealNativeBboxEnvelopeWithRelaySecret(
 	}
 	plainDoc := &boxrec.Object{}
 	plainDoc.Set(boxrec.PlainBody, string(wrapped))
-	SetPlaintextRelaySecret(plainDoc, relaySecretHex)
 	canonPlain, err := boxrec.EncodePlaintext(plainDoc)
 	if err != nil {
 		return nil, nil, fmt.Errorf("bbox native: encode plaintext: %w", err)
@@ -187,32 +172,16 @@ func OpenNativeBboxContent(
 	created, expires uint64,
 	aad, contentJSON []byte,
 ) ([]byte, error) {
-	plain, _, _, err := OpenNativeBboxContentWithRelaySecret(ctx, w, office, box, fromPubHex, toPubHex, created, expires, aad, contentJSON)
-	return plain, err
-}
-
-// OpenNativeBboxContentWithRelaySecret verifies and decrypts a Lightweb BRC-169 + BRC-78 `boxrec`
-// payload and also extracts any optional 32-byte `nektarRelay` delivery secret.
-//
-//nolint:revive // exported API signature
-func OpenNativeBboxContentWithRelaySecret(
-	ctx context.Context,
-	w boxrec.Decrypter,
-	office, box, fromPubHex, toPubHex string,
-	created, expires uint64,
-	aad, contentJSON []byte,
-) ([]byte, [32]byte, bool, error) {
-	var zero [32]byte
 	if w == nil {
-		return nil, zero, false, errors.New("bbox native: decrypter wallet required")
+		return nil, errors.New("bbox native: decrypter wallet required")
 	}
 	_, fromBytes, err := core.ParseStrictCompressedPubKey(fromPubHex)
 	if err != nil {
-		return nil, zero, false, err
+		return nil, err
 	}
 	_, toBytes, err := core.ParseStrictCompressedPubKey(toPubHex)
 	if err != nil {
-		return nil, zero, false, err
+		return nil, err
 	}
 	if created == 0 {
 		created = 1
@@ -227,37 +196,78 @@ func OpenNativeBboxContentWithRelaySecret(
 		Content: contentJSON,
 	}
 	if err := env.Validate(); err != nil {
-		return nil, zero, false, err
+		return nil, err
 	}
 	checked, err := boxrec.CheckContent(env)
 	if err != nil {
-		return nil, zero, false, err
+		return nil, err
 	}
 	canonPlain, err := boxrec.Open(ctx, w, Originator, checked, fromBytes)
 	if err != nil {
-		return nil, zero, false, err
+		return nil, err
 	}
 	pt, err := boxrec.ParsePlaintext(canonPlain)
 	if err != nil {
-		return nil, zero, false, err
+		return nil, err
 	}
 	if pt.Body == nil {
-		return nil, zero, false, errors.New("bbox native: missing plaintext body")
+		return nil, errors.New("bbox native: missing plaintext body")
 	}
 	var wrapped nativeBboxPlainPayload
 	if err := json.Unmarshal([]byte(*pt.Body), &wrapped); err != nil {
-		return nil, zero, false, fmt.Errorf("bbox native: decode wrapped payload: %w", err)
+		return nil, fmt.Errorf("bbox native: decode wrapped payload: %w", err)
 	}
 	gotAAD, err := hex.DecodeString(wrapped.AADHex)
 	if err != nil || !bytes.Equal(gotAAD, aad) {
-		return nil, zero, false, errors.New("bbox native: AAD binding mismatch")
+		return nil, errors.New("bbox native: AAD binding mismatch")
 	}
 	dec, err := base64.StdEncoding.DecodeString(wrapped.PayloadB64)
 	if err != nil {
-		return nil, zero, false, err
+		return nil, err
 	}
-	sec, hasSec := ExtractPlaintextRelaySecret(pt)
-	return dec, sec, hasSec, nil
+	return dec, nil
+}
+
+// DecodeVerifiedBboxCarrier classifies an incoming `tm_bbox_*` carrier transaction as either
+// an envelope (`bbe\x01`) or receipt (`bbr\x01`), verifying carrier shape, unmineability,
+// BRC-43 lock derivation, and strict PushDrop ECDSA payload signature.
+func DecodeVerifiedBboxCarrier(tx *transaction.Transaction) (c *carrier.Carrier, env *boxrec.Envelope, rcpt *boxrec.Receipt, err error) {
+	if tx == nil {
+		return nil, nil, nil, errors.New("bbox carrier: nil transaction")
+	}
+	decoded, err := carrier.Decode(tx, func(payload []byte) (bool, error) {
+		switch {
+		case boxrec.IsEnvelope(payload):
+			_, dErr := boxrec.DecodeEnvelope(payload)
+			return true, dErr
+		case boxrec.IsReceipt(payload):
+			_, dErr := boxrec.DecodeReceipt(payload)
+			return true, dErr
+		default:
+			return false, nil
+		}
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if boxrec.IsEnvelope(decoded.Payload) {
+		e, dErr := boxrec.DecodeEnvelope(decoded.Payload)
+		if dErr != nil {
+			return nil, nil, nil, dErr
+		}
+		if vErr := decoded.Validate(boxrec.Params(), e.From); vErr != nil {
+			return nil, nil, nil, vErr
+		}
+		return decoded, e, nil, nil
+	}
+	r, dErr := boxrec.DecodeReceipt(decoded.Payload)
+	if dErr != nil {
+		return nil, nil, nil, dErr
+	}
+	if vErr := decoded.Validate(boxrec.Params(), r.By); vErr != nil {
+		return nil, nil, nil, vErr
+	}
+	return decoded, nil, r, nil
 }
 
 // TxIDToHashByteOrder converts a 64-hex display txid into 32-byte internal hash byte order

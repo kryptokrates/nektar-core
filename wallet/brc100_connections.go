@@ -189,10 +189,28 @@ func (e *Engine) persistBRC100WalletURL(normURL string) error {
 	return os.WriteFile(p, append(raw, '\n'), 0o600)
 }
 
-// WireHandler returns an http.Handler serving Nektar's embedded BRC-100 wallet over LightBSV's wirewallet substrate.
+// WireHandler returns an http.Handler serving Nektar's embedded BRC-100 wallet over LightBSV's wirewallet substrate,
+// automatically wrapping it in `bcommon/walletgate.Gate` + `SpendGuard` whenever a `walletgate-policy.json`
+// (or `NEKTAR_WALLETGATE_POLICY`) is present.
 func (e *Engine) WireHandler() http.Handler {
 	if e == nil {
 		return http.NotFoundHandler()
+	}
+	if e.HasWalletGatePolicy() {
+		e.gateMu.Lock()
+		defer e.gateMu.Unlock()
+		if e.gateHandler != nil {
+			return e.gateHandler
+		}
+		h, _, cl, err := e.OpenWalletGate(context.Background(), WalletGateOptions{})
+		if err != nil {
+			return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, "wallet gate policy error: "+err.Error(), http.StatusForbidden)
+			})
+		}
+		e.gateHandler = h
+		e.gateCloser = cl
+		return h
 	}
 	return wirewallet.Serve(e)
 }

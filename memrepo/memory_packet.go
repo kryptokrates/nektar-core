@@ -15,29 +15,39 @@ import (
 )
 
 const (
-	// MemoryPacketFormat identifies the single canonical transaction-style Memory transfer format.
-	MemoryPacketFormat = "nektar-memory-packet"
-	// MemoryPacketEncryptedFormat identifies the AES-256-GCM BRC-42/ECDH encrypted MemoryPacket wrapper.
+	MemoryPacketFormat          = "nektar-memory-packet"
 	MemoryPacketEncryptedFormat = "nektar-memory-packet-encrypted"
 )
 
 var (
-	// TagTransferHop domain-separates per-fragment custody TransferHop signatures.
-	TagTransferHop = []byte("nektar:transfer-hop")
-	// TagMemoryPacket domain-separates canonical MemoryPacket digests and PacketIDs.
-	TagMemoryPacket = []byte("nektar:memory-packet")
+	TagTransferHop       = []byte("nektar:transfer-hop")
+	TagMemoryPacket      = []byte("nektar:memory-packet")
+	TagOwnerVaultRelease = []byte("nektar:owner-vault-release:v1")
 )
 
 // TransferHop records one signed custody/transfer step for a specific fragment (A -> B -> C).
-// Time is strictly advisory; causal ordering uses PrevPacketHash and BSV block headers when anchored.
-// PaymentCommitment is an optional blinded SHA-256(txid || salt) so raw buyer txids stay private.
 type TransferHop struct {
 	FromPub           string `json:"fromPub"`
 	ToPub             string `json:"toPub,omitempty"`
+	FromHandle        string `json:"fromHandle,omitempty"`
+	ToHandle          string `json:"toHandle,omitempty"`
+	ViaHub            string `json:"viaHub,omitempty"`
+	OfferID           string `json:"offerId,omitempty"`
 	PrevPacketHash    string `json:"prevPacketHash,omitempty"`
 	PaymentCommitment string `json:"paymentCommitment,omitempty"`
 	Time              int64  `json:"time,omitempty"`
 	SigHex            string `json:"sigHex"`
+}
+
+// OwnerVaultRelease is an explicit human-owner-signed attestation authorizing E2E transfer of Vault
+// fragments (`Level >= 80`) strictly to `RecipientPub`. Never minted by autonomous AI agents.
+type OwnerVaultRelease struct {
+	OwnerPub     string `json:"ownerPub"`
+	RecipientPub string `json:"recipientPub"`
+	Scope        string `json:"scope,omitempty"`
+	OfferID      string `json:"offerId,omitempty"`
+	SignedAt     int64  `json:"signedAt"`
+	SigHex       string `json:"sigHex"`
 }
 
 // PacketOriginEntry preserves immutable originator provenance and the fragment's own custody hop chain.
@@ -95,9 +105,10 @@ type PacketHeader struct {
 	BaseStateQ     []byte `json:"baseStateQ,omitempty"`
 	BasePhase      string `json:"basePhase,omitempty"`
 	BaseMmrRoot    []byte `json:"baseMmrRoot,omitempty"`
-	OwnerSync      bool   `json:"ownerSync,omitempty"`
-	SelfContained  bool   `json:"selfContained,omitempty"`
-	CreatedAt      int64  `json:"createdAt"`
+	OwnerSync      bool               `json:"ownerSync,omitempty"`
+	SelfContained  bool               `json:"selfContained,omitempty"`
+	CreatedAt      int64              `json:"createdAt"`
+	VaultRelease   *OwnerVaultRelease `json:"vaultRelease,omitempty"`
 }
 
 // PacketInputs carries immutable per-fragment origin records (with per-fragment hops[]) and parent commitments.
@@ -108,8 +119,10 @@ type PacketInputs struct {
 
 // PacketOutputs carries the fragment records (byte-for-byte original Provenance + HDP) and content blobs.
 type PacketOutputs struct {
-	Fragments []store.FragmentRecord `json:"fragments,omitempty"`
-	Blobs     map[string]BlobObject  `json:"blobs,omitempty"`
+	Fragments      []store.FragmentRecord `json:"fragments,omitempty"`
+	Blobs          map[string]BlobObject  `json:"blobs,omitempty"`
+	ChirpManifest  map[string]string      `json:"chirpManifest,omitempty"`
+	KeyCommitments map[string]string      `json:"keyCommitments,omitempty"`
 }
 
 // PacketWitnesses carries commits, trees, automaton transitions, BUMP-backed anchors, and batch proofs.
@@ -129,7 +142,7 @@ type MemoryPacketWire struct {
 	Inputs    PacketInputs    `json:"inputs"`
 	Outputs   PacketOutputs   `json:"outputs"`
 	Witnesses PacketWitnesses `json:"witnesses"`
-	Trailer   *CapsuleTrailer `json:"trailer,omitempty"`
+	Trailer   *PacketTrailer `json:"trailer,omitempty"`
 }
 
 // EncodePaymentCommitment blinds a raw BSV settlement txid with caller salt so prior buyer txids stay private.
@@ -149,30 +162,125 @@ func EncodePaymentCommitment(txID string, salt []byte) string {
 
 // TransferHopSignDigest computes the non-circular signing digest for one custody hop.
 // It commits strictly to (originLeaf, originHdp, fromPub, toPub, prevPacketHash, paymentCommitment, time)
-// — never to the outer header.packetId — avoiding any circular hash dependency.
+// plus optional market context (fromHandle, toHandle, viaHub, offerId) when present — never to header.packetId.
 func TransferHopSignDigest(originLeaf, originHDP string, hop TransferHop) ([]byte, error) {
-	payload := struct {
-		OriginLeaf        string `json:"originLeaf"`
-		OriginHDP         string `json:"originHdp"`
-		FromPub           string `json:"fromPub"`
-		ToPub             string `json:"toPub"`
-		PrevPacketHash    string `json:"prevPacketHash"`
-		PaymentCommitment string `json:"paymentCommitment"`
-		Time              int64  `json:"time"`
-	}{
-		OriginLeaf:        strings.ToLower(strings.TrimSpace(originLeaf)),
-		OriginHDP:         strings.ToLower(strings.TrimSpace(originHDP)),
-		FromPub:           strings.ToLower(strings.TrimSpace(hop.FromPub)),
-		ToPub:             strings.ToLower(strings.TrimSpace(hop.ToPub)),
-		PrevPacketHash:    strings.ToLower(strings.TrimSpace(hop.PrevPacketHash)),
-		PaymentCommitment: strings.ToLower(strings.TrimSpace(hop.PaymentCommitment)),
-		Time:              hop.Time,
+	hasMarketCtx := strings.TrimSpace(hop.FromHandle) != "" ||
+		strings.TrimSpace(hop.ToHandle) != "" ||
+		strings.TrimSpace(hop.ViaHub) != "" ||
+		strings.TrimSpace(hop.OfferID) != ""
+	var canon []byte
+	var err error
+	if !hasMarketCtx {
+		canon, err = core.CanonicalJSON(struct {
+			OriginLeaf        string `json:"originLeaf"`
+			OriginHDP         string `json:"originHdp"`
+			FromPub           string `json:"fromPub"`
+			ToPub             string `json:"toPub"`
+			PrevPacketHash    string `json:"prevPacketHash"`
+			PaymentCommitment string `json:"paymentCommitment"`
+			Time              int64  `json:"time"`
+		}{
+			strings.ToLower(strings.TrimSpace(originLeaf)), strings.ToLower(strings.TrimSpace(originHDP)),
+			strings.ToLower(strings.TrimSpace(hop.FromPub)), strings.ToLower(strings.TrimSpace(hop.ToPub)),
+			strings.ToLower(strings.TrimSpace(hop.PrevPacketHash)), strings.ToLower(strings.TrimSpace(hop.PaymentCommitment)),
+			hop.Time,
+		})
+	} else {
+		canon, err = core.CanonicalJSON(struct {
+			OriginLeaf        string `json:"originLeaf"`
+			OriginHDP         string `json:"originHdp"`
+			FromPub           string `json:"fromPub"`
+			ToPub             string `json:"toPub"`
+			FromHandle        string `json:"fromHandle,omitempty"`
+			ToHandle          string `json:"toHandle,omitempty"`
+			ViaHub            string `json:"viaHub,omitempty"`
+			OfferID           string `json:"offerId,omitempty"`
+			PrevPacketHash    string `json:"prevPacketHash"`
+			PaymentCommitment string `json:"paymentCommitment"`
+			Time              int64  `json:"time"`
+		}{
+			strings.ToLower(strings.TrimSpace(originLeaf)), strings.ToLower(strings.TrimSpace(originHDP)),
+			strings.ToLower(strings.TrimSpace(hop.FromPub)), strings.ToLower(strings.TrimSpace(hop.ToPub)),
+			strings.TrimSpace(hop.FromHandle), strings.TrimSpace(hop.ToHandle),
+			strings.TrimRight(strings.TrimSpace(hop.ViaHub), "/"), strings.TrimSpace(hop.OfferID),
+			strings.ToLower(strings.TrimSpace(hop.PrevPacketHash)), strings.ToLower(strings.TrimSpace(hop.PaymentCommitment)),
+			hop.Time,
+		})
 	}
-	canon, err := core.CanonicalJSON(payload)
 	if err != nil {
 		return nil, fmt.Errorf("memrepo: canonical transfer hop: %w", err)
 	}
 	return core.DSHA256(core.Concat(TagTransferHop, canon)), nil
+}
+
+func ownerVaultReleaseDigest(rel OwnerVaultRelease) ([]byte, error) {
+	canon, err := core.CanonicalJSON(struct {
+		OwnerPub     string `json:"ownerPub"`
+		RecipientPub string `json:"recipientPub"`
+		Scope        string `json:"scope"`
+		OfferID      string `json:"offerId"`
+		SignedAt     int64  `json:"signedAt"`
+	}{
+		strings.ToLower(strings.TrimSpace(rel.OwnerPub)), strings.ToLower(strings.TrimSpace(rel.RecipientPub)),
+		strings.TrimSpace(rel.Scope), strings.TrimSpace(rel.OfferID), rel.SignedAt,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return core.DSHA256(core.Concat(TagOwnerVaultRelease, canon)), nil
+}
+
+// SignOwnerVaultRelease builds and signs an OwnerVaultRelease authorizing recipient-bound E2E Vault transfer.
+func SignOwnerVaultRelease(ownerPub, recipientPub, scope, offerID string, signedAt int64, signDigest func([]byte) ([]byte, error)) (*OwnerVaultRelease, error) {
+	if signDigest == nil {
+		return nil, errors.New("memrepo: nil Vault release signer")
+	}
+	rel := OwnerVaultRelease{
+		OwnerPub: strings.ToLower(strings.TrimSpace(ownerPub)), RecipientPub: strings.ToLower(strings.TrimSpace(recipientPub)),
+		Scope: strings.TrimSpace(scope), OfferID: strings.TrimSpace(offerID), SignedAt: signedAt,
+	}
+	if _, _, err := core.ParseStrictCompressedPubKey(rel.OwnerPub); err != nil {
+		return nil, fmt.Errorf("memrepo: invalid Vault release ownerPub: %w", err)
+	}
+	if _, _, err := core.ParseStrictCompressedPubKey(rel.RecipientPub); err != nil {
+		return nil, fmt.Errorf("memrepo: invalid Vault release recipientPub: %w", err)
+	}
+	digest, err := ownerVaultReleaseDigest(rel)
+	if err != nil {
+		return nil, err
+	}
+	sig, err := signDigest(digest)
+	if err != nil {
+		return nil, fmt.Errorf("memrepo: sign Vault release: %w", err)
+	}
+	rel.SigHex = hex.EncodeToString(sig)
+	return &rel, nil
+}
+
+// VerifyOwnerVaultRelease verifies a human-owner Vault release signature and recipient binding fail-closed.
+func VerifyOwnerVaultRelease(rel *OwnerVaultRelease, expectedOwnerPub, expectedRecipientPub string) error {
+	if rel == nil {
+		return ErrMemoryPacketLockedVaultForbidden
+	}
+	ownerPub := strings.ToLower(strings.TrimSpace(rel.OwnerPub))
+	recipPub := strings.ToLower(strings.TrimSpace(rel.RecipientPub))
+	if ownerPub == "" || recipPub == "" || strings.TrimSpace(rel.SigHex) == "" {
+		return ErrMemoryPacketLockedVaultForbidden
+	}
+	if wantOwner := strings.ToLower(strings.TrimSpace(expectedOwnerPub)); wantOwner != "" && ownerPub != wantOwner {
+		return fmt.Errorf("memrepo: Vault release ownerPub %q mismatches packet owner %q", ownerPub, wantOwner)
+	}
+	if wantRecip := strings.ToLower(strings.TrimSpace(expectedRecipientPub)); wantRecip != "" && recipPub != wantRecip {
+		return fmt.Errorf("memrepo: Vault release addressed to %q, refusing import by %q", recipPub, wantRecip)
+	}
+	digest, err := ownerVaultReleaseDigest(*rel)
+	if err != nil {
+		return err
+	}
+	if err := core.FastVerifyStrictHex(ownerPub, strings.TrimSpace(rel.SigHex), digest); err != nil {
+		return fmt.Errorf("memrepo: invalid Vault release signature: %w", err)
+	}
+	return nil
 }
 
 // SignTransferHop signs hop in place using signDigest over TransferHopSignDigest.
@@ -293,8 +401,7 @@ func CanonicalOriginJSON(origin PacketOriginEntry, allParents []PacketParentRef)
 		}
 		return strings.Compare(a.TargetHDP, b.TargetHDP)
 	})
-	rec := PacketOriginRecord{Origin: origin, Parents: scoped}
-	canon, err := core.CanonicalJSON(rec)
+	canon, err := core.CanonicalJSON(PacketOriginRecord{Origin: origin, Parents: scoped})
 	if err != nil {
 		return "", fmt.Errorf("memrepo: encode origin_json: %w", err)
 	}
@@ -303,11 +410,10 @@ func CanonicalOriginJSON(origin PacketOriginEntry, allParents []PacketParentRef)
 
 // OriginHashBytes returns SHA-256(trimmed originJSON), or nil when originJSON is empty.
 func OriginHashBytes(originJSON string) []byte {
-	s := strings.TrimSpace(originJSON)
-	if s == "" {
-		return nil
+	if s := strings.TrimSpace(originJSON); s != "" {
+		return core.SHA256([]byte(s))
 	}
-	return core.SHA256([]byte(s))
+	return nil
 }
 
 // ParsePacketOriginRecord decodes a fragment's stored OriginJSON string.
@@ -319,81 +425,43 @@ func ParsePacketOriginRecord(originJSON string) (PacketOriginRecord, error) {
 	return rec, nil
 }
 
-func wireFromCapsule(capObj *MemoryCapsule) MemoryPacketWire {
-	hdr := PacketHeader{
-		Network:        capObj.Network,
-		OriginRepo:     capObj.Repo,
-		Branch:         capObj.Branch,
-		GenesisPub:     capObj.GenesisPub,
-		GenesisShardID: capObj.GenesisShardID,
-		OwnerPub:       capObj.OwnerPub,
-		BaseCommit:     capObj.BaseCommit,
-		HeadCommit:     capObj.HeadCommit,
-		BaseAnchorN:    capObj.BaseAnchorN,
-		BaseAnchorTxID: capObj.BaseAnchorTxID,
-		BaseStateQ:     capObj.BaseStateQ,
-		BasePhase:      capObj.BasePhase,
-		BaseMmrRoot:    capObj.BaseMmrRoot,
-		OwnerSync:      capObj.OwnerSync,
-		SelfContained:  capObj.SelfContained,
-		CreatedAt:      capObj.ExportedAt,
-	}
-	if hdr.Branch == "" {
-		hdr.Branch = DefaultBranch
+func wireFromPacket(capObj *MemoryPacket) MemoryPacketWire {
+	branch := capObj.Branch
+	if branch == "" {
+		branch = DefaultBranch
 	}
 	return MemoryPacketWire{
 		Format: MemoryPacketFormat,
-		Header: hdr,
-		Inputs: PacketInputs{
-			Origins: capObj.Origins,
-			Parents: capObj.Parents,
+		Header: PacketHeader{
+			Network: capObj.Network, OriginRepo: capObj.Repo, Branch: branch,
+			GenesisPub: capObj.GenesisPub, GenesisShardID: capObj.GenesisShardID, OwnerPub: capObj.OwnerPub,
+			BaseCommit: capObj.BaseCommit, HeadCommit: capObj.HeadCommit, BaseAnchorN: capObj.BaseAnchorN,
+			BaseAnchorTxID: capObj.BaseAnchorTxID, BaseStateQ: capObj.BaseStateQ, BasePhase: capObj.BasePhase,
+			BaseMmrRoot: capObj.BaseMmrRoot, OwnerSync: capObj.OwnerSync, SelfContained: capObj.SelfContained,
+			CreatedAt: capObj.ExportedAt, VaultRelease: capObj.VaultRelease,
 		},
-		Outputs: PacketOutputs{
-			Fragments: capObj.Fragments,
-			Blobs:     capObj.Blobs,
-		},
+		Inputs:  PacketInputs{Origins: capObj.Origins, Parents: capObj.Parents},
+		Outputs: PacketOutputs{Fragments: capObj.Fragments, Blobs: capObj.Blobs, ChirpManifest: capObj.ChirpManifest, KeyCommitments: capObj.KeyCommitments},
 		Witnesses: PacketWitnesses{
-			Commits:           capObj.Commits,
-			Trees:             capObj.Trees,
-			Transitions:       capObj.Transitions,
-			Anchors:           capObj.Anchors,
-			AnchorConsistency: capObj.AnchorConsistency,
-			BatchProofs:       capObj.BatchProofs,
+			Commits: capObj.Commits, Trees: capObj.Trees, Transitions: capObj.Transitions,
+			Anchors: capObj.Anchors, AnchorConsistency: capObj.AnchorConsistency, BatchProofs: capObj.BatchProofs,
 		},
 	}
 }
 
-func capsuleFromWire(w MemoryPacketWire) *MemoryCapsule {
-	return &MemoryCapsule{
-		Format:            w.Format,
-		PacketID:          w.Header.PacketID,
-		Network:           w.Header.Network,
-		Repo:              w.Header.OriginRepo,
-		Branch:            w.Header.Branch,
-		GenesisPub:        w.Header.GenesisPub,
-		GenesisShardID:    w.Header.GenesisShardID,
-		OwnerPub:          w.Header.OwnerPub,
-		BaseCommit:        w.Header.BaseCommit,
-		HeadCommit:        w.Header.HeadCommit,
-		BaseAnchorN:       w.Header.BaseAnchorN,
-		BaseAnchorTxID:    w.Header.BaseAnchorTxID,
-		BaseStateQ:        w.Header.BaseStateQ,
-		BasePhase:         w.Header.BasePhase,
-		BaseMmrRoot:       w.Header.BaseMmrRoot,
-		OwnerSync:         w.Header.OwnerSync,
-		SelfContained:     w.Header.SelfContained,
-		ExportedAt:        w.Header.CreatedAt,
-		Origins:           w.Inputs.Origins,
-		Parents:           w.Inputs.Parents,
-		Fragments:         w.Outputs.Fragments,
-		Blobs:             w.Outputs.Blobs,
-		Commits:           w.Witnesses.Commits,
-		Trees:             w.Witnesses.Trees,
-		Transitions:       w.Witnesses.Transitions,
-		Anchors:           w.Witnesses.Anchors,
-		AnchorConsistency: w.Witnesses.AnchorConsistency,
-		BatchProofs:       w.Witnesses.BatchProofs,
-		Trailer:           w.Trailer,
+func packetFromWire(w MemoryPacketWire) *MemoryPacket {
+	return &MemoryPacket{
+		Format: w.Format, PacketID: w.Header.PacketID, Network: w.Header.Network, Repo: w.Header.OriginRepo,
+		Branch: w.Header.Branch, GenesisPub: w.Header.GenesisPub, GenesisShardID: w.Header.GenesisShardID,
+		OwnerPub: w.Header.OwnerPub, BaseCommit: w.Header.BaseCommit, HeadCommit: w.Header.HeadCommit,
+		BaseAnchorN: w.Header.BaseAnchorN, BaseAnchorTxID: w.Header.BaseAnchorTxID, BaseStateQ: w.Header.BaseStateQ,
+		BasePhase: w.Header.BasePhase, BaseMmrRoot: w.Header.BaseMmrRoot, OwnerSync: w.Header.OwnerSync,
+		SelfContained: w.Header.SelfContained, ExportedAt: w.Header.CreatedAt, VaultRelease: w.Header.VaultRelease,
+		Origins: w.Inputs.Origins, Parents: w.Inputs.Parents, Fragments: w.Outputs.Fragments, Blobs: w.Outputs.Blobs,
+		ChirpManifest: w.Outputs.ChirpManifest, KeyCommitments: w.Outputs.KeyCommitments,
+		Commits: w.Witnesses.Commits, Trees: w.Witnesses.Trees, Transitions: w.Witnesses.Transitions,
+		Anchors: w.Witnesses.Anchors, AnchorConsistency: w.Witnesses.AnchorConsistency,
+		BatchProofs: w.Witnesses.BatchProofs, Trailer: w.Trailer,
 	}
 }
 
@@ -437,14 +505,9 @@ func OriginEntryForFragment(f store.FragmentRecord, fallbackOriginShard string) 
 		shard = strings.TrimSpace(fallbackOriginShard)
 	}
 	return PacketOriginEntry{
-		OriginShard:      shard,
-		OriginSeq:        f.Seq,
-		OriginHDP:        strings.ToLower(strings.TrimSpace(f.HDP)),
-		OriginLeaf:       strings.ToLower(strings.TrimSpace(f.Leaf)),
-		OriginSignerPub:  origSigner,
-		OriginBatchN:     f.BatchN,
-		OriginLeafIndex:  f.LeafIndex,
-		OriginAnchorTxID: strings.TrimSpace(f.AnchorTxID),
-		Bundled:          true,
+		OriginShard: shard, OriginSeq: f.Seq, OriginHDP: strings.ToLower(strings.TrimSpace(f.HDP)),
+		OriginLeaf: strings.ToLower(strings.TrimSpace(f.Leaf)), OriginSignerPub: origSigner,
+		OriginBatchN: f.BatchN, OriginLeafIndex: f.LeafIndex, OriginAnchorTxID: strings.TrimSpace(f.AnchorTxID),
+		Bundled: true,
 	}, nil, nil
 }

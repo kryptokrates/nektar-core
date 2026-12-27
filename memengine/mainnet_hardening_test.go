@@ -156,14 +156,14 @@ func TestAnchorShard_SponsoredToDirectTransition_FullVerification(t *testing.T) 
 		t.Fatal("expected spoofed custody_handoff with unchanged OwnerPKH to fail closed")
 	}
 
-	// 4. ExportMemoryPacket + VerifyCapsuleStream MUST pass offline across Sponsored -> Direct -> Append!
+	// 4. ExportMemoryPacket + VerifyMemoryPacketStream MUST pass offline across Sponsored -> Direct -> Append!
 	_, _, bundleBytes, err := svc.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "upgrade-test", Branch: "main", OwnerSync: true})
 	if err != nil {
 		t.Fatalf("ExportMemoryPacket: %v", err)
 	}
-	_, archRep, err := memrepo.VerifyCapsuleStream(ctx, bytes.NewReader(bundleBytes), memrepo.CapsuleVerifyOpts{MemoryMode: true})
+	_, archRep, err := memrepo.VerifyMemoryPacketStream(ctx, bytes.NewReader(bundleBytes), memrepo.PacketVerifyOpts{MemoryMode: true})
 	if err != nil || archRep == nil || !archRep.OK || archRep.AnchorsVerified != 4 {
-		t.Fatalf("VerifyCapsuleStream failed: rep=%+v err=%v", archRep, err)
+		t.Fatalf("VerifyMemoryPacketStream failed: rep=%+v err=%v", archRep, err)
 	}
 }
 
@@ -353,14 +353,14 @@ func TestVerifyShardChain_And_Archive_AdjudicationCheckpointTrace(t *testing.T) 
 		t.Fatalf("VerifyShardChain failed on adjudication checkpoint trace: ok=%v brokenSeq=%d reason=%q err=%v", rep.OK, rep.BrokenSeq, rep.Reason, err)
 	}
 
-	// 2. VerifyCapsuleStream MUST also verify the adjudication_checkpoint trace leaf offline!
+	// 2. VerifyMemoryPacketStream MUST also verify the adjudication_checkpoint trace leaf offline!
 	_, _, bundleBytes, err := svc.ExportMemoryPacket(ctx, ForwardMemoryPacketOpts{Repo: "bought/mainnet-v1", Branch: "main", OwnerSync: true})
 	if err != nil {
 		t.Fatalf("ExportMemoryPacket: %v", err)
 	}
-	_, archRep, err := memrepo.VerifyCapsuleStream(ctx, bytes.NewReader(bundleBytes), memrepo.CapsuleVerifyOpts{MemoryMode: true})
+	_, archRep, err := memrepo.VerifyMemoryPacketStream(ctx, bytes.NewReader(bundleBytes), memrepo.PacketVerifyOpts{MemoryMode: true})
 	if err != nil || archRep == nil || !archRep.OK {
-		t.Fatalf("VerifyCapsuleStream failed on adjudication checkpoint trace: rep=%+v err=%v", archRep, err)
+		t.Fatalf("VerifyMemoryPacketStream failed on adjudication checkpoint trace: rep=%+v err=%v", archRep, err)
 	}
 
 	// 3. Adversarial check: 1-byte tamper inside the AdjudicationTransition JSON MUST fail closed!

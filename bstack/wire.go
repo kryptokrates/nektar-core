@@ -18,9 +18,6 @@ import (
 
 	"github.com/kryptokrates/nektar-core/artifactsig"
 	"github.com/kryptokrates/nektar-core/core"
-
-	"github.com/kryptokrates/nektar-core/protocol"
-
 	"github.com/kryptokrates/nektar-core/sqliteutil"
 )
 
@@ -179,10 +176,9 @@ type OfferAd struct {
 	CiphertextMode   string                `json:"ciphertextMode,omitempty"`   // "brc369" | "poseidon2-aead-v1" | "poseidon2-chunk-v1"
 	VerdictOutpoint  string                `json:"verdictOutpoint,omitempty"`  // Gear 2 ClaimVerdict "<txid>:<vout>"
 	VerdictBEEF      []byte                `json:"verdictBeef,omitempty"`      // Gear 2 ClaimVerdict BEEF bytes
-	ZKAnchorMetaJSON string                `json:"zkAnchorMetaJson,omitempty"` // JSON store.BatchAnchorZKMeta for pre-pay VerifyAnchorMetaV2
-	ZKNonce          string                `json:"zkNonce,omitempty"`          // 16-byte hex anti-replay offer nonce bound into OfferBindHash
-	RoyaltySplits    []protocol.PayeeShare `json:"royaltySplits,omitempty"`    // optional multi-payee basis-point splits settled atomically in 1 BRC-29 tx
-	Extra            []cbor.Pair           `json:"-"`                          // preserved non-critical odd CBOR extension keys
+	ZKAnchorMetaJSON string      `json:"zkAnchorMetaJson,omitempty"` // JSON store.BatchAnchorZKMeta for pre-pay VerifyAnchorMetaV2
+	ZKNonce          string      `json:"zkNonce,omitempty"`          // 16-byte hex anti-replay offer nonce bound into OfferBindHash
+	Extra            []cbor.Pair `json:"-"`                          // preserved non-critical odd CBOR extension keys
 }
 
 // PackRef advertises a content-addressed CHIRP shard pack (or ontology/bridge repo) in a signed AnnounceAd.

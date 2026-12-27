@@ -31,23 +31,13 @@ func isJSONBundleBytes(raw []byte) bool {
 	if len(trimmed) < 2 || trimmed[0] != '{' {
 		return false
 	}
-	var peek struct {
-		Format string `json:"format"`
-	}
-	if json.Unmarshal(trimmed, &peek) != nil {
-		return false
-	}
-	return peek.Format == CapsuleFormatVersion || peek.Format == CapsuleEncryptedFormat
+	var peek struct{ Format string `json:"format"` }
+	return json.Unmarshal(trimmed, &peek) == nil && (peek.Format == MemoryPacketFormat || peek.Format == MemoryPacketEncryptedFormat)
 }
 
-// WriteMemoryPacket writes cap as a canonical "nektar-memory-packet" (or encrypted envelope).
-func WriteMemoryPacket(w io.Writer, cap *MemoryCapsule, opts CapsuleEncodeOpts) error {
-	return WriteSpaceArchive(w, cap, opts)
-}
-
-// WriteSpaceArchive writes cap as the canonical transaction-style "nektar-memory-packet" JSON document
+// WriteMemoryPacket writes cap as the canonical transaction-style "nektar-memory-packet" JSON document
 // (or AES-256-GCM BRC-42/ECDH envelope "nektar-memory-packet-encrypted" when WrapDEK is set).
-func WriteSpaceArchive(w io.Writer, cap *MemoryCapsule, opts CapsuleEncodeOpts) error {
+func WriteMemoryPacket(w io.Writer, cap *MemoryPacket, opts PacketEncodeOpts) error {
 	if cap == nil {
 		return errors.New("memrepo: nil memory packet")
 	}
@@ -69,29 +59,22 @@ func WriteSpaceArchive(w io.Writer, cap *MemoryCapsule, opts CapsuleEncodeOpts) 
 		}
 		cp.Blobs = blobs
 	}
-	wire := wireFromCapsule(&cp)
+	wire := wireFromPacket(&cp)
 	digest, err := ComputePacketID(&wire)
 	if err != nil {
 		return fmt.Errorf("memrepo: memory packet id: %w", err)
 	}
 	wire.Header.PacketID = hex.EncodeToString(digest)
-	cp.PacketID = wire.Header.PacketID
-	cap.PacketID = wire.Header.PacketID
+	cp.PacketID, cap.PacketID = wire.Header.PacketID, wire.Header.PacketID
+	wire.Trailer = &PacketTrailer{StreamDigest: digest}
 	if opts.SignDigest != nil && strings.TrimSpace(opts.SignerPub) != "" {
 		sig, sErr := opts.SignDigest(digest)
 		if sErr != nil {
 			return fmt.Errorf("memrepo: sign memory packet: %w", sErr)
 		}
-		wire.Trailer = &CapsuleTrailer{
-			StreamDigest: digest,
-			SignerPub:    strings.TrimSpace(opts.SignerPub),
-			Signature:    sig,
-		}
-		cap.Trailer = wire.Trailer
-	} else {
-		wire.Trailer = &CapsuleTrailer{StreamDigest: digest}
-		cap.Trailer = wire.Trailer
+		wire.Trailer.SignerPub, wire.Trailer.Signature = strings.TrimSpace(opts.SignerPub), sig
 	}
+	cap.Trailer = wire.Trailer
 	plainJSON, err := json.Marshal(wire)
 	if err != nil {
 		return fmt.Errorf("memrepo: marshal memory packet JSON: %w", err)
@@ -124,9 +107,9 @@ func WriteSpaceArchive(w io.Writer, cap *MemoryCapsule, opts CapsuleEncodeOpts) 
 	if err != nil {
 		return err
 	}
-	ct := gcm.Seal(nil, nonce[:], plainJSON, []byte(CapsuleEncryptedFormat))
+	ct := gcm.Seal(nil, nonce[:], plainJSON, []byte(MemoryPacketEncryptedFormat))
 	env := encryptedJSONBundle{
-		Format:       CapsuleEncryptedFormat,
+		Format:       MemoryPacketEncryptedFormat,
 		KDF:          "BRC-42-ECDH",
 		Cipher:       "AES-256-GCM",
 		Salt:         nonce[:],
@@ -142,12 +125,8 @@ func WriteSpaceArchive(w io.Writer, cap *MemoryCapsule, opts CapsuleEncodeOpts) 
 	return err
 }
 
-// WriteCapsuleStream writes cap as a canonical "nektar-memory-packet" (RFC 8259 JSON).
-func WriteCapsuleStream(w io.Writer, cap *MemoryCapsule, opts CapsuleEncodeOpts) error {
-	return WriteSpaceArchive(w, cap, opts)
-}
 
-func decodeEncryptedJSONBundle(trimmed []byte, opts CapsuleVerifyOpts) (*MemoryCapsule, bool, error) {
+func decodeEncryptedJSONBundle(trimmed []byte, opts PacketVerifyOpts) (*MemoryPacket, bool, error) {
 	if opts.UnwrapDEK == nil {
 		return nil, true, errors.New("memrepo: encrypted bundle requires UnwrapDEK")
 	}
@@ -158,7 +137,7 @@ func decodeEncryptedJSONBundle(trimmed []byte, opts CapsuleVerifyOpts) (*MemoryC
 	if len(env.Salt) != 12 {
 		return nil, true, errors.New("memrepo: invalid AES-GCM nonce length")
 	}
-	dek, err := opts.UnwrapDEK(CapsuleEnvelopeHeader{
+	dek, err := opts.UnwrapDEK(PacketEnvelopeHeader{
 		Version:      2,
 		KDF:          env.KDF,
 		Cipher:       env.Cipher,
@@ -179,14 +158,14 @@ func decodeEncryptedJSONBundle(trimmed []byte, opts CapsuleVerifyOpts) (*MemoryC
 	if err != nil {
 		return nil, true, err
 	}
-	plain, err := gcm.Open(nil, env.Salt, env.Ciphertext, []byte(CapsuleEncryptedFormat))
+	plain, err := gcm.Open(nil, env.Salt, env.Ciphertext, []byte(MemoryPacketEncryptedFormat))
 	if err != nil {
 		return nil, true, fmt.Errorf("memrepo: decrypt JSON bundle failed: %w", err)
 	}
 	return decodeJSONBundleBytes(plain, opts, true)
 }
 
-func decodeJSONBundleBytes(raw []byte, opts CapsuleVerifyOpts, encrypted bool) (*MemoryCapsule, bool, error) {
+func decodeJSONBundleBytes(raw []byte, opts PacketVerifyOpts, encrypted bool) (*MemoryPacket, bool, error) {
 	trimmed := bytes.TrimSpace(raw)
 	var peek struct {
 		Format string `json:"format"`
@@ -213,41 +192,37 @@ func decodeJSONBundleBytes(raw []byte, opts CapsuleVerifyOpts, encrypted bool) (
 		return nil, encrypted, errors.New("memrepo: memory packet id mismatch (tampered packet)")
 	}
 	wire.Header.PacketID = gotHex
-	capObj := capsuleFromWire(wire)
+	capObj := packetFromWire(wire)
 	if capObj.Trailer == nil {
-		capObj.Trailer = &CapsuleTrailer{StreamDigest: gotDigest}
+		capObj.Trailer = &PacketTrailer{StreamDigest: gotDigest}
 	} else if len(capObj.Trailer.StreamDigest) == 32 && !bytes.Equal(capObj.Trailer.StreamDigest, gotDigest) {
 		return nil, encrypted, errors.New("memrepo: memory packet digest mismatch (tampered JSON)")
 	}
 	if err := verifyTrailerSignature(capObj.Trailer, opts.RequireSignedTrailer); err != nil {
 		return nil, encrypted, err
 	}
+	hydrateChirpManifestBlobs(capObj, opts.Objects)
 	return capObj, encrypted, nil
 }
 
-func readCapsuleStreamInternal(r io.Reader, opts CapsuleVerifyOpts) (*MemoryCapsule, bool, error) {
-	raw, err := io.ReadAll(io.LimitReader(r, MaxCapsuleDecodedBytes+1))
+func readMemoryPacketInternal(r io.Reader, opts PacketVerifyOpts) (*MemoryPacket, bool, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, MaxPacketDecodedBytes+1))
 	if err != nil {
 		return nil, false, err
 	}
-	if len(raw) > MaxCapsuleDecodedBytes {
+	if len(raw) > MaxPacketDecodedBytes {
 		return nil, false, errors.New("memrepo: JSON bundle exceeds size cap")
 	}
 	return decodeJSONBundleBytes(raw, opts, false)
 }
 
-// ReadSpaceArchive decodes a standard JSON shard bundle (or encrypted JSON envelope) from r.
-func ReadSpaceArchive(r io.Reader, opts CapsuleVerifyOpts) (*MemoryCapsule, error) {
-	capObj, _, err := readCapsuleStreamInternal(r, opts)
+// ReadMemoryPacket decodes a canonical MemoryPacket (or encrypted JSON envelope) from r.
+func ReadMemoryPacket(r io.Reader, opts PacketVerifyOpts) (*MemoryPacket, error) {
+	capObj, _, err := readMemoryPacketInternal(r, opts)
 	return capObj, err
 }
 
-// ReadCapsuleStream decodes a standard JSON shard bundle from r.
-func ReadCapsuleStream(r io.Reader, opts CapsuleVerifyOpts) (*MemoryCapsule, error) {
-	return ReadSpaceArchive(r, opts)
-}
-
-func verifyTrailerSignature(tr *CapsuleTrailer, required bool) error {
+func verifyTrailerSignature(tr *PacketTrailer, required bool) error {
 	if tr == nil || len(tr.StreamDigest) != 32 {
 		return errors.New("memrepo: bundle missing verified digest")
 	}

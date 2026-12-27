@@ -12,7 +12,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/lightwebinc/bcommon/hostset"
 	"github.com/lightwebinc/bcommon/resolve"
 	"github.com/sony/gobreaker/v2"
@@ -105,7 +104,6 @@ type Service struct {
 	keyInitErr               error
 	httpClient               *http.Client
 	termsCache               *HubTermsCache
-	relayCache               *lru.Cache[string, cachedRelayDesc]
 	laneRouter               *hubLaneRouter
 	catalogCache             hubCatalogCache
 	topupLocks               map[string]*sync.Mutex
@@ -154,7 +152,6 @@ func New(mem *memory.Service, envHosts []string, hc *http.Client) *Service {
 		keyInitErr:  keyErr,
 		httpClient:  hc,
 		termsCache:  NewHubTermsCache(),
-		relayCache:  newRelayPolicyCache(),
 		laneRouter:  newHubLaneRouter(),
 		topupLocks:  make(map[string]*sync.Mutex),
 		breakers:    make(map[string]*gobreaker.CircuitBreaker[[]byte]),

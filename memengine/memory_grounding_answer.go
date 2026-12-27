@@ -201,6 +201,20 @@ func classifyReceiptGroundingTier(report *reasoning.GroundingReport) string {
 // evaluates committed __ontology__ Mangle rules with proof-carrying derivations, strips ungrounded claims,
 // commits the receipt to __receipts__, and returns the nektarr1.* receipt footer.
 func (s *Service) GroundedAnswer(ctx context.Context, in GroundedAnswerInput) (*GroundedAnswerResult, error) {
+	if in.ValidateCitation != nil {
+		for _, cl := range in.Claims {
+			for _, ref := range cl.Cites {
+				if err := in.ValidateCitation(ref.BaseRef()); err != nil {
+					return nil, err
+				}
+			}
+			for _, q := range cl.Quotes {
+				if err := in.ValidateCitation(reasoning.FragmentRef{Shard: q.Shard, Seq: q.Seq}); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
 	principal := in.Principal
 	if principal.ID == "" {
 		// Never silently elevate zero-value Principal{} to Vault (80/100): cap at Context (25).
@@ -314,6 +328,7 @@ func (s *Service) GroundedAnswer(ctx context.Context, in GroundedAnswerInput) (*
 		Delegations:         in.Delegations,
 		Payment:             in.Payment,
 		HistoricalCommits:   gf.resolvedHistoricalCommits(refs),
+		SweepCoverage:       in.SweepCoverage,
 	}
 	if h.RecordGroundedDecision != nil {
 		if decHash := h.RecordGroundedDecision(ctx, &rcp, refs, in.AutoAnchor); decHash != "" {
@@ -347,6 +362,7 @@ func (s *Service) GroundedAnswer(ctx context.Context, in GroundedAnswerInput) (*
 		AnchorTxID:    anchorTxID,
 		TruthNote:     reasoning.TruthNote,
 		DerivedVertex: derivedVertex,
+		SweepCoverage: in.SweepCoverage,
 	}, nil
 }
 

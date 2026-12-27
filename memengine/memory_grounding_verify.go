@@ -4,17 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/kryptokrates/nektar-core/contracts"
-	"github.com/kryptokrates/nektar-core/core"
-	policy "github.com/kryptokrates/nektar-core/guard"
-	reasoning "github.com/kryptokrates/nektar-core/receipt"
-	"github.com/kryptokrates/nektar-core/store"
 	"strings"
 	"time"
 
+	"github.com/kryptokrates/nektar-core/contracts"
+	"github.com/kryptokrates/nektar-core/core"
+	policy "github.com/kryptokrates/nektar-core/guard"
 	"github.com/kryptokrates/nektar-core/protocol"
+	reasoning "github.com/kryptokrates/nektar-core/receipt"
+	"github.com/kryptokrates/nektar-core/store"
 )
-
 // ReceiptVerification is the traffic-light verdict returned by VerifyReceipt and GET /v1/verify/{token}.
 type ReceiptVerification struct {
 	OK                    bool               `json:"ok"`
@@ -46,10 +45,10 @@ type ReceiptVerification struct {
 	HistoricalMaxHeight   int64              `json:"historicalMaxHeight,omitempty"`
 	ZKVerified            bool               `json:"zkVerified,omitempty"`
 	ZKCircuitID           string             `json:"zkCircuitId,omitempty"`
-	ZKTier                string             `json:"zkTier,omitempty"`
-	TruthNote             string             `json:"truthNote"`
+	ZKTier                string                        `json:"zkTier,omitempty"`
+	SweepCoverage         *reasoning.SweepCoverageProof `json:"sweepCoverage,omitempty"`
+	TruthNote             string                        `json:"truthNote"`
 }
-
 func filterRulesForPrincipal(rules []reasoning.CommittedRule, principal policy.Principal) []reasoning.CommittedRule {
 	if len(rules) == 0 || isOperatorPrincipal(principal) {
 		return rules
@@ -166,10 +165,11 @@ func (s *Service) loadAndCheckReceiptEnvelopeForPrincipal(
 		}
 	}
 	return &rec, &rcp, &ReceiptVerification{
-		ReceiptHash:  h,
-		ReceiptToken: tok,
-		Receipt:      &rcp,
-		TruthNote:    reasoning.TruthNote,
+		ReceiptHash:   h,
+		ReceiptToken:  tok,
+		Receipt:       &rcp,
+		SweepCoverage: rcp.SweepCoverage,
+		TruthNote:     reasoning.TruthNote,
 	}
 }
 

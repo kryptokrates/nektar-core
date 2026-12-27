@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -112,6 +113,9 @@ type Engine struct {
 	sweepErrors  atomic.Uint64
 	extWalletMu  sync.RWMutex
 	extWalletURL string
+	gateMu       sync.Mutex
+	gateHandler  http.Handler
+	gateCloser   io.Closer
 }
 
 // SweepErrorsTotal returns the monotonic count of failed wallet sweep and dust-consolidation operations.
@@ -429,6 +433,13 @@ func (e *Engine) CloseContext(ctx context.Context) error {
 
 	stopCtx, stopCancel := context.WithTimeout(ctx, 3*time.Second)
 	defer stopCancel()
+	e.gateMu.Lock()
+	if e.gateCloser != nil {
+		_ = e.gateCloser.Close()
+		e.gateCloser = nil
+		e.gateHandler = nil
+	}
+	e.gateMu.Unlock()
 	if e.txPipe != nil {
 		e.txPipe.Close(stopCtx)
 	}

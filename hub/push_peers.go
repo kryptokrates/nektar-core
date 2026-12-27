@@ -103,7 +103,8 @@ type pushHopMeta struct {
 	forwardTTL     int
 	visited        []string
 	excludePeer    string
-	relayBountyHdr string
+	paymentHdr     string
+	postageHdr     string
 	callerPubHex   string
 	isOperatorAuth bool
 }
@@ -211,12 +212,11 @@ type PeerPushStats struct {
 }
 
 type peerPushJob struct {
-	topics         []string
-	beef           []byte
-	nextTTL        int
-	visited        []string
-	excludePeer    string
-	relayBountyHdr string
+	topics      []string
+	beef        []byte
+	nextTTL     int
+	visited     []string
+	excludePeer string
 }
 
 // peerPushHub forwards newly admitted independent-UTXO carriers asynchronously to:
@@ -317,11 +317,11 @@ func newPeerPushHub(
 
 // Offer enqueues an admitted carrier non-blockingly with the default first-hop forward TTL.
 func (h *peerPushHub) Offer(topics []string, atomicBEEF []byte) {
-	h.OfferWithHopAndRelay(topics, atomicBEEF, defaultMaxPushHops-1, nil, "", "")
+	h.OfferWithHop(topics, atomicBEEF, defaultMaxPushHops-1, nil, "")
 }
 
-// OfferWithHopAndRelay enqueues an admitted carrier plus any sender-funded X-Nektar-Relay-Bounty sidecar header.
-func (h *peerPushHub) OfferWithHopAndRelay(topics []string, atomicBEEF []byte, nextTTL int, visited []string, excludePeer, relayBountyHdr string) {
+// OfferWithHop enqueues an admitted carrier for bounded peer push.
+func (h *peerPushHub) OfferWithHop(topics []string, atomicBEEF []byte, nextTTL int, visited []string, excludePeer string) {
 	if h == nil || len(topics) == 0 || len(atomicBEEF) == 0 || nextTTL < 0 {
 		return
 	}
@@ -359,12 +359,11 @@ func (h *peerPushHub) OfferWithHopAndRelay(topics []string, atomicBEEF []byte, n
 	h.bytes.Add(sz)
 	select {
 	case h.ch <- peerPushJob{
-		topics:         pushTopics,
-		beef:           cp,
-		nextTTL:        nextTTL,
-		visited:        cpVis,
-		excludePeer:    strings.TrimRight(strings.TrimSpace(excludePeer), "/"),
-		relayBountyHdr: strings.TrimSpace(relayBountyHdr),
+		topics:      pushTopics,
+		beef:        cp,
+		nextTTL:     nextTTL,
+		visited:     cpVis,
+		excludePeer: strings.TrimRight(strings.TrimSpace(excludePeer), "/"),
 	}:
 	default:
 		h.bytes.Add(-sz)
@@ -434,9 +433,6 @@ func (h *peerPushHub) pushJobHTTPS(ctx context.Context, job peerPushJob) {
 		req.Header.Set(PushTTLHeader, ttlStr)
 		if visStr != "" {
 			req.Header.Set(PushVisitedHeader, visStr)
-		}
-		if job.relayBountyHdr != "" {
-			req.Header.Set(RelayBountyHeader, job.relayBountyHdr)
 		}
 		resp, dErr := h.client.Do(req)
 		if dErr != nil {

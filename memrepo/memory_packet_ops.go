@@ -16,6 +16,7 @@ var ErrMemoryPacketLockedVaultForbidden = errors.New("memory: Vault Access Level
 // PacketOriginBuildOpts configures per-fragment origin, Metanet NodePub/Sig(P_parent), & TransferHop stamping.
 type PacketOriginBuildOpts struct {
 	SignerPub, RecipientPubHex, PaymentCommitment, OriginShardTag string
+	FromHandle, ToHandle, ViaHub, OfferID                         string
 	SignDigest                                                    func([]byte) ([]byte, error)
 	NodePubBySeq, ParentNodeBySeq                                 map[int64]string
 	NodeSignDigest                                                func(nodePubHex string, digest []byte) ([]byte, error)
@@ -124,7 +125,17 @@ func PopulatePacketOriginsAndHops(pkt *MemoryPacket, opts PacketOriginBuildOpts)
 			if len(orig.Hops) > 0 {
 				prevHash = previousHopLinkHex(orig.Hops[len(orig.Hops)-1])
 			}
-			hop := TransferHop{FromPub: selfPub, ToPub: recipPub, PrevPacketHash: prevHash, PaymentCommitment: payCommit, Time: pkt.ExportedAt}
+			hop := TransferHop{
+				FromPub:           selfPub,
+				ToPub:             recipPub,
+				FromHandle:        strings.TrimSpace(opts.FromHandle),
+				ToHandle:          strings.TrimSpace(opts.ToHandle),
+				ViaHub:            strings.TrimRight(strings.TrimSpace(opts.ViaHub), "/"),
+				OfferID:           strings.TrimSpace(opts.OfferID),
+				PrevPacketHash:    prevHash,
+				PaymentCommitment: payCommit,
+				Time:              pkt.ExportedAt,
+			}
 			if err := SignTransferHop(orig.OriginLeaf, orig.OriginHDP, &hop, opts.SignDigest); err != nil {
 				return err
 			}
@@ -215,14 +226,51 @@ func RedactMemoryPacketAboveZone(pkt *MemoryPacket, maxZone uint8) error {
 	return nil
 }
 
-// ValidateForeignPacketSafety enforces Vault Access Level exclusion and per-fragment TransferHop verification.
+// VerifyPacketOwnerVaultRelease verifies a packet's recipient-bound OwnerVaultRelease against
+// either pkt.OwnerPub or the immutable OriginSignerPub / verified commit author key that created
+// the Vault fragment (handling BRC-100 wallets whose SigningPubKeyHex differs from IdentityPubHex).
+func VerifyPacketOwnerVaultRelease(pkt *MemoryPacket, recipientPubHex string) error {
+	if pkt == nil {
+		return errors.New("memrepo: nil packet")
+	}
+	if err := VerifyOwnerVaultRelease(pkt.VaultRelease, pkt.OwnerPub, recipientPubHex); err == nil {
+		return nil
+	}
+	var authorPub string
+	for _, orig := range pkt.Origins {
+		if s := strings.ToLower(strings.TrimSpace(orig.OriginSignerPub)); s != "" {
+			if authorPub == "" {
+				authorPub = s
+			} else if authorPub != s {
+				return errors.New("memrepo: mixed origin signers in Vault release packet")
+			}
+		}
+	}
+	if authorPub == "" && len(pkt.Commits) > 0 {
+		authorPub = strings.ToLower(strings.TrimSpace(pkt.Commits[0].AuthorPub))
+	}
+	if authorPub != "" && !strings.EqualFold(authorPub, pkt.OwnerPub) {
+		return VerifyOwnerVaultRelease(pkt.VaultRelease, authorPub, recipientPubHex)
+	}
+	return VerifyOwnerVaultRelease(pkt.VaultRelease, pkt.OwnerPub, recipientPubHex)
+}
+
+// ValidateForeignPacketSafety enforces Vault Access Level exclusion (unless attested by an explicit
+// recipient-bound OwnerVaultRelease signature) and per-fragment TransferHop verification.
 func ValidateForeignPacketSafety(pkt *MemoryPacket, recipientPubHex string, lockedLevel int) error {
 	if pkt == nil {
 		return nil
 	}
+	hasVault := false
 	for _, f := range pkt.Fragments {
 		if !f.Forgotten && f.Level >= lockedLevel {
-			return fmt.Errorf("%w: seq=%d", ErrMemoryPacketLockedVaultForbidden, f.Seq)
+			hasVault = true
+			break
+		}
+	}
+	if hasVault {
+		if err := VerifyPacketOwnerVaultRelease(pkt, recipientPubHex); err != nil {
+			return fmt.Errorf("%w: %w", ErrMemoryPacketLockedVaultForbidden, err)
 		}
 	}
 	for _, orig := range pkt.Origins {
@@ -234,7 +282,7 @@ func ValidateForeignPacketSafety(pkt *MemoryPacket, recipientPubHex string, lock
 }
 
 type ImportOriginCtx struct {
-	CapObj              *MemoryCapsule
+	Packet              *MemoryPacket
 	TargetRepo          string
 	IsForeignImport     bool
 	OriginByHDP         map[string]PacketOriginEntry
@@ -257,11 +305,11 @@ func ApplyImportedFragmentOrigin(f *store.FragmentRecord, oc ImportOriginCtx) er
 	origHDP := strings.ToLower(strings.TrimSpace(f.HDP))
 	origEntry, hasOrig := oc.OriginByHDP[origHDP]
 	if !hasOrig {
-		origEntry, _, _ = OriginEntryForFragment(*f, oc.CapObj.Repo)
+		origEntry, _, _ = OriginEntryForFragment(*f, oc.Packet.Repo)
 	}
 	var fragParents []PacketParentRef
 	parentNodeBySeq := make(map[int64]string)
-	for _, p := range oc.CapObj.Parents {
+	for _, p := range oc.Packet.Parents {
 		if p.OriginSeq > 0 && p.ParentNodePub != "" {
 			parentNodeBySeq[p.OriginSeq] = strings.ToLower(strings.TrimSpace(p.ParentNodePub))
 		}
@@ -275,19 +323,19 @@ func ApplyImportedFragmentOrigin(f *store.FragmentRecord, oc ImportOriginCtx) er
 			mapped, ok = oc.LocalSeqByNodePub[strings.ToLower(strings.TrimSpace(origEntry.NodePub))]
 		}
 		if ok && mapped > 0 {
-			if !hasMatchingParentRef(fragParents, oc.CapObj.Repo, f.Supersedes, "supersedes") {
-				fragParents = append(fragParents, PacketParentRef{ChildOriginHDP: origHDP, ChildNodePub: origEntry.NodePub, OriginShard: oc.CapObj.Repo, OriginSeq: f.Supersedes, TargetHDP: oc.OriginHDPBySeq[f.Supersedes], ParentNodePub: origEntry.NodePub, Kind: "supersedes", Bundled: true})
+			if !hasMatchingParentRef(fragParents, oc.Packet.Repo, f.Supersedes, "supersedes") {
+				fragParents = append(fragParents, PacketParentRef{ChildOriginHDP: origHDP, ChildNodePub: origEntry.NodePub, OriginShard: oc.Packet.Repo, OriginSeq: f.Supersedes, TargetHDP: oc.OriginHDPBySeq[f.Supersedes], ParentNodePub: origEntry.NodePub, Kind: "supersedes", Bundled: true})
 			}
 			f.Supersedes = mapped
-		} else if oc.IsForeignImport || !strings.EqualFold(oc.TargetRepo, oc.CapObj.Repo) {
-			if !hasMatchingParentRef(fragParents, oc.CapObj.Repo, f.Supersedes, "supersedes") {
-				fragParents = append(fragParents, PacketParentRef{ChildOriginHDP: origHDP, ChildNodePub: origEntry.NodePub, OriginShard: oc.CapObj.Repo, OriginSeq: f.Supersedes, TargetHDP: oc.OriginHDPBySeq[f.Supersedes], ParentNodePub: origEntry.NodePub, Kind: "supersedes", Redacted: true})
+		} else if oc.IsForeignImport || !strings.EqualFold(oc.TargetRepo, oc.Packet.Repo) {
+			if !hasMatchingParentRef(fragParents, oc.Packet.Repo, f.Supersedes, "supersedes") {
+				fragParents = append(fragParents, PacketParentRef{ChildOriginHDP: origHDP, ChildNodePub: origEntry.NodePub, OriginShard: oc.Packet.Repo, OriginSeq: f.Supersedes, TargetHDP: oc.OriginHDPBySeq[f.Supersedes], ParentNodePub: origEntry.NodePub, Kind: "supersedes", Redacted: true})
 			}
 			f.Supersedes = 0
 		}
 	}
 	if len(f.DerivedFromIDs) > 0 {
-		reboundIDs, derivedParents := RebindPacketParentRefsWithNodes(origHDP, f.DerivedFromIDs, oc.CapObj.Repo, oc.TargetRepo, ParentRebindNodeMap{
+		reboundIDs, derivedParents := RebindPacketParentRefsWithNodes(origHDP, f.DerivedFromIDs, oc.Packet.Repo, oc.TargetRepo, ParentRebindNodeMap{
 			ChildNodePub: origEntry.NodePub, LocalSeqByOriginSeq: oc.LocalSeqByOriginSeq,
 			OriginHDPBySeq: oc.OriginHDPBySeq, ParentNodeBySeq: parentNodeBySeq, LocalSeqByNodePub: oc.LocalSeqByNodePub,
 		})
@@ -310,7 +358,7 @@ func ApplyImportedFragmentOrigin(f *store.FragmentRecord, oc ImportOriginCtx) er
 }
 
 // IndexPacketOriginsAndHDPs indexes a capsule's Origins and fragment HDPs for fast import hydration.
-func IndexPacketOriginsAndHDPs(capObj *MemoryCapsule) (map[string]PacketOriginEntry, map[int64]string) {
+func IndexPacketOriginsAndHDPs(capObj *MemoryPacket) (map[string]PacketOriginEntry, map[int64]string) {
 	originByHDP, hdpBySeq := make(map[string]PacketOriginEntry, len(capObj.Origins)), make(map[int64]string, len(capObj.Fragments))
 	for _, o := range capObj.Origins {
 		if k := strings.ToLower(strings.TrimSpace(o.OriginHDP)); k != "" {

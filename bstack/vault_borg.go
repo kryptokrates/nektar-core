@@ -14,6 +14,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/lightwebinc/bcommon/hostset"
+	"github.com/lightwebinc/bcommon/principal"
 	"github.com/lightwebinc/borg/borgrec"
 	"github.com/lightwebinc/borg/enforce"
 	"github.com/lightwebinc/borg/hostclient"
@@ -46,7 +47,14 @@ type borgHeadersAdapter struct {
 	chaintracker.ChainTracker
 }
 
-func (a borgHeadersAdapter) HashAt(_ context.Context, _ uint32) (chainhash.Hash, error) {
+type hashAtTracker interface {
+	HashAt(ctx context.Context, height uint32) (chainhash.Hash, error)
+}
+
+func (a borgHeadersAdapter) HashAt(ctx context.Context, height uint32) (chainhash.Hash, error) {
+	if h, ok := a.ChainTracker.(hashAtTracker); ok {
+		return h.HashAt(ctx, height)
+	}
 	return chainhash.Hash{}, errors.New("borg: ChainTracker does not implement reader.Headers.HashAt")
 }
 
@@ -57,17 +65,30 @@ func asBorgHeaders(ct chaintracker.ChainTracker) reader.Headers {
 	return borgHeadersAdapter{ChainTracker: ct}
 }
 
+func parseExplicitBorgOriginV2(cleanOrigin string) ([borgrec.OriginLen]byte, error) {
+	var origin [borgrec.OriginLen]byte
+	if strings.Contains(cleanOrigin, " ") {
+		if _, pOrig, pErr := principal.ParseCode(cleanOrigin); pErr == nil {
+			return pOrig, nil
+		}
+	}
+	if pOrig, pErr := principal.ParseOrigin(cleanOrigin); pErr == nil {
+		return pOrig, nil
+	}
+	raw, err := hex.DecodeString(strings.ToLower(cleanOrigin))
+	if err != nil || len(raw) != borgrec.OriginLen {
+		return origin, fmt.Errorf("borg: originHex must be %d hex chars (%d bytes) or <txid>:<vout>", borgrec.OriginLen*2, borgrec.OriginLen)
+	}
+	copy(origin[:], raw)
+	return origin, nil
+}
+
 // ResolveBorgOriginV2 parses a 72-hex 36-byte Borg v2 origin outpoint or derives a deterministic
 // 36-byte origin identifier from a canonical 33-byte compressed identity public key.
 func ResolveBorgOriginV2(originHex, orgPubHex string) ([borgrec.OriginLen]byte, error) {
 	var origin [borgrec.OriginLen]byte
-	if cleanOrigin := strings.ToLower(strings.TrimSpace(originHex)); cleanOrigin != "" {
-		raw, err := hex.DecodeString(cleanOrigin)
-		if err != nil || len(raw) != borgrec.OriginLen {
-			return origin, fmt.Errorf("borg: originHex must be %d hex chars (%d bytes)", borgrec.OriginLen*2, borgrec.OriginLen)
-		}
-		copy(origin[:], raw)
-		return origin, nil
+	if cleanOrigin := strings.TrimSpace(originHex); cleanOrigin != "" {
+		return parseExplicitBorgOriginV2(cleanOrigin)
 	}
 	_, orgBytes, err := core.ParseStrictCompressedPubKey(orgPubHex)
 	if err != nil {

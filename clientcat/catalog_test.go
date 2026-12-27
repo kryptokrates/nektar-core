@@ -29,6 +29,10 @@ func TestCatalogCanonicalSpecsAliasesAndACP(t *testing.T) {
 	if !ok || bin != "agy" || len(args) != 1 || args[0] != "acp" {
 		t.Fatalf("unexpected antigravity ACPCommand: ok=%v bin=%q args=%v", ok, bin, args)
 	}
+	bin, args, ok = ACPCommand("devin")
+	if !ok || bin != "devin" || len(args) != 1 || args[0] != "acp" {
+		t.Fatalf("unexpected devin ACPCommand: ok=%v bin=%q args=%v", ok, bin, args)
+	}
 	bin, args, ok = ACPCommand("kiro-cli")
 	if !ok || bin != "kiro-cli" || len(args) != 2 || args[0] != "acp" {
 		t.Fatalf("unexpected kiro ACPCommand: ok=%v bin=%q args=%v", ok, bin, args)
