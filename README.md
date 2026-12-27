@@ -1,52 +1,49 @@
 # nektar-core
 
-**The shared pure-Go substrate powering [`nektar`](https://github.com/kryptokrates/nektar) and [`nektar-memory`](https://github.com/kryptokrates/nektar-memory) — one shared Immutable Memory & Policy Graph Rules for all your AI agents *(plus optional creator Live Oracles)*.**
+Shared pure-Go verifiable substrate for **[Nektar](https://github.com/kryptokrates/nektar)** (**Policy Graph Rules** & offline verification) and **[nektar-memory](https://github.com/kryptokrates/nektar-memory)** (**Immutable Memory** across all your AI agents) — providing append-only **Memory Fragments**, the single canonical **Epistemic Stratum** resolver (`Primary` · `Verified` · `Unverified`), **Access Lattice** encryption (**Context** · **Public** · **Vault**), expiring **Clearance KeyRings**, recipient-addressed **`MemoryPacket`** Delegated Graph Instances, offline **Reconstructive Certificates** (including **`SweepCoverageProof`** completeness witnesses), and pure-Go SQLite storage with zero CGO (`CGO_ENABLED=0`).
+
+> **Looking to install Nektar for your agents?** Start at **[github.com/kryptokrates/nektar](https://github.com/kryptokrates/nektar)** (`curl -fsSL https://nektar.run/install.sh | sh`, then `nektar setup`).
 
 ---
 
-## Wait — Are You in the Right Repo?
+## Build & Test
 
-Most people do **not** need to install `nektar-core` directly:
+```sh
+CGO_ENABLED=0 go vet ./...
+CGO_ENABLED=0 go test ./...
+```
 
-- **Want AI agent Immutable Memory + Policy Graph Rules + offline Reconstructive Certificates?** → Go to **[`nektar`](https://github.com/kryptokrates/nektar)**.
-- **Want only the lightweight local Markdown memory for AI agents?** → Go to **[`nektar-memory`](https://github.com/kryptokrates/nektar-memory)**.
-- **Are you a Go developer or security auditor inspecting the shared foundation?** → You are in the right place.
+On Linux/macOS with a C toolchain installed, run the race detector as well:
 
----
-
-## What `nektar-core` Does (In Plain English)
-
-Instead of copying security-critical code between `nektar` and `nektar-memory`, both apps import `nektar-core` for five shared jobs:
-
-- **Local storage & Git-style history:** Pure-Go SQLite database + branches, diffs, and merges (no C compiler / zero CGO).
-- **On-device encryption:** Time- and tier-limited encryption keys so private notes stay locked on the user's machine.
-- **Isolated key custody:** Raw private-key construction is confined strictly to `wallet` and the low-level signing helpers allowlisted in `arch_test.go` (`core`, `wallet`, `bstack`, `contracts`, `module`), guarded by hard daily spend limits (`guard`).
-- **Free background Clock Anchoring & offline verification:** Automatically anchors 32-byte Memory Anchors (Consensus-Time) with multi-hub failover and verifies signed `MemoryPacket` Delegated Graph Instances, `nektar-lawbook/json` snapshots, and `nektarr1.*` Reconstructive Certificates 100% offline.
-- **Optional Hub server & encrypted backups:** Everything needed to run a private or public Clock Anchoring Hub.
+```sh
+go test -race ./...
+```
 
 ---
+
+## Security Boundaries (Enforced by `arch_test.go`)
+
+- **Strict 4-layer acyclic package graph:** Lower layers never import higher layers (`TestArchLayering`).
+- **Isolated key custody:** Raw `ec.PrivateKey` access is confined exclusively to `allowedPrivateKeyPkgs` (`wallet` primary; `core`, `bstack`, `contracts`, and `module` low-level signing helpers).
+- **Keyless scoped evaluation:** `memengine` Clearance KeyRing verification paths never touch wallet master keys (`TestArchMemengineKeylessPathNoMasterKey`).
+- **Zero-CGO static portability:** `modernc.org/sqlite` only — no `mattn/go-sqlite3`, no `import "C"`, and no `gnark` SNARK dependencies.
 
 <details>
-<summary><strong>For Developers &amp; Auditors: 4-Layer Architecture &amp; Purity Rules (<code>arch_test.go</code>)</strong></summary>
+<summary><strong>Technical architecture: 4-layer pure-Go package layout &amp; cryptographic TCB</strong></summary>
 
-- **Zero CGO** (pure Go 1.27 + `modernc.org/sqlite`)
-- **Zero `mangle-go`**, **zero `goldmark`**, **zero UI/LLM dependencies**
-- **Strict 4-layer DAG (enforced by `arch_test.go`):**
-  - **L0:** `buildinfo`, `core`, `eventbus`, `ilangcore`, `store` (`OpenWithMigrations`), `telemetry`
-  - **L1:** `artifactsig`, `autonomy`, `bstack`, `contracts`, `fabric`, `guard` (Principal/Authz/DenyList/PII+Secret Scrub), `lattice` (`CLKA v3` GGM Clearance `KeyRing`s across `Public` / `Context` / `Vault` Access Levels in the Access Lattice), `receipt` (CBOR `nektarr1.*` + quote grounding), `wallet` (primary BRC-100 SQLite custody; low-level key helpers bounded by `allowedPrivateKeyPkgs` in `arch_test.go`)
-  - **L2:** `archive` (legacy archive/SPV helpers + `bfinger`), `backup` (`NKTBAK02`), `chain`, `memrepo` (Git-DAG, diff/3-way merge, capsules), `module`, `p2pgasp`, `testkit`
-  - **L3:** `memengine` (extensible via `Hooks`), `discovery`, `hub` (LightBSV overlay + 0-sat BRC-104 Sponsored Notarization)
+Grounded in [arXiv:2506.13246v1](https://arxiv.org/html/2506.13246v1):
 
-See [CHANGELOG.md](CHANGELOG.md) for release notes.
+- **Layer 0 (`abox`, `buildinfo`, `clientcat`, `core`, `epistemic`, `eventbus`, `ilangcore`, `ipc`, `merkle`, `protocol`, `sqliteutil`, `store`, `sysutil`, `telemetry`):** Pure-Go constant-time `secp256k1` (`ScalarMultConstTime` / `ScalarBaseMultConstTime`), canonical RFC 8949 CDE CBOR (`nkt1`), Dual-Class Merkle Automaton (`RecordClassFragment` knowledge vertices $K_i = (d_i, p_i)$ vs. domain-separated `0x02` `RecordClassTrace` execution transitions), single canonical **Epistemic Stratum** resolver (`epistemic.Resolve`: `Primary`, `Verified`, `Unverified` with ECDSA-signed `Provenance.Modality` bound into `HDP`), Merkle/MMR/SMT inclusion & non-membership proofs, ordered `ABoxIndex`, peer-authenticated local IPC, and single-writer pure-Go SQLite WAL (`store`).
+- **Layer 1 (`artifactsig`, `autonomy`, `bstack`, `contracts`, `fabric`, `guard`, `lattice`, `marketpolicy`, `receipt`, `spendguard`, `wallet`):** `CLKA v3` GGM binary-HKDF Access Lattice (**Context**, **Public**, **Vault**) & epoch-bounded `KeyRing`s (`[MinEpoch, MaxEpoch]`), BRC-100 wallet custody, Rúnar-compiled Bitcoin Script covenants (`NektarAnchor` Oracle-of-Record head-UTXO succession & key rotation), fail-closed `SpendGuard` caps, and compact `nektarr1.*` CBOR receipts (including CBOR Key `29` `SweepCoverageProof` completeness proofs).
+- **Layer 2 (`archive`, `backup`, `chain`, `krtransport`, `memrepo`, `module`, `p2pgasp`, `signer`, `testkit`):** Witnessed PoW SPV header tracking, Git-DAG `memrepo` & recipient-addressed `MemoryPacket` Delegated Graph Instances (preserving immutable `Origin` + `TransferHop` + blinded `PaymentCommitment` lineage), encrypted `KeyRing` transport (`krtransport`), OS-isolated `nektar-signer`, BRC-88 GASP sync, and streamed `O(1 MiB)` `NKTBAK02` AES-256-GCM backups.
+- **Layer 3 (`discovery`, `hub`, `memengine`):** Shared verifiable memory & non-blocking Clock Anchoring engine (`memengine`, including keyless `EvaluateLawBookWithKeyRing`), BRC-104 handle discovery, and bare-origin LightBSV Overlay Hub host.
+
+Cross-language golden vectors: `python3 scripts/verify_vectors.py` · Constant-time assembly check: `bash scripts/check_ct_asm.sh`.
 
 </details>
 
-## Run Tests
+---
 
-```sh
-go vet ./...
-go test -count=1 ./...
-go test -v -run TestArch .
-```
+## License
 
-Released under the [MIT License](LICENSE).
+MIT
